@@ -3,7 +3,7 @@
 This document is the comprehensive developer and AI-agent reference for the `mostr` R package on the `main` branch (`NAMESPACE`, `R/`, `R/sysdata.rda`, `src/`). It provides:
 
 - **End-to-End Architecture & Core Contracts**: Data conventions, fit metadata, `markov_settings`, result S3 classes/attributes, memory options, and error handling.
-- **Part I — Exported Functions & Registered S3 Methods (27 Subsections)**: Every exported function (all 26 `export()` symbols) and every registered S3 method (all 16 `S3method()` entries), each with its signature, a Mermaid orchestration diagram, a complete location table of helper functions used, and a prose explanation of how they collaborate to produce the output.
+- **Part I — Exported Functions & Registered S3 Methods (27 Subsections)**: Every exported function (all 26 `export()` symbols) and every registered S3 method (all 16 `S3method()` entries), each with its signature, a mermaid orchestration diagram, a complete location table of helper functions used, and a prose explanation of how they collaborate to produce the output.
 - **Part II — Shared Engine Deep-Dives (5 Subsystems)**: Internal flowcharts and contracts for (1) SOP prediction & propagation, (2) the analytical delta-method engine for conditional variance and unconditional variance, (3) MVN coefficient-simulation inference, (4) patient-clustered bootstrap & fractional weighted bootstrap (FWB), and (5) native C++ kernels.
 - **Part III — Complete File-by-File & Symbol Reference Index**: Every file in `R/`, `R/sysdata.rda`, and `src/`, accounting for all 663 top-level R symbols (661 functions and 2 data/state objects) and all 9 `[[cpp11::register]]` C++ kernels.
 
@@ -23,7 +23,7 @@ This document is the comprehensive developer and AI-agent reference for the `mos
 
 ## End-to-End Package Architecture
 
-```mermaid
+```{mermaid}
 flowchart TD
     Sim["sim_markov() [R/simulate-markov.R]"] -->|"Longitudinal data"| Prep["prepare_markov_data() [R/markov-data.R]"]
     UserData["User Longitudinal Data"] --> Prep
@@ -192,7 +192,7 @@ Each subsection documents an exported function (and any co-located registered S3
   `sim_markov(preset, n_patients = 1000, treatment_prob = 0.5, treatment_effect = NULL, treatment_effect_decay = 0, times = 1:28, baseline_data = NULL, intercepts = NULL, lp_function = NULL, extra_params = NULL, absorb = NULL, covariate_names = NULL, seed = NULL)`
 - **Return contract**: A patient-major longitudinal `data.frame` with columns `id`, `time`, `y`, all baseline columns from `baseline_data` (or sampled from the preset), and `yprev`. Absorbed patients stay in their absorbing state through remaining `times`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["sim_markov() [R/simulate-markov.R]"] --> PresetChk["markov_preset() [R/simulate-markov.R]"]
     PresetChk -->|"preset = 'actt1'"| Actt1["actt1_markov_parameters() -> actt_markov_preset()"]
@@ -242,7 +242,7 @@ flowchart TD
 - **Signature**: `prepare_markov_data(data, absorb, ordered_response = TRUE, factor_previous = TRUE, y_var = "y", p_var = "yprev")`
 - **Return contract**: Filtered `data.frame` containing only transitions starting from non-absorbing `p_var` states, with `y_var` converted to an ordered factor (if requested) and `p_var` converted to a factor (if requested).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["prepare_markov_data() [R/markov-data.R]"] --> ReqAbs{"missing(absorb) or missing columns?"}
     ReqAbs -->|"Yes"| Abort["mostr_abort() [R/mostr-abort.R]"]
@@ -279,7 +279,7 @@ Unlike naive longitudinal filtering, `prepare_markov_data()` explicitly requires
   `mostm(formula, data, ..., engine = c("orm", "vglm", "blrm"), id_var, time_var = "time", p_var = "yprev", p2_var = NULL, absorb = NULL, gap_var = NULL, first_followup_time = NULL, weights = NULL, subset = NULL, type = c("HC0", "HC1"), cadjust = NULL)`
 - **Return contract**: A fitted transition model object (`orm` for `"orm"`, `robcov_vglm` wrapping `vglm` for `"vglm"`, `blrm` for `"blrm"`, or unrobustified `orm`/`vglm` during coefficient-only bootstrap refits) stamped with full provenance, data, starting profiles, and `markov_settings`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["mostm() [R/mostm.R]"] --> CapArgs["markov_capture_refit_args() [R/markov-model-data.R]"]
     CapArgs --> CheckEng["mostm_check_engine_args() / mostm_check_vglm_xij() / stop_blrm_ppo_without_cppo()"]
@@ -330,7 +330,7 @@ flowchart TD
 - **Signature**: `soprob_markov(model, newdata, times = NULL, include_re = FALSE, n_draws = 100L, seed = NULL, ...)`
 - **Return contract**: For `"orm"` and `"vglm"`, a 3D numeric array `[patient, time, state]` with `dimnames` `(rownames(newdata), times, y_levels)`. For `"blrm"`, a 4D numeric array `[draw, patient, time, state]`. Unlike `sops()`, suppresses skipped-visit warnings.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["soprob_markov() [R/sops-dispatch.R]"] --> PreCheck["stop_removed_fit_arguments() + stop_include_re_without_blrm() + validate_markov_model()"]
     PreCheck --> ResSet["resolve_markov_settings() [R/markov-settings.R]"]
@@ -365,7 +365,7 @@ flowchart TD
   `sops(model, newdata = NULL, times, variables = NULL, by = FALSE, include_re = FALSE, n_draws = 100L, seed = NULL, posterior_summary = c("mean", "median"), conf_level = 0.95, return_draws = FALSE, ...)`
 - **Return contract**: With `by = FALSE` (or `NULL`), a `markov_sops` data frame (`rowid`, optional `rowidcf` when `variables` is supplied, profile columns without `.markov_*`, `time`, `state`, `estimate`, plus posterior uncertainty columns if `"blrm"`) stamped via `set_sops_attrs()`. With `by = TRUE` or grouping columns, delegates to `avg_sops_impl()` and returns `markov_avg_sops`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["sops() [R/sops-api.R]"] --> Checks["stop_removed_fit_arguments(), validate_markov_model(), stop_include_re_without_blrm(), validate_conf_level(), resolve_markov_settings()"]
     Checks --> ByBranch{"resolve_by_choice(by)$average?"}
@@ -401,7 +401,7 @@ flowchart TD
   `avg_sops(model, newdata = NULL, variables = NULL, by = TRUE, times, include_re = FALSE, n_draws = 100L, seed = NULL, posterior_summary = c("mean", "median"), conf_level = 0.95, return_draws = FALSE, ...)`
 - **Return contract**: With `by = FALSE` (or `NULL`), delegates to `sops_impl()` and returns `markov_sops`. Otherwise returns a `markov_avg_sops` data frame (`time`, `state`, set `variables`, grouping `by` columns, `estimate`, plus posterior intervals for `"blrm"`).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["avg_sops() [R/sops-api.R]"] --> Checks["Validate model, times, conf_level, settings, by"]
     Checks --> ByBranch{"resolve_by_choice(by)$average?"}
@@ -429,6 +429,7 @@ flowchart TD
 `avg_sops()` implements parametric G-computation over the baseline cohort (`newdata` or `mostm()`'s stored starting profiles). After verifying that no `by` column contains `NA` values (`stop_missing_by_values()`, which would silently drop patients from subgroup averages) and that `by` does not collide with columns modified by `variables` (`stop_by_names_set_variable()`), `avg_sops_impl()` expands every baseline profile across each combination in `variables`. For `"orm"` and `"vglm"`, `marginalize_sops_array()` averages the predicted `[profile x time x state]` array directly within each counterfactual block or `by` group. For `"blrm"`, `avg_sops_blrm()` allocates output space only at the marginalized `(group x time x state)` resolution, chunks posterior draws via `posterior_chunk_size()`, and reduces each chunk immediately with `cpp_reduce_sops_draws` via `reduce_sops_draw_array()`. Result metadata (`avg_args`, `newdata_pred`, `refit_data`) enable downstream replay in `inferences()`, `avg_state_time()`, and `avg_comparisons()`.
 
 ---
+
 ### 7. `avg_state_time()`
 
 - **Defined in**: `R/sops-avg-time.R`
@@ -436,7 +437,7 @@ flowchart TD
   `avg_state_time(model, newdata = NULL, variables = NULL, state_sets = NULL, by = TRUE, times, time_map = NULL, baseline_time = 0, target_times = NULL, time_unit = NULL, include_re = FALSE, n_draws = 100L, seed = NULL, posterior_summary = c("mean", "median"), conf_level = 0.95, return_draws = FALSE, ...)`
 - **Return contract**: With `by = FALSE` (or `NULL`), delegates to `state_time()` and returns `markov_state_time`. Otherwise returns a `markov_avg_state_time` data frame (`state_set`, optional `variables`/`by`/`time_unit`, `estimate`, plus posterior summaries for `blrm`), carrying `time_args` and `follow_up` attributes.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["avg_state_time() [R/sops-avg-time.R]"] --> Pre["stop_removed_fit_arguments(), stop_include_re_without_blrm(), validate_state_time_arguments()"]
     Pre --> ByBranch{"resolve_by_choice(by)$average?"}
@@ -479,7 +480,7 @@ Rather than duplicating the marginal SOP loop, `avg_state_time()` computes avera
   `state_time(model, newdata = NULL, variables = NULL, state_sets = NULL, by = FALSE, times, time_map = NULL, baseline_time = 0, target_times = NULL, time_unit = NULL, include_re = FALSE, n_draws = 100L, seed = NULL, posterior_summary = c("mean", "median"), conf_level = 0.95, return_draws = FALSE, ...)`
 - **Return contract**: With `by = TRUE` or grouping columns, delegates to `avg_state_time()`. Otherwise returns a `markov_state_time` data frame (`rowid`, optional `rowidcf`, `state_set`, optional `time_unit`, profile covariate/starting-state columns, `estimate`, plus posterior summaries for `blrm`).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["state_time() [R/sops-state-time.R]"] --> Pre["stop_removed_fit_arguments(), stop_include_re_without_blrm(), validate_state_time_arguments(), validate_conf_level()"]
     Pre --> ByBranch{"resolve_by_choice(by)$average?"}
@@ -519,7 +520,7 @@ flowchart TD
   `avg_comparisons(model, newdata = NULL, variables, estimand = c("sop", "time_in_state", "time_benefit"), state_sets = NULL, comparison = c("difference", "ratio"), by = TRUE, times, time_map = NULL, baseline_time = 0, target_times = NULL, time_unit = NULL, include_re = FALSE, n_draws = 100L, seed = NULL, posterior_summary = c("mean", "median"), conf_level = 0.95, return_draws = FALSE, ...)`
 - **Return contract**: With `by = FALSE` (or `NULL`), delegates to `comparisons()`. Otherwise returns a `markov_avg_comparisons` data frame with contrast columns (`estimand`, `state_set`/`time`, `term`, `reference_level`, `comparison_level`, `contrast`, `comparison`, `estimate`, optional `by`/`time_unit`, plus posterior summaries for `blrm`), with `NA` uncertainty columns for unused model variables via `drop_unused_comparison_uncertainty()`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["avg_comparisons() [R/sops-comparisons.R]"] --> Val["stop_removed_fit_arguments(), stop_include_re_without_blrm(), validate_comparison_times(), validate_conf_level(), validate_markov_model(), resolve_markov_settings()"]
     Val --> ResVar["resolve_comparison_variables() + validate_avg_comparison_estimand()"]
@@ -566,7 +567,7 @@ flowchart TD
   `comparisons(model, newdata = NULL, variables, estimand = c("sop", "time_in_state", "time_benefit"), state_sets = NULL, comparison = c("difference", "ratio"), by = FALSE, times, time_map = NULL, baseline_time = 0, target_times = NULL, time_unit = NULL, include_re = FALSE, n_draws = 100L, seed = NULL, posterior_summary = c("mean", "median"), conf_level = 0.95, return_draws = FALSE, ...)`
 - **Return contract**: With `by = TRUE` or grouping columns, delegates to `avg_comparisons()`. Otherwise returns a `markov_comparisons` data frame with one row per `(profile, state_set, contrast[, time])`, observed profile columns (keeping each profile's observed value even of the compared variable), `estimate`, and posterior columns for `blrm`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["comparisons() [R/sops-comparisons-individual.R]"] --> Pre["Validate removed args, include_re, times, conf_level, model, settings, resolve_comparison_variables(), validate estimand"]
     Pre --> ByBranch{"resolve_by_choice(by)$average?"}
@@ -609,7 +610,7 @@ flowchart TD
   `inferences(x, method = "mvn", n_draws = 1000, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = TRUE, use_coefstart = FALSE)`
 - **Return contract**: Returns the input object (`markov_sops`, `markov_avg_sops`, `markov_state_time`, `markov_avg_state_time`, `markov_comparisons`, or `markov_avg_comparisons`) augmented with `std.error`, `conf.low`, `conf.high`, optional Wald hypothesis test columns (`statistic`, `p.value`, `s.value`), and either `attr(x, "draws")` (when `return_draws = TRUE` for simulation/bootstrap methods) or `attr(x, "analytical")` (for `method = "delta"`).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["inferences() [R/sops-inference.R]"] --> Guard["Reject 'score_bootstrap'; check_use_coefstart()"]
     Guard --> Int["inferences_internal() -> with_sop_fallback_notification_scope() + with_local_seed(seed)"]
@@ -659,6 +660,7 @@ flowchart TD
 `inferences()` separates *what estimand you want* (already encapsulated in the result object's `class`, `settings`, `model`, `newdata_pred`, `avg_args`, `comparison_args`, and `time_args`) from *how uncertainty is quantified* (`"mvn"`, `"delta"`, `"bootstrap"`, or `"fwb"`). Notice two key safeguards inside `inferences_impl()`: first, `markov_interpolated_sops` objects are refused immediately because replay happens on the fitted visit grid (`interpolate_sops(inferences(x), ...)` is the required order); second, `clear_inference_results()` strips any prior `std.error`, `analytical`, or `draws` attributes so re-running `inferences()` on an already-inferred object never leaks old metadata. Each of the six result classes routes to its dedicated handler inside **Part II**, and all handlers pass back through `add_null_test()` (aligning significance tests strictly to the chosen interval scale) and `drop_unused_comparison_uncertainty()`.
 
 ---
+
 ### 12. `vcov()` S3 Methods (`vcov.markov_*`)
 
 - **Defined in**: `R/sops-delta-accessors.R`
@@ -671,7 +673,7 @@ flowchart TD
   - `vcov.markov_avg_comparisons(object, rows = NULL, ...)`
 - **Return contract**: Symmetric covariance matrix `[(m x m)]` with dimnames matching the selected current rows of `object` (`current$key[selected]`), computed on demand from the low-rank `"analytical"` representation stored by `inferences(method = "delta")`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     S3["6x vcov.markov_*() methods [R/sops-delta-accessors.R]"] --> Delegate["delta_vcov(object, rows) [R/sops-delta-accessors.R]"]
     Delegate --> Extract["delta_analytical(object) [R/sops-delta-accessors.R]"]
@@ -704,7 +706,7 @@ During `inferences(method = "delta")`, standard errors are computed row-wise wit
 - **Signature**: `get_draws(x)`
 - **Return contract**: A `data.frame` with one row per `(draw_id, result row)` containing `draw_id`, the draw value renamed to `draw`, joined point `estimate` and summary/metadata columns (`time`, `state`, `state_set`, `conf.low`, `conf.high`, `std.error`, covariates), and `fwb_weight` when attached to stored-cohort FWB draws.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["get_draws() [R/sops-draws.R]"] --> Cls{"Supported markov_* class?"}
     Cls -->|"No"| Abort["mostr_abort() [R/mostr-abort.R]"]
@@ -736,7 +738,7 @@ flowchart TD
 - **Signature**: `interpolate_sops(x, time_map, target_times = NULL, baseline_time = 0, normalize = TRUE)`
 - **Return contract**: A `markov_interpolated_sops` data frame (retaining inner `markov_sops` or `markov_avg_sops` class) with `time` on the real-time grid `target_times`, linearly interpolated estimates (and uncertainty/test columns when re-evaluated), optional re-normalized probabilities, and interpolated `draws` when available.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["interpolate_sops() [R/sops-interpolate.R]"] --> Map["standardize_time_map() -> map_sop_time_values() -> validate_sop_xout()"]
     Map --> StripTests["Drop sop_test_cols(x) before series grouping"]
@@ -779,7 +781,7 @@ When follow-up visits occur at irregular elapsed times (e.g., visits `1..4` repr
 
 *(Note: `time_in_state()` assigns its input to a local variable named `sops <- x`; it never invokes the exported `sops()` function.)*
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["time_in_state() [R/sops-time-in-state.R]"] --> Branch{"What is x?"}
     Branch -->|"markov_interpolated_sops"| InterpChk{"time_in_state_is_delta(x)?"}
@@ -818,7 +820,7 @@ flowchart TD
   `plot_sops(x, time_var = "time", y_var = "y", facet_var = "tx", linetype_var = NULL, geom = c("line", "bar"), estimate_var = NULL, n_draws = 50, draw_alpha = 0.06, ribbon_alpha = 0.12, show_uncertainty = TRUE)`
 - **Return contract**: A `ggplot` object displaying empirical state occupancy shares (from raw trajectory data) or model-derived SOP trajectories (`line` with optional confidence ribbons, or `bar` with optional transparent draw overlays).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_sops() [R/viz-sops.R]"] --> Val["plot_validate_scalar(), plot_validate_columns(), plot_validate_facets()"]
     Val --> Detect{"estimate_var in names & 'state' in names?"}
@@ -858,7 +860,7 @@ flowchart TD
   `plot_comparisons(x, x_var = NULL, color_var = NULL, linetype_var = NULL, facet_var = NULL, geom = c("auto", "line", "point"), estimate_var = "estimate", show_uncertainty = TRUE, ribbon_alpha = 0.12, point_size = 2, line_width = 0.7)`
 - **Return contract**: A `ggplot` object displaying treatment/covariate contrasts over `time` (lines + confidence ribbons) or over `state_set` / `contrast` (dodged points + error bars), anchored by a dashed null reference line at 0 (`"difference"`) or 1 (`"ratio"`).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_comparisons() [R/viz-comparisons.R]"] --> Val["plot_validate_scalar() + plot_comparisons_validate_data() (1 scale, <=1 rowid)"]
     Val --> Defaults["Infer plot_comparisons_default_x_var(), plot_comparisons_default_color_var(), auto geom & linetype"]
@@ -891,7 +893,7 @@ flowchart TD
   `plot_time(x, geom = c("bar", "pointrange"), group_var = NULL, facet_var = NULL, scale = c("time", "proportion"), show_labels = TRUE, digits = 1, show_uncertainty = TRUE, bar_width = 0.6, point_size = 2, line_width = 0.7)`
 - **Return contract**: A `ggplot` object displaying `markov_avg_state_time` estimates either as horizontal stacked follow-up allocation bars ("Grotta bars", `geom = "bar"`) or greyscale dodged points with lineranges (`geom = "pointrange"`).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_time() [R/viz-time.R]"] --> Val["Check markov_avg_state_time class + plot_validate_flag() / scalar / facets / group_var"]
     Val --> PartChk{"geom == 'bar' or scale == 'proportion'?"}
@@ -929,7 +931,7 @@ flowchart TD
 
 *(Note: `plot_lp_difference_data()` assigns local vector `comparisons <- as.character(values[-1])`; it does not call the exported `comparisons()` function.)*
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_lp_difference() [R/viz-lp.R]"] --> Val["validate_markov_model(), validate_avg_comparison_variables(), resolve_markov_settings(), stop_visit_columns_in_variables()"]
     Val --> Prev["markov_model_ylevels() -> plot_lp_previous_states() (exclude absorbing/unfitted p_var) -> stop_missing_predictors()"]
@@ -957,6 +959,7 @@ flowchart TD
 `plot_lp_difference()` diagnoses proportional-odds vs. partial proportional-odds structure and time-varying treatment effects directly on the log-odds scale before simulating probabilities. `plot_lp_previous_states()` restricts facets to previous states that actually occur in the fitted data (`markov_fitted_previous_states()`), refusing absorbing states with no linear predictors. `plot_lp_grid()` evaluates all `(previous_state, time, variable value)` combinations while updating elapsed `gap_var` if fitted. Notice how `markov_vglm_link_matrix()` explicitly reuses VGAM's constraint-aware `lm2vlm.model.matrix` for `mostm`-split basis fits, making non-parallel spline effects (`eta1`, `eta2`, ...) directly inspectable across thresholds.
 
 ---
+
 ### 20. `plot_transitions()`
 
 - **Defined in**: `R/viz-transitions.R` (with `R/diagnostic-transitions.R`, `R/diagnostic-data.R`, `R/diagnostic-trace.R`, `R/markov-plot-helpers.R`)
@@ -966,7 +969,7 @@ flowchart TD
 
 *(Note: `plot_transition_difference()` assigns a local vector `comparisons <- as.character(values[-1])`; it does not invoke the exported `comparisons()` function.)*
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_transitions() [R/viz-transitions.R]"] --> Settings["plot_markov_settings() -> resolve_markov_settings() (if model) or markov_settings()"]
     Settings --> IsModel{"markov_supported_model(x)?"}
@@ -1006,7 +1009,7 @@ Unlike marginal SOPs (`sops()`), transition heatmaps visualize the *joint* proba
   `plot_correlation(x, newdata = NULL, times = NULL, y_levels = NULL, id_var = NULL, time_var = NULL, y_var = "y", p_var = NULL, p2_var = NULL, facet_var = NULL, seed = NULL, n_draws = 100L, triangle = c("upper", "full"), show_values = TRUE, digits = 2, fill_limits = NULL, method = c("spearman", "pearson"))`
 - **Return contract**: A `ggplot` heatmap of `(time_1, time_2)` correlation tiles (`upper` triangle or `full` off-diagonal matrix) summarizing either pairwise-complete empirical state correlations or exact Markov model-implied longitudinal correlations without Monte Carlo path sampling.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_correlation() [R/viz-correlation.R]"] --> Settings["plot_markov_settings(..., data_id_var = 'id')"]
     Settings --> Dispatch["plot_correlation_input_data() [R/diagnostic-correlation.R]"]
@@ -1047,7 +1050,7 @@ flowchart TD
   `plot_variogram(x, newdata = NULL, times = NULL, y_levels = NULL, id_var = NULL, time_var = NULL, y_var = "y", p_var = NULL, p2_var = NULL, facet_var = NULL, seed = NULL, n_draws = 100L, smooth = TRUE, method = c("spearman", "pearson"))`
 - **Return contract**: A `ggplot` scatter plot (plus optional loess smooth via `geom_smooth(method = "loess")`) of pairwise time-lag correlations vs. absolute time difference `delta`, faceted by `.panel` when `facet_var` is supplied.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["plot_variogram() [R/viz-correlation.R]"] --> Settings["plot_markov_settings(..., data_id_var = 'id')"]
     Settings --> Corr["plot_correlation_input_data(..., triangle = 'upper') [Section 21]"]
@@ -1072,7 +1075,7 @@ flowchart TD
 - **Signature**: `bootstrap_model_coefs(model, n_draws, workers = NULL, use_coefstart = FALSE)`
 - **Return contract**: A wide `data.frame` of `n_draws` rows containing `boot_id` and one numeric column per model coefficient (`intercepts` and slopes). Refits missing an outcome state produce `NA` for the missing state's named terms; refits lacking the reference level of a factor previous state replace intercepts and `p_var`/`p2_var` term coefficients with `NA` and emit a summary warning.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["bootstrap_model_coefs() [R/bootstrap-coefs.R]"] --> Checks["Check model class (orm/vglm/robcov_vglm), check_use_coefstart(), markov_model_refit_data(), markov_require_id_var()"]
     Checks --> Cols["markov_model_settings() -> bootstrap_state_columns(), bootstrap_response_column(), extract previous_cols reference levels"]
@@ -1107,7 +1110,7 @@ flowchart TD
 - **Registered S3 methods (4)**: `coef.robcov_vglm(object, ...)`, `vcov.robcov_vglm(object, ...)`, `print.robcov_vglm(x, ...)`, `summary.robcov_vglm(object, ...)` (plus `set_coef.robcov_vglm` in **Section 26**).
 - **Return contract**: List of class `"robcov_vglm"` containing model slots copied from `model`, `vglm_fit`, sandwich components (`scores`, `influence_beta_obs`, `bread`, `meat`, `var`, `se`, `z`, `pvalues`), clustering metadata (`n`, `n_clusters`, `type`, `cadjust`, `adjustment_factor`), and any carried `mostm()` metadata attributes.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["robcov_vglm() [R/robcov_vglm.R]"] --> ModelVcov["vcov(fit) -> validate_vglm_matrix(positive_definite = TRUE) -> chol2inv(chol()) model_information"]
     ModelVcov --> Scores["compute_scores_vglm(fit) [X_vlm * d(logLik)/d(eta) summed per obs]"]
@@ -1148,7 +1151,7 @@ flowchart TD
 - **Signature**: `get_vcov_robust(model, cluster = NULL, data = NULL, bread = c("observed", "vglm"), type = c("HC0", "HC1"), cadjust = NULL)`
 - **Return contract**: Symmetric positive-(semi)definite coefficient variance-covariance matrix $V_\beta$ for `"robcov_vglm"`, `"vglm"`, `"orm"`, `"lrm"`, or fallback `stats::vcov()` models.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["get_vcov_robust() [R/mvn_helpers.R]"] --> FastRet{"Precomputed robcov_vglm or valid orm_stored_covariance_valid() AND no overrides?"}
     FastRet -->|"Yes"| Stored["Return model$var unchanged"]
@@ -1181,7 +1184,7 @@ flowchart TD
 - **Registered S3 methods (6)**: `set_coef.default`, `set_coef.orm`, `set_coef.lrm`, `set_coef.rms`, `set_coef.robcov_vglm`, `set_coef.vglm`
 - **Return contract**: Shallow copy of `model` with coefficient storage updated to `new_coefs` (preserving original coefficient names).
 
-```mermaid
+```{mermaid}
 flowchart TD
     Generic["set_coef(model, new_coefs) [R/mvn_helpers.R]"] --> Disp{"UseMethod('set_coef')"}
     Disp -->|"orm / lrm / rms / default"| Def["set_coef.default() -> verify length & replace model$coefficients"]
@@ -1209,7 +1212,7 @@ When MVN simulation falls back to full R prediction (`predict_markov_sops()`) ra
 - **Signature**: `get_effective_coefs(model, beta = NULL)`
 - **Return contract**: Numeric `[L x q]` effective-coefficient matrix $\Gamma$ mapping `L = K - 1` cumulative-logit thresholds (rows `eta1..etaL`) across `q` design-matrix columns (including `"(Intercept)"`), supporting optional simulated parameter vectors `beta`.
 
-```mermaid
+```{mermaid}
 flowchart TD
     Entry["get_effective_coefs(model, beta) [R/vgam_helpers.R]"] --> Unwrap{"inherits(model, 'robcov_vglm')?"}
     Unwrap -->|"Yes"| Inner["Unwrap model$vglm_fit"]
@@ -1241,7 +1244,7 @@ The 26 exported functions delegate heavy propagation, differentiation, resamplin
 
 `soprob_markov()` (`R/sops-dispatch.R`) and every SOP-based wrapper (`sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`, `avg_comparisons()`, plus bootstrap/simulation/diagnostic workers) converge on `predict_markov_sops()` (`R/sops-dispatch.R`).
 
-```mermaid
+```{mermaid}
 flowchart TD
   Entry["predict_markov_sops() [R/sops-dispatch.R]"] --> Prep["prepare_prediction_rows() [R/sops-dispatch.R]"]
   Prep --> Guards["stop_absorbing_start() / stop_missing_predictors() [R/sops-dispatch.R]"]
@@ -1289,7 +1292,7 @@ flowchart TD
 
 When `inferences(..., method = "delta")` is called on `markov_sops`, `markov_avg_sops`, `markov_comparisons`, `markov_avg_comparisons`, `markov_state_time`, or `markov_avg_state_time`, `mostr` bypasses simulation and refitting and propagates exact first-order derivatives through a native C++ chain-rule engine (`cpp_run_sop_delta()`).
 
-```mermaid
+```{mermaid}
 flowchart TD
   Call["inferences(..., method = 'delta') [R/sops-inference.R]"] --> ResolveV["delta_resolve_vcov() [R/sops-delta-inference.R]"]
   ResolveV --> Scope["delta_validate_sop_scope() [R/sops-delta-inference.R]"]
@@ -1336,7 +1339,7 @@ flowchart TD
 
 `method = "mvn"` (the default for `inferences()`) quantifies frequentist parameter uncertainty by drawing regression coefficients $\beta^{(d)} \sim \mathcal{N}(\hat{\beta}, \hat{\Sigma}_\beta)$ and propagating every draw through the Markov recursion.
 
-```mermaid
+```{mermaid}
 flowchart TD
   Entry["inferences(..., method = 'mvn') [R/sops-inference.R]"] --> Target{"Object class & estimand?"}
   Target -- "markov_sops / markov_avg_sops" --> SimSOP["inferences_simulation() [R/sops-inference.R]"]
@@ -1371,7 +1374,7 @@ flowchart TD
 
 Both `inferences(..., method = "bootstrap" / "fwb")` and `bootstrap_model_coefs()` resample or reweight at the **patient cluster** level (`id_var`), refit the longitudinal transition model using coefficients-only mode, and recompute SOPs or comparisons per draw.
 
-```mermaid
+```{mermaid}
 flowchart TD
   Entry["Bootstrap / FWB Dispatch [R/sops-bootstrap-inference.R / R/sops-comparisons-inference.R / R/sops-comparisons-individual-inference.R]"] --> DataCheck["stored_refit_bootstrap_data() + validate_refit_bootstrap_data() [R/sops-bootstrap-inference.R]"]
   DataCheck --> MethodBranch{"Resampling scheme?"}
@@ -1406,7 +1409,7 @@ flowchart TD
 
 All compiled numerical routines live in `src/sops.cpp`, register 9 `[[cpp11::register]]` C symbols through generated `src/cpp11.cpp` and `R/cpp11.R`, and expose checked R wrappers in `R/sops-native.R` (and `R/sops-delta-core.R` for `cpp_run_sop_delta()`, `R/simulate-markov.R` for `cpp_sample_categorical_rows()`).
 
-```mermaid
+```{mermaid}
 flowchart TD
   RCallers["R Wrappers [R/sops-native.R / R/sops-delta-core.R / R/simulate-markov.R]"] --> GenR["R/cpp11.R .Call('_mostr_cpp_*') wrappers"]
   GenR --> RegC["src/cpp11.cpp CallEntries[] + R_init_mostr()"]

@@ -82,7 +82,7 @@ markov_capture_refit_args <- function(call, env, formal_names, ...) {
   for (nm in intersect(call_names, setdiff(formal_names, c("...", skip)))) {
     out[nm] <- list(get(nm, envir = env, inherits = FALSE))
   }
-
+  # Treat dot arguments separately, because they are not in formal_names.
   dot_names <- ...names()
   for (i in seq_len(...length())) {
     nm <- dot_names[[i]]
@@ -166,6 +166,7 @@ markov_attach_model_data <- function(
 
 # Provenance: `mostm()` records the engine that fitted a model. The SOP and
 # inference workflows accept only models with this record.
+#! remove?
 markov_engines <- function() {
   c("orm", "vglm", "blrm")
 }

@@ -21,9 +21,9 @@
 #'   in a `parallel` formula, for example
 #'   `parallel = FALSE ~ rms::rcs(time, 4)`. A spline term counts as one term
 #'   there, as in [VGAM::vglm()]; to give single spline columns their own
-#'   constraint matrix, name them in `constraints` by their column names,
-#'   which are the coefficient names without the `:1`, `:2`, ... threshold
-#'   suffix, such as `"rms::rcs(time, 4)time'"`. Then give every column of
+#'   constraint matrix, name them in `constraints` by their column names
+#'   (the coefficient names without the `:1`, `:2`, ... threshold
+#'   suffix) such as `"rms::rcs(time, 4)time'"`. Then give every column of
 #'   that spline its matrix there and use `parallel = FALSE` or a formula that
 #'   does not name the spline; `mostm()` refuses a `parallel` formula that
 #'   names it.
@@ -65,7 +65,7 @@
 #'   than converted with `factor()` inside the formula; for factor time, also
 #'   set `first_followup_time`. Random-effect terms are available only for the
 #'   `"blrm"` engine; see "Random effects" below. Stratification terms,
-#'   `strat(g)` or `rms::strat(g)`, are errors for every engine: they give
+#'   `strat(g)` or `rms::strat(g)` return errors for every engine: they give
 #'   each stratum its own baseline hazard in a Cox model fitted with
 #'   [rms::cph()] and have no meaning for an ordinal model. Enter `g` as an
 #'   ordinary covariate instead; to let its effect differ between the
@@ -83,7 +83,7 @@
 #' @param data A data frame with one row per patient and visit.
 #' @param ... Arguments for the engine, given by name. Each must be an
 #'   argument of the chosen engine; an argument that belongs to a different
-#'   engine is an error that names the engine it belongs to.
+#'   engine gives an error that names the engine it belongs to.
 #'   * `"orm"`: arguments of [rms::orm()] and [rms::orm.fit()], such as
 #'     `penalty`, `maxit`, or `na.action`.
 #'   * `"vglm"`: arguments of [VGAM::vglm()], such as `family`, `constraints`,
@@ -414,6 +414,9 @@ mostm <- function(
   type = c("HC0", "HC1"),
   cadjust = NULL
 ) {
+  # Get the function call (match.call) and compare to the function arguments
+  # of mostm (formals(sys.function())) to get the relevant variables for refitting
+  #! used only here??
   model_call <- match.call()
   refit_args <- markov_capture_refit_args(
     model_call,
@@ -427,6 +430,7 @@ mostm <- function(
   dots <- match.call(expand.dots = FALSE)$...
   mostm_check_engine_args(engine, dots, refit_args)
 
+  #CONTINUE_CHECK#
   if (engine == "blrm") {
     if (!missing(type) || !is.null(cadjust)) {
       mostr_abort(
@@ -457,7 +461,9 @@ mostm <- function(
   if (missing(data) || !is.data.frame(data)) {
     mostr_abort("`data` must be supplied as a data frame.")
   }
-  if (terms_has_offset(stats::terms(formula, specials = "offset", data = data))) {
+  if (
+    terms_has_offset(stats::terms(formula, specials = "offset", data = data))
+  ) {
     stop_unsupported_offset()
   }
   if (engine %in% c("orm", "blrm")) {
@@ -817,6 +823,7 @@ mostm_check_engine_args <- function(engine, dots, values) {
     stop_unsupported_offset()
   }
   if (engine == "vglm") {
+    # Check `xij` and `form2` before the generic check (which do not work in the mostr workflow)
     mostm_check_vglm_xij(values)
   }
   kept <- intersect(supplied, c("x", "y", "x.arg", "y.arg"))
@@ -948,7 +955,10 @@ mostm_check_inline_factors <- function(
   fitter <- switch(engine, orm = "`rms::orm()`", blrm = "`rmsb::blrm()`")
 
   # A call whose first argument is a variable name gives a concrete example.
-  bare <- Filter(function(call) length(call) >= 2L && is.name(call[[2L]]), calls)
+  bare <- Filter(
+    function(call) length(call) >= 2L && is.name(call[[2L]]),
+    calls
+  )
   example <- NULL
   if (length(bare)) {
     converted <- bare[[1L]]
@@ -1162,12 +1172,17 @@ mostm_check_strata <- function(formula, engine) {
     engine,
     orm = paste0(
       "use `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = ",
-      "TRUE, parallel = FALSE ~ ", variable, ")` or `engine = \"blrm\"` with ",
-      "`ppo = ~", variable, "`."
+      "TRUE, parallel = FALSE ~ ",
+      variable,
+      ")` or `engine = \"blrm\"` with ",
+      "`ppo = ~",
+      variable,
+      "`."
     ),
     vglm = paste0(
       "use `family = VGAM::cumulative(reverse = TRUE, parallel = FALSE ~ ",
-      variable, ")`."
+      variable,
+      ")`."
     ),
     blrm = paste0("use `ppo = ~", variable, "`.")
   )

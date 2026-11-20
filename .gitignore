@@ -15,6 +15,10 @@
 # Output files from R CMD build
 /*.tar.gz
 
+# Output files
+/*.html
+*.js
+
 # Output files from compiled C++ build
 src/*.o
 src/*.so
@@ -76,3 +80,6 @@ slides/
 
 # Local-only vignettes, not synced for now
 vignettes/waning-treatment-effect-sops.Rmd
+
+/.quarto/
+**/*.quarto_ipynb
