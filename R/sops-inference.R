@@ -1129,11 +1129,18 @@ sop_draw_matrix_to_df <- function(draw_values, object, draw_ids) {
   metadata_cols <- setdiff(names(object), inference_columns())
   metadata <- as.data.frame(object)[, metadata_cols, drop = FALSE]
   n_cells <- nrow(metadata)
-  out <- metadata[
-    rep(seq_len(n_cells), times = length(draw_ids)),
-    ,
-    drop = FALSE
-  ]
+  idx <- rep.int(seq_len(n_cells), times = length(draw_ids))
+  # Build the repeated data.frame column-wise to avoid `[.data.frame`
+  # allocating and deduplicating millions of character row names.
+  if (all(vapply(metadata, function(col) is.null(dim(col)), logical(1)))) {
+    out <- lapply(metadata, function(col) col[idx])
+    out$estimate <- as.vector(t(draw_values))
+    out$draw_id <- rep(draw_ids, each = n_cells)
+    attr(out, "row.names") <- .set_row_names(length(idx))
+    class(out) <- "data.frame"
+    return(out)
+  }
+  out <- metadata[idx, , drop = FALSE]
   out$estimate <- as.vector(t(draw_values))
   out$draw_id <- rep(draw_ids, each = n_cells)
   rownames(out) <- NULL

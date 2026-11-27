@@ -287,13 +287,63 @@ test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and work
         time_map = tmap,
         baseline_time = 0
       ),
+      avg_st_visit = avg_state_time(
+        fit,
+        variables = list(tx = c(0, 1)),
+        state_sets = ss,
+        times = 1:6,
+        time_unit = "days"
+      ),
+      avg_st_rt_tgt = avg_state_time(
+        fit,
+        variables = list(tx = c(0, 1)),
+        state_sets = ss,
+        times = 1:6,
+        time_map = tmap,
+        baseline_time = 0,
+        target_times = c(2, 6, 12)
+      ),
+      avg_st_set_yprev = avg_state_time(
+        fit,
+        variables = list(yprev = c("1", "2")),
+        state_sets = ss,
+        times = 1:6,
+        time_map = tmap,
+        baseline_time = 0
+      ),
       st_ind = state_time(fit, newdata = sub_profiles, state_sets = ss, times = 1:6),
+      cmp_sop_diff = avg_comparisons(
+        fit,
+        variables = list(tx = c(0, 1)),
+        estimand = "sop",
+        state_sets = ss,
+        comparison = "difference",
+        times = 1:6
+      ),
+      cmp_sop_diff_by = avg_comparisons(
+        fit,
+        variables = list(tx = c(0, 1)),
+        estimand = "sop",
+        state_sets = ss,
+        comparison = "difference",
+        by = "grp",
+        times = 1:6
+      ),
       cmp_sop_ratio = avg_comparisons(
         fit,
         variables = list(tx = c(0, 1)),
         estimand = "sop",
         state_sets = ss,
         comparison = "ratio",
+        times = 1:6
+      ),
+      cmp_sop_ratio_by = avg_comparisons(
+        fit,
+        variables = list(tx = c(0, 1)),
+        estimand = "sop",
+        state_sets = ss,
+        comparison = "ratio",
+        by = "grp",
         times = 1:6
       ),
       cmp_tis = avg_comparisons(
@@ -303,6 +353,36 @@ test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and work
         state_sets = ss,
         by = "grp",
         times = 1:6
+      ),
+      cmp_tis_ratio = avg_comparisons(
+        fit,
+        variables = list(tx = c(0, 1)),
+        estimand = "time_in_state",
+        state_sets = ss,
+        comparison = "ratio",
+        times = 1:6
+      ),
+      cmp_tis_ratio_by = avg_comparisons(
+        fit,
+        variables = list(tx = c(0, 1)),
+        estimand = "time_in_state",
+        state_sets = ss,
+        comparison = "ratio",
+        by = "grp",
+        times = 1:6
+      ),
+      cmp_tis_rt_tgt = avg_comparisons(
+        fit,
+        variables = list(tx = c(0, 1)),
+        estimand = "time_in_state",
+        state_sets = ss,
+        comparison = "difference",
+        by = "grp",
+        times = 1:6,
+        time_map = tmap,
+        baseline_time = 0,
+        target_times = c(2, 6, 12),
+        time_unit = "days"
       ),
       cmp_tb = avg_comparisons(
         fit,
@@ -338,7 +418,11 @@ test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and work
 
     for (onm in names(objs)) {
       obj <- objs[[onm]]
-      ct <- if (onm == "avg_sops_by") "wald" else "perc"
+      ct <- if (onm %in% c("avg_sops_by", "avg_st_visit", "cmp_sop_diff_by", "cmp_tis_rt_tgt")) {
+        "wald"
+      } else {
+        "perc"
+      }
       r_fast <- withr::with_options(
         list(mostr.fast_path = TRUE),
         inferences(
@@ -365,8 +449,32 @@ test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and work
       )
       expect_fast_ref_equal(r_fast, r_ref, tol = 1e-12, info = paste(nm, onm, "fast vs ref"))
 
+      # Verify get_draws() parity on matrix-reduced MVN paths.
+      if (onm %in% c(
+        "avg_st", "avg_st_visit", "avg_st_rt_tgt", "avg_st_set_yprev",
+        "cmp_sop_diff", "cmp_sop_diff_by", "cmp_sop_ratio", "cmp_sop_ratio_by",
+        "cmp_tis", "cmp_tis_ratio", "cmp_tis_ratio_by", "cmp_tis_rt_tgt"
+      )) {
+        d_fast <- get_draws(r_fast)
+        d_ref <- get_draws(r_ref)
+        expect_true(setequal(names(d_fast), names(d_ref)), info = paste(nm, onm, "draw cols"))
+        expect_identical(nrow(d_fast), nrow(d_ref), info = paste(nm, onm, "draw nrow"))
+        sort_cols <- setdiff(names(d_fast), c("draw", "estimate", "conf.low", "conf.high", "std.error", "statistic", "p.value", "s.value"))
+        ord_f <- do.call(order, lapply(d_fast[sort_cols], as.character))
+        ord_r <- do.call(order, lapply(d_ref[sort_cols], as.character))
+        expect_equal(
+          d_fast$draw[ord_f],
+          d_ref$draw[ord_r],
+          tolerance = 1e-12,
+          info = paste(nm, onm, "get_draws parity")
+        )
+      }
+
       # Bit-exactness between 1T and 4T OpenMP execution.
-      if (onm %in% c("avg_sops", "sops_ind", "avg_st", "cmp_tis", "cmp_tb")) {
+      if (onm %in% c(
+        "avg_sops", "sops_ind", "avg_st", "avg_st_rt_tgt",
+        "cmp_sop_diff_by", "cmp_sop_ratio", "cmp_tis", "cmp_tis_rt_tgt", "cmp_tb"
+      )) {
         r_4t <- withr::with_options(
           list(mostr.fast_path = TRUE),
           inferences(
@@ -412,6 +520,19 @@ test_that("vglm partial PO crossed-threshold MVN error matches between fast_path
   dimnames(huge_vcov) <- list(names(get_coef(fit_ppo)), names(get_coef(fit_ppo)))
 
   obj_sops <- avg_sops(fit_ppo, variables = list(tx = c(0, 1)), times = 1:5)
+  obj_st <- avg_state_time(fit_ppo, variables = list(tx = c(0, 1)), times = 1:5)
+  obj_cmp_sop <- avg_comparisons(
+    fit_ppo,
+    variables = list(tx = c(0, 1)),
+    estimand = "sop",
+    times = 1:5
+  )
+  obj_cmp_tis <- avg_comparisons(
+    fit_ppo,
+    variables = list(tx = c(0, 1)),
+    estimand = "time_in_state",
+    times = 1:5
+  )
   obj_tb <- avg_comparisons(
     fit_ppo,
     variables = list(tx = c(0, 1)),
@@ -419,7 +540,7 @@ test_that("vglm partial PO crossed-threshold MVN error matches between fast_path
     times = 1:5
   )
 
-  for (obj in list(obj_sops, obj_tb)) {
+  for (obj in list(obj_sops, obj_st, obj_cmp_sop, obj_cmp_tis, obj_tb)) {
     err_fast <- tryCatch(
       withr::with_options(
         list(mostr.fast_path = TRUE),

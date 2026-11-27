@@ -67,6 +67,20 @@ inferences_avg_comparisons_linear <- function(
   return_draws,
   use_coefstart
 ) {
+  if (identical(method, "mvn")) {
+    fast_res <- inferences_mvn_avg_comparisons_linear_fast(
+      object = object,
+      n_draws = n_draws,
+      vcov = vcov,
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws
+    )
+    if (!is.null(fast_res)) {
+      return(fast_res)
+    }
+  }
   args <- attr(object, "comparison_args")
   avg <- replay_result_avg_sops(object, args, conf_level)
   avg <- inferences_internal(

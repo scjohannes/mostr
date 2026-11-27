@@ -12,6 +12,19 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-11-27: Matrix-level MVN draw reduction for `avg_state_time()` and linear `avg_comparisons()`
+
+Eliminated intermediate `[D * G * T * K]` R `data.frame` materialization in `inferences(..., method = "mvn")` for `avg_state_time()` and `avg_comparisons(estimand = "sop" | "time_in_state")` (`R/sops-mvn-fast.R`, `R/sops-avg-time.R`, `R/sops-comparisons-inference.R`, `R/sops-inference.R`).
+
+- **Compact matrix path**: `inferences_simulation_fast(..., return_matrix_only = TRUE)` returns the `[D x (G * T * K)]` matrix from `cpp_run_sop_factorized_batch()` directly without constructing a long `avg_sops` draw table. `inferences_mvn_avg_state_time_fast()` and `inferences_mvn_avg_comparisons_linear_fast()` apply state-set summation, optional real-time trapezoidal integration weights (`time_map`, `baseline_time`, `target_times`, including set starting states `p_var %in% names(variables)` and observed `by` groups), and pairwise contrasts (`difference` or `ratio`) directly in matrix form (`draw_mat %*% W_op`), summarize in C++ via `summarize_sop_draw_matrix_fast()` (preserving `0 / 0` undefined-draw warnings), and attach compact reduced `draws` only when `return_draws = TRUE`.
+- **Fallback & RNG parity**: Both paths gate on `mostr_use_fast_path()` and snapshot/restore `.Random.seed` if C++ reports crossed thresholds or an error, so the reference path replays identical draws and diagnostics. `sop_draw_matrix_to_df()` also builds repeated metadata column-wise instead of via `[.data.frame`, avoiding multi-million-element character rowname allocation.
+- **Measured speedups (installed `-O2` build, R 4.6.2, AMD Ryzen AI 9 HX 370, ACTT-2 `n = 1,000`, `T = 28`, `K = 8`, `return_draws = TRUE`)**:
+  - `no_cont_cov` (`y ~ yprev + rcs(time, 4) + tx`, `D = 5,000`): `avg_state_time` 0.20 s (1T) / 0.10 s (12T), `avg_comparisons(sop)` 0.25 s (1T) / 0.14 s (12T), `avg_comparisons(time_in_state)` 0.27 s (1T) / 0.12 s (12T), `avg_comparisons(time_benefit)` 0.18 s (1T) / 0.06 s (12T), `avg_sops` 0.62 s (1T) / 0.47 s (12T) [0.09 s with `return_draws = FALSE`] — down from 9–24 s before matrix-level reduction (`~100x–200x` speedup).
+  - `linear_age` (`y ~ yprev + rcs(time, 4) + tx + age`, `U = 1,000` unique profiles, `D = 5,000`): `avg_state_time` 19.76 s (1T) -> 2.72 s (12T, 7.26x), `avg_comparisons(sop)` 19.70 s (1T) -> 2.79 s (12T, 7.06x), `avg_comparisons(time_in_state)` 19.71 s (1T) -> 2.79 s (12T, 7.06x), `avg_comparisons(time_benefit)` 20.45 s (1T) -> 2.79 s (12T, 7.33x).
+  - Parity: `max_diff <= 1.24e-14` vs `options(mostr.fast_path = FALSE)` (`D = 50`); `1T` vs `12T` bit-exact `0.0e+00` across all estimands and draw counts.
+
+Rejected: optimizing the R `data.frame` reduction (`aggregate_value()` / `merge()`) while still materializing the `[D * G * T * K]` `avg_sops` draw table, which keeps `O(D * G * T * K)` memory allocation and R-level grouping overhead proportional to `D`.
+
 ## 2026-11-27: Factorized C++ SOP & MVN engine for `orm` and `vglm`, strict 1T default, and `options(mostr.fast_path = FALSE)` opt-out
 
 Added a compiled factorized first-order SOP and draw-reduction engine (`src/sops_fast.cpp`, `R/sops-factorized.R`, `R/sops-mvn-fast.R`, `R/mostr-options.R`) that accelerates `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`, `avg_comparisons()`, and `inferences()` (`method = "mvn"`, `"bootstrap"`, `"fwb"`) for both `engine = "orm"` and `engine = "vglm"` (including partial proportional odds) without altering `mostm()`, `DESCRIPTION`, or `rms`/`VGAM` fitting.

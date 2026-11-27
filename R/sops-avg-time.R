@@ -511,6 +511,20 @@ inferences_avg_time <- function(
   return_draws,
   use_coefstart
 ) {
+  if (identical(method, "mvn")) {
+    fast_res <- inferences_mvn_avg_state_time_fast(
+      object = object,
+      n_draws = n_draws,
+      vcov = vcov,
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws
+    )
+    if (!is.null(fast_res)) {
+      return(fast_res)
+    }
+  }
   avg <- replay_avg_time_sops(object, conf_level)
   avg <- inferences_internal(
     avg,
