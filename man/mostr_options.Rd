@@ -13,16 +13,17 @@
 \title{Options that control performance, threading, and memory limits}
 \description{
 mostr splits large calculations into pieces so that memory stays bounded,
-uses a compiled factorized prediction path by default for \code{"orm"} and
-\code{"vglm"} models, and runs single-threaded by default so parallel simulation
-workflows do not oversubscribe CPU cores. These options let you toggle the
-optimized fast path, set the thread count for single-call compiled
-operations, and adjust memory limits. The defaults suit most analyses; change
-them only when a calculation is too slow, runs out of memory, or when you
-want to compare the optimized path against the standard reference
-implementation. The first group of options changes only how work is computed
-or threaded, never the results. The others stop a calculation, or move it to
-a slower method, when it would need more memory than the limit.
+uses compiled factorized prediction, MVN, and bootstrap fast paths by
+default for \code{"mostr"}, \code{"orm"}, and \code{"vglm"} models, and runs
+single-threaded by default so parallel simulation workflows do not
+oversubscribe CPU cores. These options let you toggle the optimized fast
+paths, set the thread count for single-call compiled operations, and adjust
+memory limits. The defaults suit most analyses; change them only when a
+calculation is too slow, runs out of memory, or when you want to compare the
+optimized path against the standard reference implementation. The first group
+of options changes only how work is computed or threaded, never the results.
+The others stop a calculation, or move it to a slower method, when it would
+need more memory than the limit.
 }
 \details{
 Set an option with \code{\link[=options]{options()}} before the call and restore it afterwards,
@@ -32,24 +33,26 @@ as in the example. Sizes in bytes are easiest to write as multiples of
 \section{Options that change only how the work is computed or threaded}{
 
 \describe{
-\item{\code{mostr.fast_path}}{Default \code{TRUE}. Controls whether mostr uses its
-compiled factorized prediction, profile deduplication, and fast
-draw-reduction paths for \code{"orm"} and \code{"vglm"} fits across \code{\link[=sops]{sops()}},
-\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}}, \code{\link[=avg_state_time]{avg_state_time()}}, \code{\link[=comparisons]{comparisons()}},
-\code{\link[=avg_comparisons]{avg_comparisons()}}, and bootstrap/FWB \code{\link[=inferences]{inferences()}}. Setting
-\code{options(mostr.fast_path = FALSE)} disables all of these fast paths and
-reverts to the standard reference implementation so you can compare
-results directly. Any value other than \code{TRUE} or \code{FALSE} stops with an
-error.}
+\item{\code{mostr.fast_path}}{Default \code{TRUE}. Master switch for mostr's
+compiled fast paths across \code{"mostr"}, \code{"orm"}, and \code{"vglm"} fits:
+sufficient-statistics row compression in \code{\link[=mostm]{mostm()}}, profile
+deduplication, factorized C++ SOP recursion, batched C++ MVN and
+bootstrap/FWB refitting and SOP accumulation, and compiled draw
+reduction across \code{\link[=sops]{sops()}}, \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}},
+\code{\link[=avg_state_time]{avg_state_time()}}, \code{\link[=comparisons]{comparisons()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}, and
+\code{\link[=inferences]{inferences()}}. Setting \code{options(mostr.fast_path = FALSE)} disables all
+of these fast paths and reverts to the standard reference implementation
+so you can compare results directly. Any value other than \code{TRUE} or
+\code{FALSE} stops with an error.}
 \item{\code{mostr.threads}}{Default \code{1L} thread. Sets the maximum number of
-OpenMP threads used by compiled prediction and draw-reduction steps in
-single calls, clamped by \code{OMP_NUM_THREADS} and \code{OMP_THREAD_LIMIT}.
-Keeping the default of \code{1L} ensures that running many independent
-simulations in parallel (for example via \code{future}) does not oversubscribe
-CPU cores. For \code{\link[=inferences]{inferences()}} and \code{\link[=bootstrap_model_coefs]{bootstrap_model_coefs()}}, pass
-\code{workers} explicitly (\code{workers = NULL} or \code{1} stays strictly
-single-threaded; \code{workers > 1} runs parallel R workers that each stay
-single-threaded). Results are identical regardless of thread count.}
+OpenMP threads used by single-call model fitting (\code{\link[=mostm]{mostm()}}), compiled
+prediction, and draw-reduction steps, clamped by \code{OMP_NUM_THREADS} and
+\code{OMP_THREAD_LIMIT}. Keeping the default of \code{1L} ensures that running many
+independent simulations in parallel (for example via \code{future}) does not
+oversubscribe CPU cores. For \code{\link[=inferences]{inferences()}} and
+\code{\link[=bootstrap_model_coefs]{bootstrap_model_coefs()}}, pass \code{workers} explicitly (\code{workers = NULL} or
+\code{1} stays strictly single-threaded; \code{workers > 1} parallelizes across
+draws). Results are identical regardless of thread count.}
 \item{\code{mostr.max_batched_design_rows}}{Default \code{5e4} rows. For each visit,
 the state occupancy probabilities need one design row for every profile
 and every state a patient can be in before the visit. Up to this many
@@ -111,6 +114,6 @@ old_options <- options(mostr.delta_max_bytes = 512 * 1024^2)
 options(old_options)
 }
 \seealso{
-\code{\link[=inferences]{inferences()}}, \code{\link[=sops]{sops()}}, \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}},
+\code{\link[=mostm]{mostm()}}, \code{\link[=inferences]{inferences()}}, \code{\link[=sops]{sops()}}, \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}},
 \code{\link[=avg_state_time]{avg_state_time()}}, \code{\link[=comparisons]{comparisons()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}
 }

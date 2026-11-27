@@ -34,6 +34,7 @@ local_delta_orm_fit <- local({
       fit <<- mostm(
         ordered(y) ~ time + tx + yprev,
         data = data,
+        engine = "orm",
         id_var = "id",
         absorb = 6
       )
@@ -59,6 +60,7 @@ test_that("explicit zero ORM penalties preserve unpenalized inference", {
     model <- mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
+      engine = "orm",
       id_var = "id",
       absorb = 6,
       penalty = 0,

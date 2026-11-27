@@ -9,10 +9,11 @@ Authors@R: c(
 Description: Estimate state occupancy probabilities, expected time in
     states and treatment contrasts for longitudinal ordinal outcomes using
     discrete-time Markov transition models, following Rohde et al. (2024)
-    <doi:10.1002/sim.10133>. Supports first- and second-order (partial)
-    proportional-odds models fitted with 'rms', 'VGAM', or 'rmsb'.
-    Confidence intervals come from the delta method, from simulating the
-    model coefficients, or from bootstrap resampling of patients. Also
+    <doi:10.1002/sim.10133>. Includes a fast built-in proportional-odds
+    cumulative logit engine ("mostr") alongside optional 'rms', 'VGAM', and
+    'rmsb' engines for first- and second-order (partial) proportional-odds
+    models. Confidence intervals come from the delta method, from simulating
+    the model coefficients, or from bootstrap resampling of patients. Also
     simulates ordinal trajectories from models based on three clinical
     trials and plots observed and estimated trajectories.
 License: GPL (>= 2)
@@ -27,7 +28,7 @@ Imports:
     methods,
     mvtnorm,
     rlang,
-    rms,
+    splines,
     stats,
     VGAM
 LinkingTo:
@@ -41,6 +42,7 @@ Suggests:
     Matrix,
     pkgload,
     posterior,
+    rms,
     rmsb,
     rmarkdown,
     tidyr,

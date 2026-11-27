@@ -68,6 +68,7 @@ test_that("orm robust covariance is preserved when time units change", {
   days <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = case$data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
@@ -76,6 +77,7 @@ test_that("orm robust covariance is preserved when time units change", {
   minutes <- mostm(
     ordered(y) ~ minutes + tx + yprev,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
@@ -214,6 +216,7 @@ test_that("the orm engine stores package robust covariance metadata by default",
   fit <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = case$data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
@@ -272,6 +275,7 @@ test_that("weighted orm scores equal numerical weighted row likelihood derivativ
   wrapped <- suppressWarnings(mostm(
     ordered(y) ~ time + tx + yprev,
     data = weighted_data,
+    engine = "orm",
     weights = case_weight,
     id_var = "id",
     absorb = 6

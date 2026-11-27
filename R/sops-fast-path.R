@@ -37,9 +37,10 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }
+  is_mostr <- inherits(model, "mostr_fit")
   is_orm <- inherits(model, "orm")
-  if (!is_orm && !inherits(model, "vglm")) {
-    mostr_abort("markov_msm_build() supports only vglm and orm models.")
+  if (!is_mostr && !is_orm && !inherits(model, "vglm")) {
+    mostr_abort("markov_msm_build() supports only mostr_fit, vglm, and orm models.")
   }
   Gamma <- get_effective_coefs(model)
   validate_sop_threshold_count(Gamma, settings$y_levels)
@@ -82,9 +83,11 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   # The design matrix columns used by the effective coefficient matrix. For
   # inline transforms such as rms::rcs(), model.matrix() uses the fitted terms
   # object's predvars, including stored knot locations.
-  terms <- if (!is_orm) stats::delete.response(stats::terms(model))
+  terms <- if (!is_mostr && !is_orm) stats::delete.response(stats::terms(model))
   design <- function(data) {
-    X <- if (is_orm) {
+    X <- if (is_mostr) {
+      mostr_model_matrix(model, data, include_intercept = TRUE)
+    } else if (is_orm) {
       orm_model_matrix(model, data, include_intercept = TRUE)
     } else {
       vglm_prediction_design(model, data, terms)

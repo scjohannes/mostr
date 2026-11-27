@@ -138,12 +138,14 @@ test_that("bootstrap_model_coefs() drops absent states from a renamed previous-s
   fit_yprev <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
   fit_renamed <- mostm(
     ordered(y) ~ time + tx + prev_state,
     data = renamed,
+    engine = "orm",
     id_var = "id",
     p_var = "prev_state",
     absorb = 6

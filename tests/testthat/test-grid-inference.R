@@ -18,8 +18,8 @@ inference_crossing_settings <- function() {
     list(method = "delta", vcov = "unconditional")
   )
   settings <- list()
-  for (engine in c("orm", "vglm")) {
-    for (time in c("linear", "rcs", "factor")) {
+  for (engine in grid_engines()) {
+    for (time in c("linear", grid_spline_time(engine), "factor")) {
       for (method in methods) {
         settings[[length(settings) + 1L]] <- inference_setting(
           engine = engine,
@@ -43,8 +43,8 @@ test_that("MVN and analytical inference hold their limits on every engine and ti
   if (grid_on_cran()) {
     settings <- Filter(
       function(setting) {
-        (setting$engine == "orm" && setting$time == "linear") ||
-          (setting$engine == "vglm" && setting$time == "rcs")
+        (setting$engine == "mostr" && setting$time == "linear") ||
+          (setting$engine == "vglm" && setting$time == "ns")
       },
       settings
     )
@@ -68,9 +68,12 @@ test_that("weighted profile draws of the fractional bootstrap reproduce the aver
   # This holds for differences; a weighted mean of ratios is not the ratio
   # of weighted means, so ratios are not checked.
   skip_on_cran()
-  checks <- list(
-    list(cell = grid_cell("orm"), results = c("sop", "time_contrast")),
-    list(cell = grid_cell("vglm", time = "factor"), results = c("contrast", "time"))
+  checks <- c(
+    list(
+      list(cell = grid_cell("mostr"), results = c("sop", "time_contrast")),
+      list(cell = grid_cell("vglm", time = "factor"), results = c("contrast", "time"))
+    ),
+    if (grid_has_rms()) list(list(cell = grid_cell("orm"), results = c("sop")))
   )
   for (check in checks) {
     cell <- check$cell
@@ -125,13 +128,14 @@ test_that("`type` and `cadjust` change conditional but not unconditional varianc
   # clustered coefficient covariance, which conditional variance uses.
   # Unconditional variance computes its own covariance from each patient's
   # contribution, so the fit-time correction must not reach it.
-  for (engine in c("orm", "vglm")) {
+  for (engine in grid_engines()) {
     cell <- grid_cell(engine)
     data <- grid_cell_data(cell)
     fit_with <- function(type, cadjust) {
       args <- list(
-        if (engine == "orm") y ~ time + tx + age + yprev else ordered(y) ~ time + tx + age + yprev,
+        if (engine %in% c("mostr", "orm")) y ~ time + tx + age + yprev else ordered(y) ~ time + tx + age + yprev,
         data = data,
+        engine = engine,
         id_var = "id",
         first_followup_time = 1,
         absorb = grid_n_states,
@@ -139,7 +143,6 @@ test_that("`type` and `cadjust` change conditional but not unconditional varianc
         cadjust = cadjust
       )
       if (engine == "vglm") {
-        args$engine <- "vglm"
         args$family <- VGAM::cumulative(reverse = TRUE, parallel = TRUE)
       }
       suppressWarnings(do.call(mostm, args))

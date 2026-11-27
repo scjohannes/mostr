@@ -10,8 +10,14 @@
 #'   engine. [mostm()] stores the data used for fitting, and the bootstrap
 #'   resamples patients from those stored data.
 #' @param n_draws Number of bootstrap refits, as `n_draws` in [inferences()].
-#' @param workers Number of workers for parallel processing. If NULL (default)
-#'   or 1, sequential processing is used. If > 1, uses parallel processing.
+#' @param workers Number of parallel workers/threads. If `NULL` (default) or `1`,
+#'   runs strictly single-threaded (`1` thread, no OpenMP threads or background
+#'   processes spawned), so calling `bootstrap_model_coefs()` inside parallel
+#'   `future` simulations will not oversubscribe CPU cores. If `> 1`, fast
+#'   `"orm"` refits run in parallel with up to `workers` C++ OpenMP threads
+#'   (capped by `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`), while other engines
+#'   run in separate R processes started by `future.callr` (each forced
+#'   single-threaded).
 #' @param use_coefstart Logical. If `TRUE`, each refit starts from the
 #'   original model coefficients, which can speed up convergence. Only models
 #'   fitted with `engine = "vglm"` accept starting coefficients, so `TRUE` with
@@ -77,8 +83,12 @@
 #' The refits do not use an rms `datadist`: a `datadist` you have set with
 #' `options(datadist = ...)` is ignored during the refits and left as it is.
 #'
-#' With `workers > 1`, the refits run in separate R processes started by
-#' the `future.callr` package.
+#' With `workers = NULL` (the default) or `workers = 1`, refits run strictly
+#' single-threaded so parallel simulation loops using `future` do not
+#' oversubscribe cores. With `workers > 1`, fast `"orm"` refits parallelize
+#' directly across draws with C++ OpenMP threads (respecting `OMP_NUM_THREADS`
+#' and `OMP_THREAD_LIMIT`); other engines run in separate R processes started
+#' by the `future.callr` package.
 #'
 #' \strong{Previous-state type:} \code{yprev} may be a factor for categorical
 #' previous-state effects or numeric for linear/spline effects. Refits keep
@@ -94,7 +104,7 @@
 #' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -119,9 +129,9 @@ bootstrap_model_coefs <- function(
 ) {
 
   # Check model class
-  if (!inherits(model, c("orm", "vglm", "robcov_vglm"))) {
+  if (!inherits(model, c("mostr_fit", "orm", "vglm", "robcov_vglm"))) {
     mostr_abort(
-      "model must be an orm object (rms package) or vglm object (VGAM package)."
+      "model must be a mostr_fit, orm (rms package), or vglm (VGAM package) object."
     )
   }
   check_use_coefstart(use_coefstart, model)
@@ -166,23 +176,26 @@ bootstrap_model_coefs <- function(
     character(1)
   )
 
-  # Generate bootstrap ID samples using fast helper (memory-efficient JIT approach)
-  boot_ids <- fast_group_bootstrap(
-    data = data,
-    id_var = id_var,
-    n_boot = n_draws
-  )
-  check_bootstrap_constraint_outcomes(
-    boot_ids,
-    refit_data = data,
-    id_var = id_var,
-    response_col = response_col,
-    model = model,
-    fwb = FALSE
-  )
+  # Fast batched C++ path for `orm` coefficient bootstrap: generate exact same
+  # `sample.int()` patient multiplicities without per-draw `ave()`/`paste()`/
+  # `data.frame()` overhead, solve all B draws in ONE C++ call (strictly 1T
+  # when `workers` is NULL/1, or `min(workers, omp_cap)` OpenMP threads when
+  # `workers > 1`), and fall back draw-by-draw to `analysis_fn` only when
+  # support drops or a draw does not converge.
+  n_threads <- mostr_resolve_threads(workers = workers)
+  worker_parallel <- !is.null(workers) && workers > 1
+  orm_ctx <- if (mostr_can_fast_bootstrap(model)) {
+    mostr_build_bootstrap_context(model, data, id_var)
+  } else {
+    NULL
+  }
 
   # Define analysis function
   analysis_fn <- function(boot_data) {
+    if (worker_parallel) {
+      old_th <- options(mostr.threads = 1L)
+      on.exit(options(old_th), add = TRUE)
+    }
     # A patient drawn more than once enters the refit as separate patients.
     if (!is.null(boot_data$new_id)) {
       boot_data[[id_var]] <- boot_data$new_id
@@ -231,20 +244,112 @@ bootstrap_model_coefs <- function(
     as.list(coefs)
   }
 
-  # Apply analysis function to bootstrap samples with JIT materialization
-  bs_coefs_list <- apply_to_bootstrap(
-    boot_samples = boot_ids,
-    analysis_fn = analysis_fn,
-    data = data,
-    id_var = id_var,
-    workers = workers,
-    packages = c("rms", "VGAM", "stats"),
-    globals = c(
-      "model",
-      "factor_cols",
-      "id_var"
+  if (!is.null(orm_ctx)) {
+    boot_mat <- bootstrap_sample_matrix(
+      data = data,
+      id_var = id_var,
+      n_boot = n_draws
     )
-  )
+    batch <- mostr_bootstrap_refit_batch(
+      ctx = orm_ctx,
+      method = "bootstrap",
+      pat_weights = boot_mat$pat_mult,
+      n_threads = n_threads
+    )
+
+    # Draws lacking the reference level of a factor previous-state column must
+    # run through `analysis_fn` to set the affected coefficients to NA and emit
+    # the `lacks_reference` warning (even if that column is not in the formula).
+    if (length(previous_cols) > 0L) {
+      data_pat_idx <- match(as.character(data[[id_var]]), orm_ctx$pat_ids)
+      for (col in previous_cols) {
+        ref_pats <- unique(data_pat_idx[
+          as_state_labels(data[[col]]) == reference_levels[[col]]
+        ])
+        ref_pats <- ref_pats[!is.na(ref_pats)]
+        lacks_ref <- if (length(ref_pats) == 0L) {
+          rep(TRUE, n_draws)
+        } else {
+          colSums(boot_mat$pat_mult[ref_pats, , drop = FALSE]) == 0L
+        }
+        if (any(lacks_ref)) {
+          batch$fallback[lacks_ref] <- TRUE
+        }
+      }
+    }
+
+    if (!any(batch$fallback)) {
+      result <- data.frame(boot_id = seq_len(n_draws), check.names = FALSE)
+      cnames <- orm_ctx$coef_names
+      for (j in seq_along(cnames)) {
+        result[[cnames[j]]] <- as.double(batch$coef_mat[j, ])
+      }
+      return(result)
+    }
+
+    row_plan <- bootstrap_row_plan(data, id_var)
+    bs_coefs_list <- vector("list", n_draws)
+    cnames <- orm_ctx$coef_names
+    fb_idx <- which(batch$fallback)
+    ok_idx <- which(!batch$fallback)
+    for (b in ok_idx) {
+      v <- batch$coef_mat[, b]
+      names(v) <- cnames
+      bs_coefs_list[[b]] <- as.list(v)
+    }
+    for (b in fb_idx) {
+      b_ids <- if (!is.null(boot_mat$boot_ids)) {
+        boot_mat$boot_ids[[b]]
+      } else {
+        bootstrap_id_table_from_pos(
+          boot_mat$unique_ids,
+          boot_mat$sampled_pos[, b],
+          b
+        )
+      }
+      boot_data <- materialize_bootstrap_sample_indexed(
+        b_ids,
+        data,
+        id_var,
+        row_plan
+      )
+      bs_coefs_list[[b]] <- run_draw_recording_failure(function() {
+        run_draw_recording_crossings(analysis_fn, boot_data)
+      })
+    }
+    stop_crossed_threshold_draws(bs_coefs_list, "bootstrap samples", "sample")
+    bs_coefs_list <- collect_failed_draws(bs_coefs_list)
+  } else {
+    # Generate bootstrap ID samples using fast helper (memory-efficient JIT approach)
+    boot_ids <- fast_group_bootstrap(
+      data = data,
+      id_var = id_var,
+      n_boot = n_draws
+    )
+    check_bootstrap_constraint_outcomes(
+      boot_ids,
+      refit_data = data,
+      id_var = id_var,
+      response_col = response_col,
+      model = model,
+      fwb = FALSE
+    )
+
+    # Apply analysis function to bootstrap samples with JIT materialization
+    bs_coefs_list <- apply_to_bootstrap(
+      boot_samples = boot_ids,
+      analysis_fn = analysis_fn,
+      data = data,
+      id_var = id_var,
+      workers = workers,
+      packages = bootstrap_worker_packages(model),
+      globals = c(
+        "model",
+        "factor_cols",
+        "id_var"
+      )
+    )
+  }
 
   n_lacking <- sum(vapply(
     bs_coefs_list,
@@ -312,6 +417,13 @@ bootstrap_coef_positions <- function(fit, column) {
     return(c(
       positions[["(Intercept)"]],
       unlist(positions[model_columns], use.names = FALSE)
+    ))
+  }
+
+  if (inherits(fit, "mostr_fit")) {
+    return(c(
+      seq_len(fit$non.slopes),
+      unlist(fit$term_assign[terms_with_column], use.names = FALSE)
     ))
   }
 

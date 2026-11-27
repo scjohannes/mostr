@@ -46,6 +46,7 @@ test_that("Markov workflows reject links other than the logit", {
               ordered(y) ~ time + tx + yprev,
               family = "probit",
               data = data,
+              engine = "orm",
               id_var = "id",
               absorb = 6
             )

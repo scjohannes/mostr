@@ -106,7 +106,9 @@ soprob_markov_r_engine <- function(
   n_draws_total <- dots$.n_draws_total
   prediction_cache_arg <- if (is.null(p2_var)) dots$.prediction_cache else NULL
 
-  ftype <- if (inherits(object, "blrm")) {
+  ftype <- if (inherits(object, "mostr_fit")) {
+    "mostr"
+  } else if (inherits(object, "blrm")) {
     "rmsb"
   } else if (inherits(object, "robcov_vglm")) {
     "robcov"
@@ -154,6 +156,7 @@ soprob_markov_r_engine <- function(
   # Define prediction function
   prd <- switch(
     ftype,
+    mostr = function(obj, d) predict_mostr_response_markov(obj, d),
     rms = function(obj, d) predict_orm_response_markov(obj, d),
     vglm = function(obj, d) predict_vglm_response_markov(obj, d),
     rmsb = function(obj, d) {
@@ -351,7 +354,7 @@ fitted_threshold_count <- function(model) {
     }
     return(nrow(constraint_list[[1L]]))
   }
-  if (inherits(model, c("orm", "blrm"))) {
+  if (inherits(model, c("mostr_fit", "orm", "blrm"))) {
     count <- model$non.slopes
     if (length(count) == 1L && is.numeric(count) && !is.na(count)) {
       return(as.integer(count))

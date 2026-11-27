@@ -58,11 +58,12 @@
 #'   `1`, runs strictly single-threaded (`1` thread, with no OpenMP threads or
 #'   background R processes spawned), which prevents CPU oversubscription when
 #'   running many independent simulations in parallel with `future`. If `> 1`,
-#'   fast `"mvn"` runs for `"orm"` and `"vglm"` models parallelize across draws
-#'   using up to `workers` C++ OpenMP threads (capped by `OMP_NUM_THREADS` and
-#'   `OMP_THREAD_LIMIT`) without spawning R worker processes, while bootstrap,
-#'   FWB, and fallback paths distribute draws across `workers` R workers (each
-#'   forced single-threaded).
+#'   fast `"mvn"` runs (for `"mostr"`, `"orm"`, and `"vglm"` models) and
+#'   batched `"mostr"` bootstrap/FWB runs parallelize across draws using up to
+#'   `workers` C++ OpenMP threads (capped by `OMP_NUM_THREADS` and
+#'   `OMP_THREAD_LIMIT`) without spawning R worker processes, while other
+#'   bootstrap/FWB and fallback paths distribute draws across `workers` R
+#'   workers (each forced single-threaded).
 #' @param conf_level Confidence level for intervals (default 0.95). For `blrm`
 #'   SOP objects this argument is ignored; rerun `sops()`/`avg_sops()` with
 #'   `conf_level` to change posterior intervals.
@@ -297,15 +298,17 @@
 #' single-threaded without spawning OpenMP threads or background processes, so
 #' calling `mostm()` and `inferences()` inside parallel `future` simulation
 #' loops does not oversubscribe CPU cores. Setting `workers > 1` runs compiled
-#' `"mvn"` batches for `"orm"` and `"vglm"` models across up to `workers` C++
+#' `"mvn"` batches (for `"mostr"`, `"orm"`, and `"vglm"` models) and batched
+#' `"mostr"` bootstrap/FWB refits and predictions across up to `workers` C++
 #' OpenMP threads (respecting `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`) without
-#' spawning R worker processes; bootstrap, FWB, and fallback paths distribute
-#' draws across `workers` R worker processes and force single-threaded C++
-#' execution inside each worker to prevent nested parallelism. Single-call
-#' prediction and draw-reduction steps default to `1` thread unless
-#' `options(mostr.threads = k)` is set. Set `options(mostr.fast_path = FALSE)`
-#' to disable the optimized prediction, MVN, and draw-reduction paths and run
-#' the standard reference implementation instead; see [mostr_options].
+#' spawning R worker processes; other bootstrap, FWB, and fallback paths
+#' distribute draws across `workers` R worker processes and force
+#' single-threaded C++ execution inside each worker to prevent nested
+#' parallelism. Single-call fitting, prediction, and draw-reduction steps
+#' default to `1` thread unless `options(mostr.threads = k)` is set. Set
+#' `options(mostr.fast_path = FALSE)` to disable all optimized fitting,
+#' prediction, MVN, bootstrap/FWB, and draw-reduction paths and run the
+#' standard reference implementation instead; see [mostr_options].
 #'
 #' Fractional weighted bootstrap keeps every row in
 #' the refit data with positive patient-level weights, so it is available for
@@ -397,7 +400,7 @@
 #' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -946,7 +949,7 @@ inferences_simulation <- function(
   }
 
   execution_plan <- NULL
-  if (inherits(model_chk, c("vglm", "orm")) && !inherits(model_chk, "blrm")) {
+  if (inherits(model_chk, c("mostr_fit", "vglm", "orm")) && !inherits(model_chk, "blrm")) {
     execution_plan <- tryCatch(
       compile_sop_execution_plan(
         model = model_chk,
@@ -1022,7 +1025,8 @@ inferences_simulation <- function(
   sim_results <- apply_sop_simulation_draws(
     n_draws = nrow(beta_draws),
     analysis_fn = analysis_fn,
-    workers = workers
+    workers = workers,
+    packages = c(bootstrap_worker_packages(model), "mostr")
   )
 
   # --- 6. Combine fixed-order draw cells ---

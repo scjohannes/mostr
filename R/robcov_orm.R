@@ -209,6 +209,57 @@ orm_penalty_gradient <- function(fit, coefficients) {
   gradient
 }
 
+orm_fast_invert_info <- function(fit) {
+  info <- fit$info.matrix
+  if (
+    !is.list(info) ||
+      !all(c("a", "b", "ab") %in% names(info)) ||
+      any(info$xname %in% c("log(sigma)", "sigma2"))
+  ) {
+    return(NULL)
+  }
+  a <- info$a
+  ab <- info$ab
+  b <- info$b
+  if (!is.matrix(ab) || !is.matrix(b)) {
+    return(NULL)
+  }
+  k <- nrow(ab)
+  p <- ncol(ab)
+  if (k == 1L) {
+    a_diag <- if (is.list(a)) as.double(a$a[1L]) else as.double(a[1L, 1L])
+    a_sub <- double()
+  } else if (is.matrix(a) && nrow(a) == k && ncol(a) >= 2L) {
+    a_diag <- as.double(a[, 1L])
+    a_sub <- as.double(a[-k, 2L])
+  } else {
+    return(NULL)
+  }
+  sc <- info$scale
+  has_scale <- is.list(sc) && length(sc$mean) == p && length(sc$sd) == p
+  xbar <- if (has_scale) as.double(sc$mean) else double()
+  xsd <- if (has_scale) as.double(sc$sd) else double()
+
+  res <- cpp_orm_invert_info(
+    a_diag = a_diag,
+    a_sub = a_sub,
+    ab = ab,
+    b = b,
+    has_scale = has_scale,
+    xbar = xbar,
+    xsd = xsd
+  )
+  if (!isTRUE(res$ok)) {
+    return(NULL)
+  }
+  inv <- res$inv
+  nm <- c(info$iname, info$xname)
+  if (length(nm) == ncol(inv)) {
+    dimnames(inv) <- list(nm, nm)
+  }
+  inv
+}
+
 orm_model_bread <- function(fit) {
   coefficients <- stats::coef(fit)
   penalized <- orm_fit_is_penalized(fit)
@@ -235,10 +286,13 @@ orm_model_bread <- function(fit) {
     if (!is.null(bread)) {
       source <- "orig.var"
     } else {
-      bread <- tryCatch(
-        stats::vcov(fit, intercepts = "all"),
-        error = function(e) NULL
-      )
+      bread <- orm_fast_invert_info(fit)
+      if (is.null(bread)) {
+        bread <- tryCatch(
+          stats::vcov(fit, intercepts = "all"),
+          error = function(e) NULL
+        )
+      }
     }
   }
   if (is.null(bread)) {
@@ -323,15 +377,6 @@ robcov_orm <- function(
     )
   }
 
-  scores <- compute_scores_orm(fit)
-  if (
-    !is.matrix(scores) ||
-      !identical(dim(scores), c(n, p)) ||
-      !identical(colnames(scores), names(coefficients)) ||
-      any(!is.finite(scores))
-  ) {
-    mostr_abort("Observation-level orm scores are incomplete or misaligned.")
-  }
   weights <- orm_case_weights(fit, n)
   weighted <- any(weights != 1)
   represented <- weights > 0
@@ -350,22 +395,56 @@ robcov_orm <- function(
       )
     }
     represented_cluster <- cluster[represented]
-    cluster_group <- as.factor(represented_cluster)
-    sandwich_scores <- rowsum(
-      scores[represented, , drop = FALSE],
-      cluster_group,
-      reorder = FALSE
-    )
-    n_clusters <- nrow(sandwich_scores)
+    if (is.factor(represented_cluster)) {
+      represented_cluster <- droplevels(represented_cluster)
+      n_clusters <- nlevels(represented_cluster)
+      rep_int <- as.integer(represented_cluster)
+    } else {
+      u_clusters <- unique(represented_cluster)
+      n_clusters <- length(u_clusters)
+      rep_int <- match(represented_cluster, u_clusters)
+    }
     if (n_clusters < 2L) {
       mostr_abort(
         "Cluster-robust covariance requires at least two clusters represented ",
         "by positive-weight rows."
       )
     }
+    cluster_int <- integer(n)
+    cluster_int[represented] <- rep_int
+    sandwich_scores <- compute_scores_orm_native(
+      fit,
+      weights = if (weighted) weights else double(),
+      cluster_int = cluster_int,
+      n_clusters = n_clusters
+    )
   } else {
-    sandwich_scores <- scores[represented, , drop = FALSE]
     n_clusters <- NULL
+    if (all(represented)) {
+      sandwich_scores <- compute_scores_orm_native(
+        fit,
+        weights = if (weighted) weights else double(),
+        cluster_int = integer(),
+        n_clusters = 0L
+      )
+    } else {
+      row_int <- integer(n)
+      row_int[represented] <- seq_len(n_represented)
+      sandwich_scores <- compute_scores_orm_native(
+        fit,
+        weights = if (weighted) weights else double(),
+        cluster_int = row_int,
+        n_clusters = n_represented
+      )
+    }
+  }
+  if (
+    !is.matrix(sandwich_scores) ||
+      ncol(sandwich_scores) != p ||
+      !identical(colnames(sandwich_scores), names(coefficients)) ||
+      any(!is.finite(sandwich_scores))
+  ) {
+    mostr_abort("Observation-level orm scores are incomplete or misaligned.")
   }
   # The scores are log-likelihood gradients. A penalized fit maximizes
   # loglik - 0.5 * beta' P beta, so at its estimate the scores sum to the
@@ -441,9 +520,17 @@ robcov_orm <- function(
   result
 }
 
-compute_scores_orm <- function(model) {
-  if (!inherits(model, "orm")) {
-    mostr_abort("'model' must be an orm object.")
+# Fast C++ score and cluster-summed score calculation for proportional-odds orm
+# models. Never materializes n x M `eta` or `d_eta` matrices while keeping exact
+# tail-probability formulas for extreme outliers (issue #48).
+compute_scores_orm_native <- function(
+  model,
+  weights = NULL,
+  cluster_int = integer(),
+  n_clusters = 0L
+) {
+  if (!inherits(model, c("mostr_fit", "orm"))) {
+    mostr_abort("'model' must be a mostr_fit or orm object.")
   }
   if (is.null(model$x) || is.null(model$y)) {
     mostr_abort(
@@ -453,82 +540,81 @@ compute_scores_orm <- function(model) {
   }
 
   beta <- stats::coef(model)
-  Gamma <- get_effective_coefs(model, beta = beta)
-  X <- cbind("(Intercept)" = 1, as.matrix(model$x))
-  X <- X[, colnames(Gamma), drop = FALSE]
+  M <- model$non.slopes
+  if (is.null(M) || length(M) != 1L || M < 1L || length(beta) < M) {
+    mostr_abort("Cannot determine the number of orm threshold coefficients.")
+  }
+  M <- as.integer(M)
+  coef_names <- names(beta)
+  alpha <- as.double(beta[seq_len(M)])
+  slope_names <- coef_names[-seq_len(M)]
+  slopes <- as.double(beta[-seq_len(M)])
 
-  eta <- X %*% t(Gamma)
+  X <- model$x
+  if (!is.matrix(X) || storage.mode(X) != "double") {
+    X <- as.matrix(X)
+    storage.mode(X) <- "double"
+  }
+  if (
+    length(slope_names) > 0L &&
+      !identical(colnames(X), slope_names) &&
+      all(slope_names %in% colnames(X))
+  ) {
+    X <- X[, slope_names, drop = FALSE]
+  }
+  n <- nrow(X)
 
-  y_levels <- as_state_labels(model$yunique)
-  y_idx <- match(as_state_labels(model$y), y_levels)
-  if (anyNA(y_idx)) {
+  y_raw <- model$y
+  y_unique <- model$yunique
+  # Fast integer/factor matching without character coercion when types align.
+  if (
+    is.factor(y_raw) &&
+      identical(as.character(levels(y_raw)), as.character(y_unique))
+  ) {
+    y_idx <- as.integer(y_raw)
+  } else if (is.numeric(y_raw) && is.numeric(y_unique)) {
+    y_idx <- match(y_raw, y_unique)
+  } else {
+    y_idx <- match(as_state_labels(y_raw), as_state_labels(y_unique))
+  }
+  if (length(y_idx) != n || anyNA(y_idx)) {
     mostr_abort("Could not match orm response values to fitted outcome levels.")
   }
 
-  n <- nrow(X)
-  M <- nrow(Gamma)
-  d_eta <- matrix(0, nrow = n, ncol = M)
-
-  # Derivatives of each row's log-likelihood with respect to eta, where
-  # F = plogis and F(eta_k) = P(Y > state k). The textbook form
-  # F(eta)(1 - F(eta)) / P(Y = observed state) is not used: when the observed
-  # state's probability is below .Machine$double.eps, `1 - plogis(eta)` or
-  # `plogis(eta_{k-1}) - plogis(eta_k)` cancels to 0, and the old floor on the
-  # probability turned the score of exactly these outlying rows into 0
-  # (issue #48). The forms below cancel the common factor algebraically, use
-  # upper tails (`lower.tail = FALSE`) instead of `1 - plogis()`, and take
-  # ratios of tail probabilities on the log scale so that they stay exact even
-  # when both tails underflow.
-  lowest <- y_idx == 1L
-  d_eta[lowest, 1L] <- -stats::plogis(eta[lowest, 1L])
-  highest <- y_idx == M + 1L
-  d_eta[highest, M] <- stats::plogis(eta[highest, M], lower.tail = FALSE)
-
-  middle <- which(y_idx > 1L & y_idx <= M)
-  if (length(middle) > 0L) {
-    k <- y_idx[middle]
-    upper <- cbind(middle, k - 1L)
-    lower <- cbind(middle, k)
-    a <- eta[upper]
-    b <- eta[lower]
-    # eta_{k-1} - eta_k from the coefficient differences rather than a - b,
-    # which would lose precision when |eta| is large. With
-    # P(Y = k) = F(a) F(-b) (1 - exp(b - a)), the scores are
-    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
-    gap <- rowSums(
-      X[middle, , drop = FALSE] *
-        (Gamma[k - 1L, , drop = FALSE] - Gamma[k, , drop = FALSE])
-    )
-    # Crossed cut-points give the observed state a probability of zero or
-    # less; its log-likelihood and score are then undefined.
-    crossed <- !is.na(gap) & gap <= 0
-    if (any(crossed)) {
-      mostr_abort(
-        "Cannot compute orm scores: the fitted cut-points cross for ",
-        sum(crossed),
-        " row(s), so their observed states have a fitted probability of ",
-        "zero or less."
-      )
-    }
-    one_minus_ratio <- -expm1(-gap)
-    d_eta[upper] <- exp(
-      stats::plogis(a, lower.tail = FALSE, log.p = TRUE) -
-        stats::plogis(b, lower.tail = FALSE, log.p = TRUE)
-    ) /
-      one_minus_ratio
-    d_eta[lower] <- -exp(
-      stats::plogis(b, log.p = TRUE) - stats::plogis(a, log.p = TRUE)
-    ) /
-      one_minus_ratio
+  if (is.null(weights)) {
+    w <- orm_case_weights(model, n)
+    weights <- if (all(w == 1)) double() else as.double(w)
   }
 
-  intercept_scores <- d_eta
-  slope_scores <- as.matrix(model$x) * rowSums(d_eta)
-  scores <- cbind(intercept_scores, slope_scores)
-  weights <- orm_case_weights(model, n)
-  scores <- scores * weights
-  colnames(scores) <- names(beta)
+  res <- cpp_orm_scores(
+    X = X,
+    y_idx = as.integer(y_idx),
+    alpha = alpha,
+    beta = slopes,
+    weights = as.double(weights),
+    cluster_idx = as.integer(cluster_int),
+    n_clusters = as.integer(n_clusters)
+  )
+  if (res$crossed_count > 0L) {
+    mostr_abort(
+      "Cannot compute orm scores: the fitted cut-points cross for ",
+      res$crossed_count,
+      " row(s), so their observed states have a fitted probability of ",
+      "zero or less."
+    )
+  }
+  scores <- res$scores
+  colnames(scores) <- coef_names
   scores
+}
+
+compute_scores_orm <- function(model) {
+  compute_scores_orm_native(
+    model,
+    weights = NULL,
+    cluster_int = integer(),
+    n_clusters = 0L
+  )
 }
 
 align_cluster_orm <- function(model, cluster, n_scores) {

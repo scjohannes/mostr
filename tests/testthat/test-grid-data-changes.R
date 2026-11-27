@@ -50,7 +50,10 @@ test_that("bootstrap draws do not depend on how patient IDs are written (N14)", 
   # Patients are drawn by their position in the order in which they first
   # appear, which these relabellings keep, so the same seed gives the same
   # draws. Shuffling the rows changes that order, so it is not compared here.
-  cells <- list(grid_cell("orm"), grid_cell("vglm", time = "factor"))
+  cells <- c(
+    list(grid_cell("mostr"), grid_cell("vglm", time = "factor")),
+    if (grid_has_rms()) list(grid_cell("orm"))
+  )
   for (cell in cells) {
     args <- grid_public_args(cell)
     with_draws <- function(fit, method) {

@@ -56,6 +56,7 @@ test_that("designs built one previous state at a time match sops() on every mode
   orm_fit <- suppressWarnings(mostm(
     y ~ rms::rcs(time, 3) * tx + yprev + age,
     data = orm_data,
+    engine = "orm",
     id_var = "id",
     absorb = "6"
   ))
@@ -235,7 +236,7 @@ test_that("orm SOPs report a state count that differs from the fit and a missing
   # Death, state 6, is left out of `absorb` on purpose, so `mostm()` warns
   # and prediction then has no transitions out of it to work with.
   expect_warning(
-    fit <- mostm(y ~ time + tx + yprev + age, data = data, id_var = "id"),
+    fit <- mostm(y ~ time + tx + yprev + age, data = data, engine = "orm", id_var = "id"),
     class = "mostr_warning_outcome_only_states"
   )
   baseline <- data[!duplicated(data$id), ][1:3, , drop = FALSE]
@@ -362,12 +363,14 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
   fit_default <- mostm(
     y ~ rms::rcs(time, 3) * tx + yprev + age,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = "6"
   )
   fit_scaled <- mostm(
     y ~ rms::rcs(time, 3) * tx + yprev + age,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = "6",
     scale = TRUE
@@ -461,6 +464,7 @@ test_that("orm checks the size of an MVN covariance matrix", {
   fit <- mostm(
     y ~ rms::rcs(time, 3) * tx + yprev + age,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = "6"
   )
@@ -498,6 +502,7 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
   first_fit <- mostm(
     y ~ tx + yprev + rms::rcs(time, 4),
     data = first_data,
+    engine = "orm",
     id_var = "id",
     absorb = 8
   )
@@ -513,6 +518,7 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
   second_fit <- mostm(
     y ~ tx + yprev + ypprev + rms::rcs(time, 4),
     data = second_data,
+    engine = "orm",
     id_var = "id",
     p2_var = "ypprev",
     absorb = 8

@@ -70,7 +70,7 @@ check_refusals <- function(rows) {
 
 # ---- Shared set-ups ----
 
-refusal_orm <- grid_cell("orm")
+refusal_orm <- grid_cell("mostr")
 refusal_vglm <- grid_cell("vglm")
 
 # A public function on a cell's shared fit, with that cell's arguments
@@ -224,12 +224,12 @@ fit_refusals <- list(
   ),
   refusal(
     "F06", "orm with factor() written inside the formula",
-    function() refusal_mostm(formula = y ~ time + factor(tx) + yprev),
+    function() refusal_mostm(formula = y ~ time + factor(tx) + yprev, engine = "orm"),
     "cannot fit a variable that is converted to a factor inside the formula"
   ),
   refusal(
     "F08", "orm with a random-effect term",
-    function() refusal_mostm(formula = y ~ time + tx + yprev + cluster(id)),
+    function() refusal_mostm(formula = y ~ time + tx + yprev + cluster(id), engine = "orm"),
     "does not support random effects"
   ),
   refusal(
@@ -244,7 +244,7 @@ fit_refusals <- list(
   ),
   refusal(
     "F11", "an argument of another engine",
-    function() refusal_mostm(coefstart = 1),
+    function() refusal_mostm(coefstart = 1, engine = "orm"),
     "Not an argument of `engine = \"orm\"`"
   ),
   refusal(
@@ -254,7 +254,7 @@ fit_refusals <- list(
   ),
   refusal(
     "F13", "orm with a VGAM family",
-    function() refusal_mostm(family = VGAM::cumulative(reverse = TRUE)),
+    function() refusal_mostm(family = VGAM::cumulative(reverse = TRUE), engine = "orm"),
     "`family` names the link function"
   ),
   refusal(
@@ -321,7 +321,7 @@ fit_refusals <- list(
   ),
   refusal(
     "F20", "an orm fit that rms could not fit",
-    function() refusal_mostm(maxit = 0),
+    function() refusal_mostm(maxit = 0, engine = "orm"),
     "`rms::orm()` could not fit the model"
   ),
   refusal(
@@ -408,7 +408,7 @@ fit_refusals <- list(
   ),
   refusal(
     "F30", "orm with a link other than the logit",
-    function() refusal_mostm(family = "probit"),
+    function() refusal_mostm(family = "probit", engine = "orm"),
     "Only cumulative-logit models are supported"
   ),
   refusal(
@@ -469,13 +469,14 @@ fit_refusals <- list(
   ),
   refusal(
     "F38", "a spline basis that rms would evaluate again on new data",
-    function() refusal_mostm(formula = y ~ splines::ns(time, 3) + tx + yprev),
+    function() refusal_mostm(formula = y ~ splines::ns(time, 3) + tx + yprev, engine = "orm"),
     "evaluated again on the prediction rows"
   )
 )
 
 test_that("mostm() refuses what it cannot fit", {
   skip_on_cran()
+  skip_if_not_installed("rms")
   check_refusals(fit_refusals)
 })
 
@@ -590,7 +591,7 @@ prediction_refusals <- list(
   refusal(
     "P05", "an orm fit that holds random effects (saved before mostm() refused them)",
     function() {
-      fit <- grid_fit(refusal_orm)
+      fit <- grid_fit(grid_cell("orm"))
       fit$sigma <- 1
       sops(fit, times = 1:4)
     },
@@ -907,6 +908,7 @@ prediction_refusals <- list(
 
 test_that("SOP and summary functions refuse what they cannot compute", {
   skip_on_cran()
+  skip_if_not_installed("rms")
   check_refusals(prediction_refusals)
 })
 

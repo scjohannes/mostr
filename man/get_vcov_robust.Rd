@@ -102,7 +102,7 @@ request recomputes the ORM covariance; otherwise a valid covariance stored by
 trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
-  ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+  ordered(y) ~ yprev + splines::ns(time, 3) + tx,
   data = model_data,
   id_var = "id",
   absorb = "8"
@@ -111,11 +111,11 @@ fit <- mostm(
 # The robust covariance stored by mostm(), clustered by patient. The
 # square roots of its diagonal entries are the robust standard errors.
 robust <- get_vcov_robust(fit)
-sqrt(diag(robust))[c("time", "tx")]
+sqrt(diag(robust))[c("yprev2", "tx")]
 
 # Recomputed with the HC1 correction for the number of coefficients
 robust_hc1 <- get_vcov_robust(fit, cluster = ~id, type = "HC1")
-sqrt(diag(robust_hc1))[c("time", "tx")]
+sqrt(diag(robust_hc1))[c("yprev2", "tx")]
 
 }
 \seealso{

@@ -77,6 +77,72 @@ fast_group_bootstrap <- function(data, id_var = "id", n_boot) {
   return(bootstrap_id_samples)
 }
 
+# Reference to the unmocked implementation so `bootstrap_sample_matrix()` honors
+# `testthat::local_mocked_bindings(fast_group_bootstrap = ...)` in tests.
+fast_group_bootstrap_default <- fast_group_bootstrap
+
+# Lightweight matrix representation of ordinary group bootstrap samples using
+# the exact same `sample.int(n_groups, size = n_groups, replace = TRUE)` RNG
+# stream as `fast_group_bootstrap()`, avoiding per-draw `ave()`, `paste()`, and
+# `data.frame()` construction except lazily on fallback draws.
+bootstrap_sample_matrix <- function(data, id_var = "id", n_boot) {
+  if (!id_var %in% names(data)) {
+    mostr_abort("id_var '", id_var, "' not found in data")
+  }
+  unique_ids <- unique(data[[id_var]])
+  n_groups <- length(unique_ids)
+  n_boot <- as.integer(n_boot)
+
+  if (!identical(fast_group_bootstrap, fast_group_bootstrap_default)) {
+    boot_ids <- fast_group_bootstrap(data = data, id_var = id_var, n_boot = n_boot)
+    uid_chr <- as.character(unique_ids)
+    pat_mult <- matrix(0L, nrow = n_groups, ncol = length(boot_ids))
+    for (i in seq_along(boot_ids)) {
+      idx <- match(as.character(boot_ids[[i]]$original_id), uid_chr)
+      idx <- idx[!is.na(idx)]
+      pat_mult[, i] <- tabulate(idx, nbins = n_groups)
+    }
+    return(list(
+      unique_ids = unique_ids,
+      sampled_pos = NULL,
+      pat_mult = pat_mult,
+      boot_ids = boot_ids
+    ))
+  }
+
+  sampled_pos <- matrix(0L, nrow = n_groups, ncol = n_boot)
+  pat_mult <- matrix(0L, nrow = n_groups, ncol = n_boot)
+
+  for (i in seq_len(n_boot)) {
+    pos <- sample.int(n_groups, size = n_groups, replace = TRUE)
+    sampled_pos[, i] <- pos
+    pat_mult[, i] <- tabulate(pos, nbins = n_groups)
+  }
+
+  list(
+    unique_ids = unique_ids,
+    sampled_pos = sampled_pos,
+    pat_mult = pat_mult,
+    boot_ids = NULL
+  )
+}
+
+# Reconstruct the exact `fast_group_bootstrap()` ID lookup table for one draw
+# `boot_id` from a column of `bootstrap_sample_matrix()$sampled_pos`.
+bootstrap_id_table_from_pos <- function(unique_ids, sampled_pos_col, boot_id) {
+  sampled_ids <- unique_ids[sampled_pos_col]
+  occurrence <- stats::ave(
+    seq_along(sampled_pos_col),
+    sampled_pos_col,
+    FUN = seq_along
+  )
+  data.frame(
+    original_id = sampled_ids,
+    new_id = paste(as.character(sampled_ids), occurrence, sep = "_"),
+    boot_id = as.integer(boot_id)
+  )
+}
+
 
 bootstrap_row_plan <- function(data, id_var) {
   ids <- as.character(data[[id_var]])
@@ -195,6 +261,74 @@ generate_fwb_bootstrap_weights <- function(
   fwb_samples
 }
 
+# Reference to the unmocked implementation so `fwb_weight_matrix()` honors
+# `testthat::local_mocked_bindings(generate_fwb_bootstrap_weights = ...)` in tests.
+generate_fwb_bootstrap_weights_default <- generate_fwb_bootstrap_weights
+
+# Lightweight matrix representation of FWB cluster weights using the exact same
+# `stats::rexp(n_clusters, rate = 1)` RNG stream as
+# `generate_fwb_bootstrap_weights()`, avoiding per-draw `data.frame()` creation
+# except lazily on fallback draws.
+fwb_weight_matrix <- function(
+  data,
+  id_var = "id",
+  n_boot,
+  weight_dist = "exponential"
+) {
+  if (!id_var %in% names(data)) {
+    mostr_abort("id_var '", id_var, "' not found in data")
+  }
+  weight_dist <- match.arg(weight_dist, choices = "exponential")
+  cluster_ids <- unique(data[[id_var]])
+  n_clusters <- length(cluster_ids)
+  n_boot <- as.integer(n_boot)
+
+  if (!identical(generate_fwb_bootstrap_weights, generate_fwb_bootstrap_weights_default)) {
+    fwb_samples <- generate_fwb_bootstrap_weights(
+      data = data,
+      id_var = id_var,
+      n_boot = n_boot,
+      weight_dist = weight_dist
+    )
+    cid_chr <- as.character(cluster_ids)
+    pat_weights <- matrix(NA_real_, nrow = n_clusters, ncol = length(fwb_samples))
+    for (i in seq_along(fwb_samples)) {
+      idx <- match(cid_chr, as.character(fwb_samples[[i]]$original_id))
+      pat_weights[, i] <- as.double(fwb_samples[[i]]$fwb_weight[idx])
+    }
+    return(list(
+      cluster_ids = cluster_ids,
+      pat_weights = pat_weights,
+      fwb_samples = fwb_samples
+    ))
+  }
+
+  pat_weights <- matrix(0, nrow = n_clusters, ncol = n_boot)
+  for (i in seq_len(n_boot)) {
+    raw_weights <- stats::rexp(n_clusters, rate = 1)
+    weight_mean <- mean(raw_weights)
+    if (!is.finite(weight_mean) || weight_mean <= 0) {
+      mostr_abort("Invalid fractional bootstrap weights generated.")
+    }
+    pat_weights[, i] <- raw_weights / weight_mean
+  }
+
+  list(
+    cluster_ids = cluster_ids,
+    pat_weights = pat_weights,
+    fwb_samples = NULL
+  )
+}
+
+# Reconstruct the exact `generate_fwb_bootstrap_weights()` table for one draw.
+fwb_weight_table_from_col <- function(cluster_ids, pat_weights_col, boot_id) {
+  data.frame(
+    original_id = cluster_ids,
+    fwb_weight = as.double(pat_weights_col),
+    boot_id = as.integer(boot_id)
+  )
+}
+
 materialize_fwb_bootstrap_sample <- function(fwb_weights, data, id_var) {
   if (!all(c("original_id", "fwb_weight", "boot_id") %in% names(fwb_weights))) {
     mostr_abort(
@@ -289,13 +423,27 @@ fwb_baseline_weights <- function(fwb_weights, baseline_data, id_var) {
 #' @importFrom future.callr callr
 #' @noRd
 
+bootstrap_worker_packages <- function(model) {
+  fit_model <- bootstrap_refit_model(model)
+  if (inherits(fit_model, "mostr_fit")) {
+    return(c("stats", "splines"))
+  }
+  if (inherits(fit_model, "orm")) {
+    return(c("rms", "Hmisc", "stats"))
+  }
+  if (inherits(fit_model, "vglm")) {
+    return(c("VGAM", "stats"))
+  }
+  c("stats", "splines")
+}
+
 apply_to_bootstrap <- function(
   boot_samples,
   analysis_fn,
   data,
   id_var,
   workers = NULL,
-  packages = c("rms", "VGAM", "Hmisc", "stats"),
+  packages = c("stats", "splines"),
   globals = character(0)
 ) {
 
@@ -364,7 +512,7 @@ apply_to_fwb_bootstrap <- function(
   data,
   id_var,
   workers = NULL,
-  packages = c("rms", "VGAM", "Hmisc", "stats"),
+  packages = c("stats", "splines"),
   globals = character(0)
 ) {
   use_parallel <- !is.null(workers) && workers > 1
@@ -608,13 +756,28 @@ bootstrap_analysis_wrapper <- function(
     !isTRUE(present$levels_dropped) &&
     (!is.null(coefstart) ||
       !is.null(bootstrap_model_call(fit_model)$coefstart))
+  # For strictly concave `mostr_fit` refits with full state/level support,
+  # warm-start the native solver from the full-data MLE (converges to the exact
+  # same global MLE in 2-3 steps instead of 8-10).
+  orm_warm_init <- if (
+    inherits(fit_model, "mostr_fit") &&
+      length(missing_states) == 0L &&
+      !isTRUE(present$levels_dropped)
+  ) {
+    stats::coef(fit_model)
+  } else {
+    NULL
+  }
   refit <- function(with_coefstart) {
-    update_bootstrap_model(
-      fit_model,
-      boot_data,
-      fit_weights = fit_weights,
-      coefstart = if (with_coefstart) coefstart else NULL,
-      drop_coefstart = !with_coefstart
+    markov_with_refit_initial(
+      orm_warm_init,
+      update_bootstrap_model(
+        fit_model,
+        boot_data,
+        fit_weights = fit_weights,
+        coefstart = if (with_coefstart) coefstart else NULL,
+        drop_coefstart = !with_coefstart
+      )
     )
   }
 
@@ -930,9 +1093,21 @@ bootstrap_model_call <- function(model) {
 # covariance, the starting profiles, and the duplicate-visit warning.
 markov_refit_state <- new.env(parent = emptyenv())
 markov_refit_state$coefficients_only <- FALSE
+markov_refit_state$initial_override <- NULL
 
 markov_refit_coefficients_only <- function() {
   isTRUE(markov_refit_state$coefficients_only)
+}
+
+markov_refit_initial_override <- function() {
+  markov_refit_state$initial_override
+}
+
+markov_with_refit_initial <- function(initial, expr) {
+  previous <- markov_refit_state$initial_override
+  markov_refit_state$initial_override <- initial
+  on.exit(markov_refit_state$initial_override <- previous, add = TRUE)
+  expr
 }
 
 markov_with_coefficients_only_refit <- function(expr) {

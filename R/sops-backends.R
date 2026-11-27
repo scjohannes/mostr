@@ -39,7 +39,9 @@ validate_markov_model <- function(object) {
     object
   }
 
-  expected_engine <- if (inherits(model_chk, "blrm")) {
+  expected_engine <- if (inherits(model_chk, "mostr_fit")) {
+    "mostr"
+  } else if (inherits(model_chk, "blrm")) {
     "blrm"
   } else if (inherits(model_chk, "vglm")) {
     "vglm"
@@ -107,6 +109,17 @@ validate_markov_model <- function(object) {
         "\n",
         "Please refit your model with: family = cumulative(reverse = TRUE, ...)"
       )
+    }
+  }
+
+  if (inherits(model_chk, "mostr_fit")) {
+    family <- model_chk$family
+    if (
+      is.null(family) ||
+        length(family) != 1L ||
+        !identical(tolower(as.character(family)), "logistic")
+    ) {
+      stop_unsupported_markov_link(family)
     }
   }
 
@@ -957,6 +970,13 @@ get_model_factor_levels <- function(model, varname) {
     model$vglm_fit
   } else {
     model
+  }
+
+  if (inherits(model_chk, "mostr_fit")) {
+    xlevels <- model_chk$xlevels
+    if (!is.null(xlevels[[varname]])) {
+      return(as.character(xlevels[[varname]]))
+    }
   }
 
   if (inherits(model_chk, "vglm")) {

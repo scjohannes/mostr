@@ -28,7 +28,7 @@ inference_is_draw_method <- function(method) {
 inference_setting <- function(
   result = "avg_sops",
   method = "mvn",
-  engine = "orm",
+  engine = "mostr",
   time = "linear",
   order = "1",
   odds = "full",

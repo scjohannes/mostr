@@ -352,6 +352,68 @@ validate_mostm_previous_state_vars <- function(p_var, p2_var, data) {
 # state that never occurs as a previous state is often absorbing, but it can
 # also be a rare state seen only at a last visit, so such a state only
 # gets a warning.
+# Fast extraction of unique non-missing state labels without calling
+# `as.character()` on every row of large factor or numeric vectors.
+mostm_unique_state_labels <- function(x) {
+  if (is.factor(x)) {
+    lev <- levels(x)
+    present <- tabulate(as.integer(x), nbins = length(lev)) > 0L
+    return(lev[present])
+  }
+  if (is.numeric(x) || is.integer(x) || is.logical(x)) {
+    u <- unique(x)
+    u <- u[!is.na(u)]
+    return(as_state_labels(u))
+  }
+  x_ok <- x[!is.na(x)]
+  unique(as_state_labels(x_ok))
+}
+
+# Extract the response vector for `validate_mostm_absorb()` without building
+# an `ordered` / `factor` over tens of thousands of rows when the LHS is a
+# simple wrapper like `ordered(y)` or `factor(y)` around a column of `data`.
+mostm_validate_absorb_response <- function(formula, data) {
+  if (length(formula) != 3L) {
+    return(NULL)
+  }
+  lhs <- formula[[2L]]
+  if (is.name(lhs)) {
+    col <- as.character(lhs)
+    if (col %in% names(data)) {
+      return(data[[col]])
+    }
+  } else if (
+    is.call(lhs) &&
+      length(lhs) == 2L &&
+      is.name(lhs[[2L]])
+  ) {
+    fun <- lhs[[1L]]
+    fname <- if (is.name(fun)) {
+      as.character(fun)
+    } else if (
+      is.call(fun) &&
+        length(fun) == 3L &&
+        is.name(fun[[1L]]) &&
+        as.character(fun[[1L]]) %in% c("::", ":::")
+    ) {
+      as.character(fun[[3L]])
+    } else {
+      ""
+    }
+    col <- as.character(lhs[[2L]])
+    if (
+      fname %in% c("ordered", "as.ordered", "factor", "as.factor") &&
+        col %in% names(data)
+    ) {
+      return(data[[col]])
+    }
+  }
+  tryCatch(
+    eval(lhs, data, environment(formula)),
+    error = function(e) NULL
+  )
+}
+
 validate_mostm_absorb <- function(
   absorb,
   formula,
@@ -371,15 +433,12 @@ validate_mostm_absorb <- function(
   }
   # A response that can't be evaluated here also fails the fit, which then
   # gives the engine's own error.
-  response <- tryCatch(
-    eval(formula[[2L]], data, environment(formula)),
-    error = function(e) NULL
-  )
+  response <- mostm_validate_absorb_response(formula, data)
   if (length(formula) != 3L || NROW(response) != nrow(data)) {
     return(absorb)
   }
   response <- response[rows]
-  outcome_states <- unique(as_state_labels(response[!is.na(response)]))
+  outcome_states <- mostm_unique_state_labels(response)
   absorb_labels <- unique(as_state_labels(absorb))
 
   unknown <- setdiff(absorb_labels, outcome_states)
@@ -394,43 +453,59 @@ validate_mostm_absorb <- function(
     )
   }
 
-  for (column in c(p_var, p2_var)) {
-    values <- as_state_labels(data[[column]][rows])
-    hit <- !is.na(values) & values %in% absorb_labels
-    if (!any(hit)) {
-      next
+  if (length(absorb_labels) > 0L) {
+    for (column in c(p_var, p2_var)) {
+      col_raw <- data[[column]][rows]
+      # Fast check: if none of the unique column labels intersect absorb_labels,
+      # skip row-level string conversion completely.
+      col_unique <- mostm_unique_state_labels(col_raw)
+      if (!any(col_unique %in% absorb_labels)) {
+        next
+      }
+      if (is.factor(col_raw)) {
+        bad_idx <- which(levels(col_raw) %in% absorb_labels)
+        codes <- as.integer(col_raw)
+        hit <- !is.na(codes) & codes %in% bad_idx
+        states <- unique(levels(col_raw)[codes[hit]])
+      } else {
+        values <- as_state_labels(col_raw)
+        hit <- !is.na(values) & values %in% absorb_labels
+        states <- unique(values[hit])
+      }
+      if (!any(hit)) {
+        next
+      }
+      what <- if (identical(column, p_var)) {
+        "the previous state"
+      } else {
+        "the state two visits back"
+      }
+      mostr_abort(
+        "`absorb` names ",
+        if (length(states) == 1L) "the state " else "the states ",
+        format_sop_visit_list(paste0("\"", states, "\"")),
+        ", but ",
+        sum(hit),
+        " of the fitted rows of `data` have ",
+        if (length(states) == 1L) "it" else "one of them",
+        " as ",
+        what,
+        " (`",
+        column,
+        "`). A patient in an absorbing state can't leave it, so these rows ",
+        "are not transitions the model can learn from. Remove them before ",
+        "fitting, for example with `data[!data$",
+        column,
+        " %in% ",
+        deparse1(absorb_labels),
+        ", ]`; `prepare_markov_data(absorb = )` does this for the ",
+        "previous state."
+      )
     }
-    states <- unique(values[hit])
-    what <- if (identical(column, p_var)) {
-      "the previous state"
-    } else {
-      "the state two visits back"
-    }
-    mostr_abort(
-      "`absorb` names ",
-      if (length(states) == 1L) "the state " else "the states ",
-      format_sop_visit_list(paste0("\"", states, "\"")),
-      ", but ",
-      sum(hit),
-      " of the fitted rows of `data` have ",
-      if (length(states) == 1L) "it" else "one of them",
-      " as ",
-      what,
-      " (`",
-      column,
-      "`). A patient in an absorbing state can't leave it, so these rows ",
-      "are not transitions the model can learn from. Remove them before ",
-      "fitting, for example with `data[!data$",
-      column,
-      " %in% ",
-      deparse1(absorb_labels),
-      ", ]`; `prepare_markov_data(absorb = )` does this for the ",
-      "previous state."
-    )
   }
 
   previous <- data[[p_var]][rows]
-  previous_states <- unique(as_state_labels(previous[!is.na(previous)]))
+  previous_states <- mostm_unique_state_labels(previous)
   outcome_only <- setdiff(outcome_states, c(previous_states, absorb_labels))
   if (length(outcome_only)) {
     warn_outcome_only_states(outcome_only, p_var, absorb_labels)

@@ -36,6 +36,7 @@ test_that("inferences() and bootstrap_model_coefs() have no update_datadist argu
 
 test_that("bootstrap refits of an orm fit ignore and keep a user's datadist", {
   skip_on_cran()
+  skip_if_not_installed("rms")
   # A spline of time and a factor previous state: terms whose rms design
   # information a `datadist` could describe.
   cell <- grid_cell("orm", time = "rcs")

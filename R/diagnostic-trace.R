@@ -22,7 +22,9 @@ markov_transition_trace <- function(
   # draws, which the crossed cut-point error reports.
   n_draws_total <- dots$.n_draws_total
 
-  cl <- if (inherits(object, "blrm")) {
+  cl <- if (inherits(object, "mostr_fit")) {
+    "mostr_fit"
+  } else if (inherits(object, "blrm")) {
     "blrm"
   } else if (inherits(object, "robcov_vglm")) {
     "robcov_vglm"
@@ -34,6 +36,7 @@ markov_transition_trace <- function(
     class(object)[1]
   }
   ftypes <- c(
+    mostr_fit = "mostr",
     orm = "rms",
     blrm = "rmsb",
     vglm = "vglm",
@@ -70,6 +73,7 @@ markov_transition_trace <- function(
 
   prd <- switch(
     ftype,
+    mostr = function(obj, d) predict_mostr_response_markov(obj, d),
     rms = function(obj, d) predict_orm_response_markov(obj, d),
     vglm = function(obj, d) predict_vglm_response_markov(obj, d),
     rmsb = function(obj, d) {

@@ -13,8 +13,14 @@ resamples patients from those stored data.}
 
 \item{n_draws}{Number of bootstrap refits, as \code{n_draws} in \code{\link[=inferences]{inferences()}}.}
 
-\item{workers}{Number of workers for parallel processing. If NULL (default)
-or 1, sequential processing is used. If > 1, uses parallel processing.}
+\item{workers}{Number of parallel workers/threads. If \code{NULL} (default) or \code{1},
+runs strictly single-threaded (\code{1} thread, no OpenMP threads or background
+processes spawned), so calling \code{bootstrap_model_coefs()} inside parallel
+\code{future} simulations will not oversubscribe CPU cores. If \verb{> 1}, fast
+\code{"orm"} refits run in parallel with up to \code{workers} C++ OpenMP threads
+(capped by \code{OMP_NUM_THREADS} and \code{OMP_THREAD_LIMIT}), while other engines
+run in separate R processes started by \code{future.callr} (each forced
+single-threaded).}
 
 \item{use_coefstart}{Logical. If \code{TRUE}, each refit starts from the
 original model coefficients, which can speed up convergence. Only models
@@ -87,8 +93,12 @@ for each refit.
 The refits do not use an rms \code{datadist}: a \code{datadist} you have set with
 \code{options(datadist = ...)} is ignored during the refits and left as it is.
 
-With \code{workers > 1}, the refits run in separate R processes started by
-the \code{future.callr} package.
+With \code{workers = NULL} (the default) or \code{workers = 1}, refits run strictly
+single-threaded so parallel simulation loops using \code{future} do not
+oversubscribe cores. With \code{workers > 1}, fast \code{"orm"} refits parallelize
+directly across draws with C++ OpenMP threads (respecting \code{OMP_NUM_THREADS}
+and \code{OMP_THREAD_LIMIT}); other engines run in separate R processes started
+by the \code{future.callr} package.
 
 \strong{Previous-state type:} \code{yprev} may be a factor for categorical
 previous-state effects or numeric for linear/spline effects. Refits keep
@@ -100,7 +110,7 @@ the column type and the state numbers used to fit the original model.
 trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
-  ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+  ordered(y) ~ yprev + splines::ns(time, 3) + tx,
   data = model_data,
   id_var = "id",
   absorb = "8"

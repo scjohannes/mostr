@@ -6,16 +6,17 @@
 #' Options that control performance, threading, and memory limits
 #'
 #' mostr splits large calculations into pieces so that memory stays bounded,
-#' uses a compiled factorized prediction path by default for `"orm"` and
-#' `"vglm"` models, and runs single-threaded by default so parallel simulation
-#' workflows do not oversubscribe CPU cores. These options let you toggle the
-#' optimized fast path, set the thread count for single-call compiled
-#' operations, and adjust memory limits. The defaults suit most analyses; change
-#' them only when a calculation is too slow, runs out of memory, or when you
-#' want to compare the optimized path against the standard reference
-#' implementation. The first group of options changes only how work is computed
-#' or threaded, never the results. The others stop a calculation, or move it to
-#' a slower method, when it would need more memory than the limit.
+#' uses compiled factorized prediction, MVN, and bootstrap fast paths by
+#' default for `"mostr"`, `"orm"`, and `"vglm"` models, and runs
+#' single-threaded by default so parallel simulation workflows do not
+#' oversubscribe CPU cores. These options let you toggle the optimized fast
+#' paths, set the thread count for single-call compiled operations, and adjust
+#' memory limits. The defaults suit most analyses; change them only when a
+#' calculation is too slow, runs out of memory, or when you want to compare the
+#' optimized path against the standard reference implementation. The first group
+#' of options changes only how work is computed or threaded, never the results.
+#' The others stop a calculation, or move it to a slower method, when it would
+#' need more memory than the limit.
 #'
 #' Set an option with [options()] before the call and restore it afterwards,
 #' as in the example. Sizes in bytes are easiest to write as multiples of
@@ -23,24 +24,26 @@
 #'
 #' @section Options that change only how the work is computed or threaded:
 #' \describe{
-#'   \item{`mostr.fast_path`}{Default `TRUE`. Controls whether mostr uses its
-#'     compiled factorized prediction, profile deduplication, and fast
-#'     draw-reduction paths for `"orm"` and `"vglm"` fits across [sops()],
-#'     [avg_sops()], [state_time()], [avg_state_time()], [comparisons()],
-#'     [avg_comparisons()], and bootstrap/FWB [inferences()]. Setting
-#'     `options(mostr.fast_path = FALSE)` disables all of these fast paths and
-#'     reverts to the standard reference implementation so you can compare
-#'     results directly. Any value other than `TRUE` or `FALSE` stops with an
-#'     error.}
+#'   \item{`mostr.fast_path`}{Default `TRUE`. Master switch for mostr's
+#'     compiled fast paths across `"mostr"`, `"orm"`, and `"vglm"` fits:
+#'     sufficient-statistics row compression in [mostm()], profile
+#'     deduplication, factorized C++ SOP recursion, batched C++ MVN and
+#'     bootstrap/FWB refitting and SOP accumulation, and compiled draw
+#'     reduction across [sops()], [avg_sops()], [state_time()],
+#'     [avg_state_time()], [comparisons()], [avg_comparisons()], and
+#'     [inferences()]. Setting `options(mostr.fast_path = FALSE)` disables all
+#'     of these fast paths and reverts to the standard reference implementation
+#'     so you can compare results directly. Any value other than `TRUE` or
+#'     `FALSE` stops with an error.}
 #'   \item{`mostr.threads`}{Default `1L` thread. Sets the maximum number of
-#'     OpenMP threads used by compiled prediction and draw-reduction steps in
-#'     single calls, clamped by `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`.
-#'     Keeping the default of `1L` ensures that running many independent
-#'     simulations in parallel (for example via `future`) does not oversubscribe
-#'     CPU cores. For [inferences()] and [bootstrap_model_coefs()], pass
-#'     `workers` explicitly (`workers = NULL` or `1` stays strictly
-#'     single-threaded; `workers > 1` runs parallel R workers that each stay
-#'     single-threaded). Results are identical regardless of thread count.}
+#'     OpenMP threads used by single-call model fitting ([mostm()]), compiled
+#'     prediction, and draw-reduction steps, clamped by `OMP_NUM_THREADS` and
+#'     `OMP_THREAD_LIMIT`. Keeping the default of `1L` ensures that running many
+#'     independent simulations in parallel (for example via `future`) does not
+#'     oversubscribe CPU cores. For [inferences()] and
+#'     [bootstrap_model_coefs()], pass `workers` explicitly (`workers = NULL` or
+#'     `1` stays strictly single-threaded; `workers > 1` parallelizes across
+#'     draws). Results are identical regardless of thread count.}
 #'   \item{`mostr.max_batched_design_rows`}{Default `5e4` rows. For each visit,
 #'     the state occupancy probabilities need one design row for every profile
 #'     and every state a patient can be in before the visit. Up to this many
@@ -97,7 +100,7 @@
 #' @aliases mostr.delta_max_bytes
 #' @aliases mostr.posterior_working_bytes
 #' @aliases mostr.max_sops_draw_cells
-#' @seealso [inferences()], [sops()], [avg_sops()], [state_time()],
+#' @seealso [mostm()], [inferences()], [sops()], [avg_sops()], [state_time()],
 #'   [avg_state_time()], [comparisons()], [avg_comparisons()]
 #' @examples
 #' # Disable the compiled fast path to compare against the standard reference

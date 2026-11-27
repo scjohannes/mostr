@@ -24,7 +24,8 @@
 #'
 #' * [prepare_markov_data()] removes the rows after a patient has entered an
 #'   absorbing state such as death, and converts `y` and `yprev` to factors.
-#' * [mostm()] fits the transition model. `engine = "orm"` (the default) uses
+#' * [mostm()] fits the transition model. `engine = "mostr"` (the default) uses
+#'   `mostr`'s built-in proportional-odds engine, `engine = "orm"` uses
 #'   [rms::orm()], `engine = "vglm"` uses [VGAM::vglm()], which also fits
 #'   partial proportional-odds models, and `engine = "blrm"` fits a Bayesian
 #'   model with `rmsb::blrm()`. The functions for probabilities, times,
@@ -68,8 +69,8 @@
 #'
 #' * `method = "delta"` calculates the intervals from formulas, without random
 #'   draws, so it is fast and gives the same result every time. It works for
-#'   first-order, full proportional-odds models fitted with the `"orm"` or
-#'   `"vglm"` engine. Its `vcov` argument chooses the variance. **Conditional
+#'   first-order, full proportional-odds models fitted with the `"mostr"`,
+#'   `"orm"`, or `"vglm"` engine. Its `vcov` argument chooses the variance. **Conditional
 #'   variance** (`vcov = "conditional"`) accounts for the uncertainty in the
 #'   estimated model coefficients and treats the patients' starting states and
 #'   covariates as given. **Unconditional variance** (`vcov = "unconditional"`,

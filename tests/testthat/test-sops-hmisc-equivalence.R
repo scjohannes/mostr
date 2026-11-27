@@ -1,6 +1,7 @@
 test_that("soprobMarkovOrdm and soprob_markov yield identical results - single patient", {
   skip_on_cran()
   skip_if_not_installed("Hmisc")
+  skip_if_not_installed("rms")
   withr::local_seed(1234)
 
   follow_up <- 30
@@ -63,6 +64,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - single p
 test_that("soprobMarkovOrdm and soprob_markov yield identical results - single patient; partial PO", {
   skip_on_cran()
   skip_if_not_installed("Hmisc")
+  skip_if_not_installed("rms")
   withr::local_seed(1234)
 
   follow_up <- 30
@@ -126,6 +128,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - single p
 test_that("soprobMarkovOrdm and soprob_markov yield identical results - all patients", {
   skip_on_cran()
   skip_if_not_installed("Hmisc")
+  skip_if_not_installed("rms")
   withr::local_seed(7890)
 
   follow_up <- 30

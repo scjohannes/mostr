@@ -103,20 +103,34 @@ grid_on_cran <- function() {
   !interactive() && !isTRUE(as.logical(Sys.getenv("NOT_CRAN", "false")))
 }
 
+grid_has_rms <- function() {
+  requireNamespace("rms", quietly = TRUE)
+}
+
+grid_engines <- function() {
+  c("mostr", "vglm", if (grid_has_rms()) "orm")
+}
+
+# `"mostr"` and `"vglm"` use base `splines::ns(time, 3)`; `"orm"` requires
+# `rms::rcs(time, 3)` because `rms` does not preserve `splines::ns()` predvars.
+grid_spline_time <- function(engine) {
+  if (identical(engine, "orm")) "rcs" else "ns"
+}
+
 # Every set-up for the consistency checks: the core crossing plus one cell per
-# engine for each extra axis. On CRAN only one cell per engine and Markov order
-# runs, so that the checks there stay cheap.
+# engine for each extra axis. On CRAN only `"mostr"` and `"vglm"` run (zero
+# `rms` dependency), one cell per engine and Markov order, so checks stay fast.
 grid_consistency_cells <- function() {
   if (grid_on_cran()) {
     return(list(
-      grid_cell("orm"),
-      grid_cell("orm", order = 2L, time = "factor"),
-      grid_cell("vglm", time = "rcs"),
+      grid_cell("mostr"),
+      grid_cell("mostr", order = 2L, time = "factor"),
+      grid_cell("vglm", time = "ns"),
       grid_cell("vglm", order = 2L, odds = "partial")
     ))
   }
   extras <- list()
-  for (engine in c("orm", "vglm")) {
+  for (engine in grid_engines()) {
     extras <- c(
       extras,
       list(
@@ -150,11 +164,12 @@ grid_time_map <- function(cell, times = grid_times(cell)) {
 
 # Engine x order x time, plus partial odds for vglm: the three axes that decide
 # which code path runs, so they stay fully crossed.
-grid_core_cells <- function(times = c("linear", "rcs", "factor")) {
+grid_core_cells <- function(times = c("linear", "spline", "factor")) {
   cells <- list()
-  for (engine in c("orm", "vglm")) {
+  for (engine in grid_engines()) {
+    eng_times <- ifelse(times == "spline", grid_spline_time(engine), times)
     for (order in 1:2) {
-      for (time in times) {
+      for (time in eng_times) {
         cells[[length(cells) + 1L]] <- grid_cell(engine, order, time)
       }
     }
@@ -253,6 +268,7 @@ grid_fit_to <- function(
 ) {
   time_term <- switch(
     cell$time,
+    ns = "splines::ns(time, 3)",
     rcs = "rms::rcs(time, 3)",
     log = "log(time)",
     "time"
@@ -270,18 +286,15 @@ grid_fit_to <- function(
   )
   first_followup <- if (cell$time == "factor") "1" else 1
   gap_var <- if (cell$visit == "gap") "gap"
-  family <- VGAM::cumulative(
-    reverse = TRUE,
-    parallel = if (cell$odds == "partial") FALSE ~ tx else TRUE
-  )
 
   suppressWarnings(
-    if (cell$engine == "orm") {
+    if (cell$engine %in% c("mostr", "orm")) {
       formula <- stats::as.formula(paste("y ~", rhs))
       if (cell$weighted) {
         mostm(
           formula,
           data = data,
+          engine = cell$engine,
           id_var = "id",
           first_followup_time = first_followup,
           p2_var = p2_var,
@@ -293,6 +306,7 @@ grid_fit_to <- function(
         mostm(
           formula,
           data = data,
+          engine = cell$engine,
           id_var = "id",
           first_followup_time = first_followup,
           p2_var = p2_var,
@@ -301,6 +315,10 @@ grid_fit_to <- function(
         )
       }
     } else {
+      family <- VGAM::cumulative(
+        reverse = TRUE,
+        parallel = if (cell$odds == "partial") FALSE ~ tx else TRUE
+      )
       formula <- stats::as.formula(paste("ordered(y) ~", rhs))
       if (cell$weighted) {
         mostm(

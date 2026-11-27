@@ -81,6 +81,21 @@ inferences_avg_comparisons_linear <- function(
       return(fast_res)
     }
   }
+  if (method %in% c("bootstrap", "fwb")) {
+    fast_res <- inferences_avg_comparisons_linear_fast(
+      object = object,
+      method = method,
+      n_draws = n_draws,
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws,
+      use_coefstart = use_coefstart
+    )
+    if (!is.null(fast_res)) {
+      return(fast_res)
+    }
+  }
   args <- attr(object, "comparison_args")
   avg <- replay_result_avg_sops(object, args, conf_level)
   avg <- inferences_internal(
@@ -218,7 +233,8 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
   draw_results <- apply_sop_simulation_draws(
     n_draws = nrow(beta_draws),
     analysis_fn = analysis_fn,
-    workers = workers
+    workers = workers,
+    packages = c(bootstrap_worker_packages(model), "mostr")
   )
 
   draw_results <- Filter(Negate(is.null), draw_results)
@@ -256,6 +272,19 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
   use_coefstart
 ) {
   method <- match.arg(method, choices = c("bootstrap", "fwb"))
+  fast_res <- inferences_avg_comparisons_time_benefit_bootstrap_fast(
+    object = object,
+    method = method,
+    n_boot = n_boot,
+    workers = workers,
+    conf_level = conf_level,
+    conf_type = conf_type,
+    return_draws = return_draws,
+    use_coefstart = use_coefstart
+  )
+  if (!is.null(fast_res)) {
+    return(fast_res)
+  }
   setup <- setup_from_avg_comparison_object(object)
   args <- attr(object, "comparison_args")
   model <- attr(object, "model")
@@ -282,18 +311,41 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
     setup$settings$p2_var
   )
 
+  orm_fwb_ctx <- if (method == "fwb" && mostr_can_fast_bootstrap(model)) {
+    mostr_build_bootstrap_context(model, refit_data, setup$settings$id_var)
+  } else {
+    NULL
+  }
+
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
-    fit_weights <- if (method == "fwb") boot_data$fwb_weight else NULL
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
-      model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = setup$settings$y_levels,
-      absorb = setup$settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = fit_weights
-    )
+    m_boot <- if (
+      method == "fwb" && !is.null(orm_fwb_ctx) && !is.null(fwb_weights)
+    ) {
+      mostr_fast_fwb_refit(orm_fwb_ctx, fwb_weights)
+    } else {
+      NULL
+    }
+    if (!is.null(m_boot)) {
+      boot_result <- list(
+        model = m_boot,
+        data = boot_data,
+        ylevels = setup$settings$y_levels,
+        absorb = setup$settings$absorb,
+        missing_states = character(0)
+      )
+    } else {
+      fit_weights <- if (method == "fwb") boot_data$fwb_weight else NULL
+      boot_result <- bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = setup$settings$y_levels,
+        absorb = setup$settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = fit_weights
+      )
+    }
     m_boot <- boot_result$model
     if (is.null(m_boot)) {
       return(NULL)
@@ -469,7 +521,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       data = refit_data,
       id_var = setup$settings$id_var,
       workers = workers,
-      packages = c("rms", "VGAM", "Hmisc", "stats")
+      packages = bootstrap_worker_packages(model)
     )
   } else {
     fwb_samples <- generate_fwb_bootstrap_weights(
@@ -483,7 +535,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       data = refit_data,
       id_var = setup$settings$id_var,
       workers = workers,
-      packages = c("rms", "VGAM", "Hmisc", "stats")
+      packages = bootstrap_worker_packages(model)
     )
   }
 

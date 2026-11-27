@@ -48,8 +48,17 @@ stop_missing_mostm_id_var <- function() {
 }
 
 warn_duplicate_markov_id_time <- function(data, id_var, time_var = "time") {
-  key <- data[c(id_var, time_var)]
-  if (anyDuplicated(key) == 0L) {
+  # Base `anyDuplicated.data.frame()` pastes every row to a character string
+  # (~120 ms on 80k rows). Use an O(n) C++ hash table for numeric/integer
+  # (id, time) pairs (~1 ms on 80k rows).
+  id_col <- data[[id_var]]
+  time_col <- data[[time_var]]
+  has_dup <- if (is.numeric(id_col) && is.numeric(time_col)) {
+    cpp_any_dup_numeric_pair(as.double(id_col), as.double(time_col))
+  } else {
+    anyDuplicated(data[c(id_var, time_var)]) != 0L
+  }
+  if (!has_dup) {
     return(invisible(NULL))
   }
 
@@ -167,7 +176,7 @@ markov_attach_model_data <- function(
 # Provenance: `mostm()` records the engine that fitted a model. The SOP and
 # inference workflows accept only models with this record.
 markov_engines <- function() {
-  c("orm", "vglm", "blrm")
+  c("mostr", "orm", "vglm", "blrm")
 }
 
 markov_set_engine <- function(model, engine) {
@@ -571,7 +580,10 @@ markov_prepare_stored_data <- function(
     first_followup_time
   )
 
-  fitted_ids <- unique(as.character(fit_data[[id_var]]))
+  fit_id_col <- fit_data[[id_var]]
+  refit_id_col <- refit_data[[id_var]]
+  fitted_raw_ids <- unique(fit_id_col)
+  fitted_ids <- as.character(fitted_raw_ids)
   if (anyNA(fitted_ids) || any(fitted_ids == "")) {
     mostr_abort("Fitted patient IDs must be non-missing and non-empty.")
   }
@@ -582,12 +594,28 @@ markov_prepare_stored_data <- function(
   # point estimate. Bootstrap refits are unchanged: the engine dropped these
   # rows anyway. Patients excluded by `subset` were removed above and are not
   # counted as dropped.
-  in_fit <- as.character(refit_data[[id_var]]) %in% fitted_ids
-  dropped_ids <- unique(as.character(refit_data[[id_var]][!in_fit]))
-  refit_data <- refit_data[in_fit, , drop = FALSE]
-  source_rows <- source$rows[in_fit]
-  at_start <- as.character(refit_data[[time_var]]) %in%
-    as.character(scheduled_start)
+  if (
+    (is.numeric(fit_id_col) && is.numeric(refit_id_col)) ||
+      (is.character(fit_id_col) && is.character(refit_id_col))
+  ) {
+    in_fit <- refit_id_col %in% fitted_raw_ids
+  } else {
+    in_fit <- as.character(refit_id_col) %in% fitted_ids
+  }
+  if (all(in_fit)) {
+    dropped_ids <- character()
+    source_rows <- source$rows
+  } else {
+    dropped_ids <- unique(as.character(refit_id_col[!in_fit]))
+    refit_data <- refit_data[in_fit, , drop = FALSE]
+    source_rows <- source$rows[in_fit]
+  }
+  refit_time_col <- refit_data[[time_var]]
+  if (is.numeric(refit_time_col) && is.numeric(scheduled_start)) {
+    at_start <- !is.na(refit_time_col) & refit_time_col == scheduled_start
+  } else {
+    at_start <- as.character(refit_time_col) %in% as.character(scheduled_start)
+  }
   starting_profile_data <- refit_data[at_start, , drop = FALSE]
   # Stored row weights are fitting metadata, not prediction variables.
   starting_profile_data[[markov_prior_weight_column()]] <- NULL

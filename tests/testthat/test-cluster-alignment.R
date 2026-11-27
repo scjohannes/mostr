@@ -17,6 +17,9 @@ cluster_alignment_fits <- local({
     if (engine == "vglm") {
       skip_if_not_installed("VGAM")
     }
+    if (engine == "orm") {
+      skip_if_not_installed("rms")
+    }
     if (is.null(fits[[engine]])) {
       data <- cluster_alignment_data()
       fits[[engine]] <<- mostm(
@@ -43,7 +46,7 @@ cluster_alignment_na_data <- function() {
 
 test_that("delta inference refuses a cluster that does not group rows by patient", {
   skip_on_cran()
-  for (engine in c("orm", "vglm")) {
+  for (engine in grid_engines()) {
     fit <- cluster_alignment_fits(engine)
     fitted <- markov_model_data(fit)
     base <- avg_sops(fit, times = 1:4)
@@ -135,6 +138,7 @@ test_that("a pre-NA cluster vector aligns with orm fits that used na.delete", {
   fit <- mostm(
     ordered(y) ~ time + tx + yprev + z,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
@@ -156,6 +160,7 @@ test_that("a pre-NA cluster vector aligns with orm fits that used na.delete", {
 test_that("a pre-NA cluster vector aligns with vglm fits that used na.delete", {
   skip_on_cran()
   skip_if_not_installed("VGAM")
+  skip_if_not_installed("Hmisc")
   data <- cluster_alignment_na_data()
   fit <- mostm(
     ordered(y) ~ time + tx + yprev + z,

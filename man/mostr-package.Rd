@@ -31,7 +31,8 @@ visit (\code{yprev}) and covariates such as treatment (\code{tx}).
 \itemize{
 \item \code{\link[=prepare_markov_data]{prepare_markov_data()}} removes the rows after a patient has entered an
 absorbing state such as death, and converts \code{y} and \code{yprev} to factors.
-\item \code{\link[=mostm]{mostm()}} fits the transition model. \code{engine = "orm"} (the default) uses
+\item \code{\link[=mostm]{mostm()}} fits the transition model. \code{engine = "mostr"} (the default) uses
+\code{mostr}'s built-in proportional-odds engine, \code{engine = "orm"} uses
 \code{\link[rms:orm]{rms::orm()}}, \code{engine = "vglm"} uses \code{\link[VGAM:vglm]{VGAM::vglm()}}, which also fits
 partial proportional-odds models, and \code{engine = "blrm"} fits a Bayesian
 model with \code{rmsb::blrm()}. The functions for probabilities, times,
@@ -89,8 +90,8 @@ comparisons, tests to any result above. Its \code{method} argument chooses how:
 \itemize{
 \item \code{method = "delta"} calculates the intervals from formulas, without random
 draws, so it is fast and gives the same result every time. It works for
-first-order, full proportional-odds models fitted with the \code{"orm"} or
-\code{"vglm"} engine. Its \code{vcov} argument chooses the variance. \strong{Conditional
+first-order, full proportional-odds models fitted with the \code{"mostr"},
+\code{"orm"}, or \code{"vglm"} engine. Its \code{vcov} argument chooses the variance. \strong{Conditional
 variance} (\code{vcov = "conditional"}) accounts for the uncertainty in the
 estimated model coefficients and treats the patients' starting states and
 covariates as given. \strong{Unconditional variance} (\code{vcov = "unconditional"},

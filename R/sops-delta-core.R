@@ -163,7 +163,7 @@ get_effective_coef_map <- function(model) {
       paste0("eta", seq_len(M)),
       names(constraints)
     )
-  } else if (inherits(backend, "orm")) {
+  } else if (inherits(backend, c("mostr_fit", "orm"))) {
     M <- backend$non.slopes
     if (
       length(M) != 1L ||
@@ -203,7 +203,7 @@ get_effective_coef_map <- function(model) {
     )
   } else {
     mostr_abort(
-      "Analytical SOP inference supports only `vglm`, `robcov_vglm`, and `orm` models."
+      "Analytical SOP inference supports only `mostr_fit`, `vglm`, `robcov_vglm`, and `orm` models."
     )
   }
 
@@ -266,9 +266,9 @@ sop_delta_validate_plan <- function(plan, model, map, coef) {
   }
 
   backend <- sop_delta_backend_model(model)
-  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, "blrm")) {
+  if (!inherits(backend, c("mostr_fit", "vglm", "orm")) || inherits(backend, "blrm")) {
     mostr_abort(
-      "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
+      "Analytical SOP inference supports only frequentist `mostr_fit`, `vglm`, and `orm` models."
     )
   }
   if (!identical(class(backend)[1L], plan$model_class)) {

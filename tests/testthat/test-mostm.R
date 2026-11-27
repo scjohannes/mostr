@@ -5,11 +5,18 @@ test_that("mostm() records its call and engine, and bootstrap refits call it wit
 
   data <- make_test_data(n_patients = 40, times = 1:6, seed = 6101)
   fits <- list(
-    orm = mostm(
+    mostr = mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
       id_var = "id",
       absorb = 6
+    ),
+    orm = mostm(
+      ordered(y) ~ time + tx + yprev,
+      data = data,
+      id_var = "id",
+      absorb = 6,
+      engine = "orm"
     ),
     vglm = mostm(
       ordered(y) ~ time + tx + yprev,
@@ -21,6 +28,9 @@ test_that("mostm() records its call and engine, and bootstrap refits call it wit
   )
 
   # What each engine records on the fit itself.
+  expect_s3_class(fits$mostr, "mostr_fit")
+  expect_identical(fits$mostr$call$engine, "mostr")
+  expect_false(is.null(attr(fits$mostr, "markov_robust_covariance")))
   expect_s3_class(fits$orm, "orm")
   expect_identical(fits$orm$call$engine, "orm")
   expect_false(is.null(attr(fits$orm, "markov_robust_covariance")))
@@ -80,7 +90,8 @@ test_that("the vglm engine fits the orm proportional odds model by default", {
     ordered(y) ~ time + tx + yprev,
     data = data,
     id_var = "id",
-    absorb = 6
+    absorb = 6,
+    engine = "orm"
   )
   fit_default <- mostm(
     ordered(y) ~ time + tx + yprev,
@@ -120,7 +131,7 @@ test_that("mostm() names the engine an argument belongs to", {
 
   data <- make_test_data(n_patients = 20, times = 1:6, seed = 6103)
   expect_snapshot(
-    mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", ppo = ~time),
+    mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", engine = "orm", ppo = ~time),
     error = TRUE
   )
   expect_snapshot(
@@ -149,6 +160,7 @@ test_that("mostm() names the engine an argument belongs to", {
       ordered(y) ~ time + tx + yprev,
       data = data,
       id_var = "id",
+      engine = "orm",
       backend = "cmdstan"
     ),
     error = TRUE
@@ -158,9 +170,15 @@ test_that("mostm() names the engine an argument belongs to", {
       ordered(y) ~ time + tx + yprev,
       data = data,
       id_var = "id",
+      engine = "orm",
       family = VGAM::cumulative(reverse = TRUE)
     ),
     error = TRUE
+  )
+  expect_error(
+    mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", ppo = ~time),
+    'Not an argument of `engine = "mostr"`',
+    fixed = TRUE
   )
 })
 
@@ -171,6 +189,13 @@ test_that("mostm() accepts the engine arguments used in the articles and passes 
 
   # The argument names each engine accepts.
   accepted <- list(
+    mostr = c(
+      "scale",
+      "maxit",
+      "penalty",
+      "var.penalty",
+      "na.action"
+    ),
     orm = c(
       "opt_method",
       "scale",
@@ -206,6 +231,7 @@ test_that("mostm() accepts the engine arguments used in the articles and passes 
     data = data,
     id_var = "id",
     absorb = 6,
+    engine = "orm",
     maxit = 30,
     family = "logistic"
   )
@@ -295,7 +321,8 @@ test_that("fits without mostm() provenance must be refitted", {
     ordered(y) ~ time + tx + yprev,
     data = data,
     id_var = "id",
-    absorb = 6
+    absorb = 6,
+    engine = "orm"
   )
   old <- fit
   attr(old, "markov_engine") <- NULL
@@ -338,7 +365,7 @@ test_that("orm and vglm fits do not load the blrm engine's packages", {
       )
       data <- prepare_markov_data(trajectories, absorb = 8)
       mostm(
-        ordered(y) ~ yprev + time + tx,
+        ordered(y) ~ yprev + splines::ns(time, 3) + tx,
         data = data,
         id_var = "id"
       )
@@ -348,12 +375,12 @@ test_that("orm and vglm fits do not load the blrm engine's packages", {
         id_var = "id",
         engine = "vglm"
       )
-      c("rmsb", "rstan") %in% loadedNamespaces()
+      c("rms", "rmsb", "rstan") %in% loadedNamespaces()
     },
     args = list(dev_path = dev_path)
   )
 
-  expect_identical(loaded, c(FALSE, FALSE))
+  expect_identical(loaded, c(FALSE, FALSE, FALSE))
 })
 
 test_that("mostm() refuses `id_var = NULL`", {
@@ -430,6 +457,7 @@ test_that("orm refits keep the fit's na.action and penalty", {
     data = data,
     id_var = "id",
     absorb = 6,
+    engine = "orm",
     na.action = Hmisc::na.delete,
     penalty = 2,
     var.penalty = "sandwich"
@@ -439,6 +467,7 @@ test_that("orm refits keep the fit's na.action and penalty", {
     data = data,
     id_var = "id",
     absorb = 6,
+    engine = "orm",
     na.action = Hmisc::na.delete
   )
   expect_gt(
@@ -562,9 +591,20 @@ test_that("mostm() refuses factor() written inside the formula unless the engine
     ordered(y) ~ time + tx_factor + yprev,
     data = data,
     id_var = "id",
-    absorb = 6
+    absorb = 6,
+    engine = "orm"
   )
   expect_s3_class(fit, "orm")
+
+  # Default `mostr` engine fits inline factor() natively.
+  fit_mostr <- mostm(
+    ordered(y) ~ factor(time) + tx + yprev,
+    data = data,
+    id_var = "id",
+    absorb = 6
+  )
+  expect_s3_class(fit_mostr, "mostr_fit")
+  expect_contains(names(stats::coef(fit_mostr)), paste0("factor(time)", 2:6))
 
   # VGAM fits factor() written inside the formula: one coefficient for each
   # later visit, and SOPs of the stored patients that add up to 1.
@@ -590,13 +630,14 @@ test_that("mostm() refuses bases that rms would evaluate again on new data", {
   # basis, so the SOPs would be wrong without any error. This holds for any
   # variable, not only time.
   expect_snapshot(error = TRUE, {
-    mostm(y ~ splines::ns(time, 3) + yprev, data = data, id_var = "id", absorb = 4)
-    mostm(y ~ time + bs(age, 3) + yprev, data = data, id_var = "id", absorb = 4)
+    mostm(y ~ splines::ns(time, 3) + yprev, data = data, id_var = "id", absorb = 4, engine = "orm")
+    mostm(y ~ time + bs(age, 3) + yprev, data = data, id_var = "id", absorb = 4, engine = "orm")
     mostm(
       y ~ stats::poly(age, 2) + ns(time, 2) + yprev,
       data = data,
       id_var = "id",
-      absorb = 4
+      absorb = 4,
+      engine = "orm"
     )
   })
   refuse <- list(
@@ -605,7 +646,7 @@ test_that("mostm() refuses bases that rms would evaluate again on new data", {
   )
   for (formula in refuse) {
     expect_error(
-      mostm(formula, data = data, id_var = "id", absorb = 4),
+      mostm(formula, data = data, id_var = "id", absorb = 4, engine = "orm"),
       "evaluated again on the prediction rows",
       fixed = TRUE,
       class = "mostr_error",
@@ -621,9 +662,15 @@ test_that("mostm() refuses bases that rms would evaluate again on new data", {
     y ~ rms::rcs(time, 3) + rms::pol(age, 2) + yprev
   )
   for (formula in allowed) {
-    expect_no_error(mostm(formula, data = data, id_var = "id", absorb = 4))
+    expect_no_error(mostm(formula, data = data, id_var = "id", absorb = 4, engine = "orm"))
   }
-  # VGAM keeps the fitted basis, so the vglm engine accepts these terms.
+  # `mostr` and `vglm` keep the fitted basis, so both accept these terms.
+  expect_no_error(mostm(
+    ordered(y) ~ splines::ns(time, 2) + yprev,
+    data = data,
+    id_var = "id",
+    absorb = 4
+  ))
   expect_no_error(mostm(
     ordered(y) ~ splines::ns(time, 2) + yprev,
     data = data,
@@ -717,7 +764,8 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
     ordered(y) ~ time + cluster + yprev,
     data = with_column,
     id_var = "id",
-    absorb = 6
+    absorb = 6,
+    engine = "orm"
   )
   expect_s3_class(fit, "orm")
 
@@ -837,6 +885,7 @@ test_that("model-based functions reject orm fits that hold random effects", {
   fit <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
@@ -855,6 +904,7 @@ test_that("model-based functions reject orm fits that hold random effects", {
 })
 
 test_that("a weighted orm fit does not show rms's warning that its bootstrap ignores weights", {
+  skip_if_not_installed("rms")
   # rms warns that orm's own validation and bootstrap ignore weights. mostr
   # never uses those, and its own bootstrap keeps the weights, so the warning
   # would mislead.
@@ -864,6 +914,7 @@ test_that("a weighted orm fit does not show rms's warning that its bootstrap ign
     mostm(
       y ~ time + tx + age + yprev,
       data = data,
+      engine = "orm",
       id_var = "id",
       weights = w,
       absorb = 4
@@ -872,10 +923,10 @@ test_that("a weighted orm fit does not show rms's warning that its bootstrap ign
   )
 })
 
-test_that("a vglm fit refuses zero weights and points to subset; orm accepts them", {
+test_that("a vglm fit refuses zero weights and points to subset; mostr and orm accept them", {
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
-  data <- make_test_data(n_patients = 40, times = 1:5, seed = 32)
+  data <- suppressWarnings(make_test_data(n_patients = 40, times = 1:5, seed = 32))
   w <- rep(1, nrow(data))
   w[c(3, 10)] <- 0
 
@@ -896,6 +947,16 @@ test_that("a vglm fit refuses zero weights and points to subset; orm accepts the
     mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
+      id_var = "id",
+      absorb = 6,
+      weights = w
+    )
+  )
+  expect_no_error(
+    mostm(
+      ordered(y) ~ time + tx + yprev,
+      data = data,
+      engine = "orm",
       id_var = "id",
       absorb = 6,
       weights = w

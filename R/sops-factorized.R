@@ -249,9 +249,10 @@ compile_sop_factorized_plan <- function(
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }
+  is_mostr <- inherits(model, "mostr_fit")
   is_orm <- inherits(model, "orm") && !inherits(model, "blrm")
   is_vglm <- inherits(model, "vglm") && methods::is(model, "vglm")
-  if (!is_orm && !is_vglm) {
+  if (!is_mostr && !is_orm && !is_vglm) {
     return(NULL)
   }
   if (!rows_prepared) {
@@ -291,7 +292,9 @@ compile_sop_factorized_plan <- function(
   }
 
   eval_design_meta <- function(df) {
-    res <- if (is_orm) {
+    res <- if (is_mostr) {
+      mostr_model_matrix_with_terms(model, df, include_intercept = TRUE)
+    } else if (is_orm) {
       orm_model_matrix_with_terms(model, df, include_intercept = TRUE)
     } else {
       vglm_model_matrix_with_terms(model, df)
@@ -305,7 +308,9 @@ compile_sop_factorized_plan <- function(
   }
 
   eval_design <- function(df) {
-    X <- if (is_orm) {
+    X <- if (is_mostr) {
+      mostr_model_matrix(model, df, include_intercept = TRUE)
+    } else if (is_orm) {
       orm_model_matrix(model, df, include_intercept = TRUE)
     } else {
       vglm_prediction_design(model, df, stats::delete.response(stats::terms(model)))
@@ -810,13 +815,21 @@ build_factorized_rcs_updates <- function(
   draw_knots,
   fallback
 ) {
-  if (is.null(draw_knots) || length(draw_knots) == 0L || !inherits(model, "orm")) {
+  if (
+    is.null(draw_knots) ||
+      length(draw_knots) == 0L ||
+      !inherits(model, c("mostr_fit", "orm"))
+  ) {
     return(list(stat = list(), time = list(), fallback = fallback))
   }
-  design <- model$Design
-  if (is.null(design) || is.null(design$name) || is.null(design$assume.code)) {
+
+  is_mostr <- inherits(model, "mostr_fit")
+  pv_splines <- if (is_mostr) mostr_extract_predvar_splines(model) else list()
+  design <- if (!is_mostr) model$Design else NULL
+  if (!is_mostr && (is.null(design) || is.null(design$name) || is.null(design$assume.code))) {
     return(list(stat = list(), time = list(), fallback = rep(TRUE, length(fallback))))
   }
+
   D <- length(fallback)
   po_names <- plan$col_names[plan$po_cols]
   stat_names <- plan$col_names[plan$stat_po_cols]
@@ -827,47 +840,89 @@ build_factorized_rcs_updates <- function(
   time_updates <- list()
   factors_mat <- attr(plan$Terms, "factors")
 
-  # Evaluate reference Hmisc::rcspline.eval (norm=2, type="ordinary") in R to
-  # verify our C++ formula matches the fitted design matrix to < 1e-12.
   eval_rcs_ref <- function(x, knots) {
-    nk <- length(knots)
-    k1 <- knots[1L]
-    knk <- knots[nk]
-    knk1 <- knots[nk - 1L]
-    kd <- (knk - k1)^(2 / 3)
-    out <- matrix(0, nrow = length(x), ncol = nk - 2L)
-    for (j in seq_len(nk - 2L)) {
-      kj <- knots[j]
-      out[, j] <- pmax((x - kj) / kd, 0)^3 +
-        ((knk1 - kj) * pmax((x - knk) / kd, 0)^3 -
-          (knk - kj) * pmax((x - knk1) / kd, 0)^3) / (knk - knk1)
-    }
-    out
+    mostr_eval_rcs_nonlin_basis(x, knots)
   }
 
   for (var_nm in names(draw_knots)) {
     km <- draw_knots[[var_nm]]
-    if (is.null(km) || !is.matrix(km) || ncol(km) != D || nrow(km) < 3L) {
+    if (is.null(km) || !is.matrix(km) || ncol(km) != D || nrow(km) < 2L) {
       next
     }
-    fi <- which(design$name == var_nm)
-    if (length(fi) != 1L || design$assume.code[fi] != 4L) {
-      fallback[] <- TRUE
-      next
-    }
-    orig_knots <- design$parms[[var_nm]]
-    if (!is.null(attr(orig_knots, "pcparms")) || length(orig_knots) != nrow(km)) {
-      fallback[] <- TRUE
-      next
-    }
-    nk <- nrow(km)
-    n_nl <- nk - 2L
-    nl_names <- paste0(var_nm, vapply(seq_len(n_nl), function(j) paste(rep("'", j), collapse = ""), character(1)))
 
-    # Mark draws with NA/non-finite/degenerate knots as fallback.
-    bad_d <- apply(km, 2L, function(k) {
-      any(!is.finite(k)) || k[nk] <= k[1L] || k[nk] <= k[nk - 1L]
-    })
+    if (is_mostr) {
+      sp_pv <- pv_splines[[var_nm]]
+      if (is.null(sp_pv) || length(sp_pv$orig_knots) != nrow(km)) {
+        fallback[] <- TRUE
+        next
+      }
+      basis_type <- as.integer(sp_pv$basis_type)
+      orig_knots <- sp_pv$orig_knots
+      nk <- nrow(km)
+      row_match <- match(sp_pv$row_label, rownames(factors_mat))
+      if (is.na(row_match)) {
+        fallback[] <- TRUE
+        next
+      }
+      main_tm <- which(
+        factors_mat[row_match, ] > 0L &
+          colSums(factors_mat > 0L) == 1L
+      )
+      if (length(main_tm) != 1L) {
+        fallback[] <- TRUE
+        next
+      }
+      main_cols <- which(plan$col_assign == main_tm)
+      if (basis_type == 1L) {
+        n_nl <- nk - 1L
+        if (length(main_cols) != n_nl) {
+          fallback[] <- TRUE
+          next
+        }
+        lin_name <- character(0)
+        nl_names <- plan$col_names[main_cols]
+        eval_basis_ref <- mostr_eval_ns_basis
+        bad_d <- apply(km, 2L, function(k) {
+          any(!is.finite(k)) || any(diff(k) <= 0)
+        })
+      } else {
+        if (nk < 3L || length(main_cols) != nk - 1L) {
+          fallback[] <- TRUE
+          next
+        }
+        n_nl <- nk - 2L
+        lin_name <- plan$col_names[main_cols[1L]]
+        nl_names <- plan$col_names[main_cols[-1L]]
+        eval_basis_ref <- eval_rcs_ref
+        bad_d <- apply(km, 2L, function(k) {
+          any(!is.finite(k)) || k[nk] <= k[1L] || k[nk] <= k[nk - 1L]
+        })
+      }
+    } else {
+      basis_type <- 0L
+      if (nrow(km) < 3L) {
+        next
+      }
+      fi <- which(design$name == var_nm)
+      if (length(fi) != 1L || design$assume.code[fi] != 4L) {
+        fallback[] <- TRUE
+        next
+      }
+      orig_knots <- design$parms[[var_nm]]
+      if (!is.null(attr(orig_knots, "pcparms")) || length(orig_knots) != nrow(km)) {
+        fallback[] <- TRUE
+        next
+      }
+      nk <- nrow(km)
+      n_nl <- nk - 2L
+      lin_name <- var_nm
+      nl_names <- paste0(var_nm, vapply(seq_len(n_nl), function(j) paste(rep("'", j), collapse = ""), character(1)))
+      eval_basis_ref <- eval_rcs_ref
+      bad_d <- apply(km, 2L, function(k) {
+        any(!is.finite(k)) || k[nk] <= k[1L] || k[nk] <= k[nk - 1L]
+      })
+    }
+
     fallback <- fallback | bad_d
 
     # Identify all formula terms involving `var_nm`.
@@ -890,8 +945,8 @@ build_factorized_rcs_updates <- function(
         fallback[] <- TRUE
         next
       }
-      # Verify C++ formula against fitted X_init at t=0.
-      ref0 <- eval_rcs_ref(as.double(plan$times[1L]), orig_knots)
+      # Verify basis formula against fitted X_init at t=0.
+      ref0 <- eval_basis_ref(as.double(plan$times[1L]), orig_knots)
       if (max(abs(plan$X_init_po[1L, init_nl_idx] - as.double(ref0))) > 1e-10) {
         fallback[] <- TRUE
         next
@@ -902,10 +957,10 @@ build_factorized_rcs_updates <- function(
       basis_targets <- seq_len(n_nl)
       mult_targets <- rep.int(0L, n_nl)
 
-      # Support bilinear static * rcs(time, nk) interactions (e.g. age * rcs(time, 4)):
+      # Support bilinear static * spline(time) interactions:
       # t = 1..T-1 is updated via time_col_targets -> X_time -> eff_vis;
       # t = 0 X_init interaction columns are updated via mult_stat_idx!
-      base_cols <- plan$po_cols[match(c(var_nm, nl_names), po_names)]
+      base_cols <- plan$po_cols[match(c(lin_name, nl_names), po_names)]
       extra_cols <- setdiff(cols_with_var, base_cols)
       supported_extra <- TRUE
       for (ec in extra_cols) {
@@ -914,7 +969,6 @@ build_factorized_rcs_updates <- function(
           supported_extra <- FALSE
           break
         }
-        # Check if this column is a bilinear vis column (already uses X_time for t >= 1).
         bvis_hit <- which(plan$bvis_coef_idx == pc_pos)
         if (length(bvis_hit) != 1L) {
           supported_extra <- FALSE
@@ -923,8 +977,8 @@ build_factorized_rcs_updates <- function(
         t_col <- plan$bvis_time_idx[bvis_hit]
         s_col <- plan$bvis_stat_idx[bvis_hit]
         t_orig_name <- time_names[t_col]
-        if (identical(t_orig_name, var_nm)) {
-          # Linear base * time term: unaffected by knot shifts!
+        if (length(lin_name) == 1L && identical(t_orig_name, lin_name)) {
+          # Linear base * time term of rcs(): unaffected by knot shifts!
           next
         }
         j_hit <- match(t_orig_name, nl_names)
@@ -932,7 +986,6 @@ build_factorized_rcs_updates <- function(
           supported_extra <- FALSE
           break
         }
-        # Verify t=0 X_init column equals X_stat_po[, s_col] * ref0[1, j_hit].
         target_init <- plan$X_init_po[, pc_pos]
         pred_init <- plan$X_stat_po[, s_col] * ref0[1L, j_hit]
         if (max(abs(target_init - pred_init)) > 1e-10 * max(1, max(abs(target_init)))) {
@@ -952,6 +1005,7 @@ build_factorized_rcs_updates <- function(
       }
       storage.mode(km) <- "double"
       time_updates[[length(time_updates) + 1L]] <- list(
+        basis_type = as.integer(basis_type),
         times_val = as.double(plan$times),
         knots = km,
         po_init_idx = po_init_targets,
@@ -961,7 +1015,7 @@ build_factorized_rcs_updates <- function(
         mult_stat_idx = mult_targets
       )
     } else {
-      # Static baseline rcs(var_nm, nk) (e.g., age in spline_age or tx * rcs(age, 4)).
+      # Static baseline spline(var_nm) (e.g., age or tx * spline(age)).
       if (!var_nm %in% names(newdata_u) || !is.numeric(newdata_u[[var_nm]])) {
         fallback[] <- TRUE
         next
@@ -973,14 +1027,13 @@ build_factorized_rcs_updates <- function(
         fallback[] <- TRUE
         next
       }
-      ref_mat <- eval_rcs_ref(x_vals, orig_knots)
+      ref_mat <- eval_basis_ref(x_vals, orig_knots)
       if (max(abs(plan$X_stat_po[, stat_nl_idx, drop = FALSE] - ref_mat)) > 1e-10 * max(1, max(abs(ref_mat)))) {
         fallback[] <- TRUE
         next
       }
 
-      # Check any interaction columns involving `var_nm`.
-      base_cols <- plan$po_cols[match(c(var_nm, nl_names), po_names)]
+      base_cols <- plan$po_cols[match(c(lin_name, nl_names), po_names)]
       extra_cols <- setdiff(cols_with_var, base_cols)
       po_init_targets <- as.integer(init_nl_idx)
       po_stat_targets <- as.integer(stat_nl_idx)
@@ -989,8 +1042,6 @@ build_factorized_rcs_updates <- function(
 
       supported_extra <- TRUE
       for (ec in extra_cols) {
-        # Only static interactions mult * rcs_nl[j] (or linear mult * var_nm,
-        # which doesn't change when knots shift!) are updated in-place.
         if (!ec %in% plan$stat_po_cols) {
           supported_extra <- FALSE
           break
@@ -999,17 +1050,17 @@ build_factorized_rcs_updates <- function(
         pc_pos <- match(ec, plan$po_cols)
         target_vec <- plan$X_stat_po[, sc_pos]
         tol <- 1e-10 * max(1, max(abs(target_vec)))
-        # Check if it's linear var_nm * mult (unaffected by knot shifts!)
         other_stat <- setdiff(seq_len(ncol(plan$X_stat_po)), c(stat_nl_idx, sc_pos))
-        is_linear_int <- FALSE
-        for (os in other_stat) {
-          if (max(abs(target_vec - x_vals * plan$X_stat_po[, os])) <= tol) {
-            is_linear_int <- TRUE
-            break
+        if (basis_type == 0L) {
+          is_linear_int <- FALSE
+          for (os in other_stat) {
+            if (max(abs(target_vec - x_vals * plan$X_stat_po[, os])) <= tol) {
+              is_linear_int <- TRUE
+              break
+            }
           }
+          if (is_linear_int) next
         }
-        if (is_linear_int) next
-        # Otherwise check if it matches ref_mat[, j] * other_stat[, os]
         found_j <- FALSE
         for (j in seq_len(n_nl)) {
           for (os in other_stat) {
@@ -1038,6 +1089,7 @@ build_factorized_rcs_updates <- function(
 
       storage.mode(km) <- "double"
       stat_updates[[length(stat_updates) + 1L]] <- list(
+        basis_type = as.integer(basis_type),
         x = x_vals,
         knots = km,
         po_init_idx = po_init_targets,
@@ -1346,8 +1398,9 @@ avg_sops_point_factorized <- function(
   vglm_fast <- inherits(model_fast, "vglm") &&
     methods::is(model_fast, "vglm") &&
     isTRUE(tryCatch(!is.null(methods::slot(model_fast, "constraints")), error = function(e) FALSE))
+  mostr_fast <- inherits(model_fast, "mostr_fit")
   orm_fast <- inherits(model_fast, "orm") && !inherits(model_fast, "blrm")
-  if (!orm_fast && !vglm_fast) {
+  if (!mostr_fast && !orm_fast && !vglm_fast) {
     return(NULL)
   }
 
@@ -1482,8 +1535,9 @@ avg_time_benefit_point_factorized <- function(
   vglm_fast <- inherits(model_fast, "vglm") &&
     methods::is(model_fast, "vglm") &&
     isTRUE(tryCatch(!is.null(methods::slot(model_fast, "constraints")), error = function(e) FALSE))
+  mostr_fast <- inherits(model_fast, "mostr_fit")
   orm_fast <- inherits(model_fast, "orm") && !inherits(model_fast, "blrm")
-  if (!orm_fast && !vglm_fast) {
+  if (!mostr_fast && !orm_fast && !vglm_fast) {
     return(NULL)
   }
 

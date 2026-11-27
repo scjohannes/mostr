@@ -3,6 +3,7 @@
 \name{set_coef}
 \alias{set_coef}
 \alias{set_coef.default}
+\alias{set_coef.mostr_fit}
 \alias{set_coef.orm}
 \alias{set_coef.lrm}
 \alias{set_coef.rms}
@@ -13,6 +14,8 @@
 set_coef(model, new_coefs)
 
 \method{set_coef}{default}(model, new_coefs)
+
+\method{set_coef}{mostr_fit}(model, new_coefs)
 
 \method{set_coef}{orm}(model, new_coefs)
 

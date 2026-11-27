@@ -476,19 +476,19 @@ test_that("results at early visits do not depend on later visits (L28)", {
   }
 })
 
-test_that("orm and vglm fits of the same proportional-odds model give the same results (R8)", {
+test_that("mostr, orm, and vglm fits of the same proportional-odds model give the same results (R8)", {
   skip_on_cran()
-  # Both engines maximize the same likelihood, so results differ only by
-  # convergence error. At the default convergence criteria the coefficients
-  # differ by up to 4e-5 here (factor time), which moves SOPs by up to 2e-6
-  # and standard errors by about 1e-7. The tolerance is 1e-5 on the
+  # All proportional-odds engines maximize the same likelihood, so results
+  # differ only by convergence error. At the default convergence criteria the
+  # coefficients differ by up to 4e-5 here (factor time), which moves SOPs by
+  # up to 2e-6 and standard errors by about 1e-7. The tolerance is 1e-5 on the
   # probability scale, and the same relative to the follow-up for time totals
   # (times 4 visits, or 14 in real time), so that it scales with the totals.
-  orm_cells <- Filter(
-    function(cell) cell$engine == "orm" && cell$odds == "full",
-    if (grid_on_cran()) list(grid_cell("orm")) else grid_consistency_cells()
+  base_cells <- Filter(
+    function(cell) cell$engine %in% c("mostr", "orm") && cell$odds == "full",
+    if (grid_on_cran()) list(grid_cell("mostr")) else grid_consistency_cells()
   )
-  for (orm_cell in orm_cells) {
+  for (orm_cell in base_cells) {
     vglm_cell <- orm_cell
     vglm_cell$engine <- "vglm"
     label <- grid_label(orm_cell)

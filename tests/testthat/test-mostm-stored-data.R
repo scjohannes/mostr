@@ -30,8 +30,23 @@ test_that("each engine stores its fitting data and the patient ID column", {
       }
     ),
     list(
-      label = "orm",
+      label = "mostr",
       args = list(ordered(y) ~ time + tx + yprev),
+      last_time = NULL,
+      check = function(fit) {
+        expect_s3_class(fit, "mostr_fit")
+        expect_false(is.null(fit$orig.var))
+      }
+    ),
+    list(
+      label = "mostr with `subset`",
+      args = list(ordered(y) ~ time + tx + yprev),
+      last_time = 4,
+      check = function(fit) expect_s3_class(fit, "mostr_fit")
+    ),
+    list(
+      label = "orm",
+      args = list(ordered(y) ~ time + tx + yprev, engine = "orm"),
       last_time = NULL,
       check = function(fit) {
         expect_s3_class(fit, "orm")
@@ -40,7 +55,7 @@ test_that("each engine stores its fitting data and the patient ID column", {
     ),
     list(
       label = "orm with `subset`",
-      args = list(ordered(y) ~ time + tx + yprev),
+      args = list(ordered(y) ~ time + tx + yprev, engine = "orm"),
       last_time = 4,
       check = function(fit) expect_s3_class(fit, "orm")
     )
@@ -215,6 +230,7 @@ test_that("the orm engine stores fitting data and applies robust covariance", {
   fit <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
@@ -233,6 +249,7 @@ test_that("the orm engine stores fitting data and applies robust covariance", {
     mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
+      engine = "orm",
       id_var = "id",
       absorb = 6,
       subset = time <= 4
@@ -677,6 +694,7 @@ test_that("FWB inference on SOPs for each profile works with every frequentist e
   data$sex <- factor(sex_by_id[as.character(data$id)])
 
   fits <- list(
+    mostr = mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", absorb = 6),
     vglm = mostm(
       ordered(y) ~ time_lin + tx + yprev,
       family = VGAM::cumulative(reverse = TRUE, parallel = TRUE),
@@ -685,15 +703,17 @@ test_that("FWB inference on SOPs for each profile works with every frequentist e
       absorb = 6,
       engine = "vglm"
     ),
-    orm = mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", absorb = 6)
+    orm = mostm(ordered(y) ~ time + tx + yprev, data = data, engine = "orm", id_var = "id", absorb = 6)
   )
   # The ordinary bootstrap of SOPs for each profile is row I42 of
   # test-refusals.R.
   sop_args <- list(
+    mostr = list(times = 1:2),
     vglm = list(times = 1:2),
     orm = list(times = 1:2)
   )
   fwb_args <- list(
+    mostr = list(),
     vglm = list(use_coefstart = FALSE),
     orm = list()
   )
@@ -749,7 +769,7 @@ test_that("FWB inference on SOPs for each profile works with every frequentist e
 })
 
 test_that("sops() on the stored patients returns no internal bookkeeping columns", {
-  cell <- grid_cell("orm")
+  cell <- grid_cell("mostr")
   result <- do.call(sops, c(list(grid_fit(cell)), grid_public_args(cell)))
   expect_false(any(startsWith(names(result), ".markov_")))
   inferred <- inferences(result, method = "delta", vcov = "conditional")

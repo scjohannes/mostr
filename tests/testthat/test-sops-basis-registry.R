@@ -69,6 +69,7 @@ test_that("lsp time bases give the same SOPs through the compiled plan and the R
   orm_fit <- suppressWarnings(mostm(
     ordered(y) ~ rms::lsp(time, c(3, 7)) + tx + yprev,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   ))

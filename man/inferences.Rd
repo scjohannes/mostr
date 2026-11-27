@@ -74,11 +74,12 @@ IDs exactly.}
 \code{1}, runs strictly single-threaded (\code{1} thread, with no OpenMP threads or
 background R processes spawned), which prevents CPU oversubscription when
 running many independent simulations in parallel with \code{future}. If \verb{> 1},
-fast \code{"mvn"} runs for \code{"orm"} and \code{"vglm"} models parallelize across draws
-using up to \code{workers} C++ OpenMP threads (capped by \code{OMP_NUM_THREADS} and
-\code{OMP_THREAD_LIMIT}) without spawning R worker processes, while bootstrap,
-FWB, and fallback paths distribute draws across \code{workers} R workers (each
-forced single-threaded).}
+fast \code{"mvn"} runs (for \code{"mostr"}, \code{"orm"}, and \code{"vglm"} models) and
+batched \code{"mostr"} bootstrap/FWB runs parallelize across draws using up to
+\code{workers} C++ OpenMP threads (capped by \code{OMP_NUM_THREADS} and
+\code{OMP_THREAD_LIMIT}) without spawning R worker processes, while other
+bootstrap/FWB and fallback paths distribute draws across \code{workers} R
+workers (each forced single-threaded).}
 
 \item{seed}{Optional integer seed. The caller's complete RNG state is
 restored on exit.}
@@ -336,15 +337,17 @@ By default (\code{workers = NULL} or \code{workers = 1}), \code{inferences()} ru
 single-threaded without spawning OpenMP threads or background processes, so
 calling \code{mostm()} and \code{inferences()} inside parallel \code{future} simulation
 loops does not oversubscribe CPU cores. Setting \code{workers > 1} runs compiled
-\code{"mvn"} batches for \code{"orm"} and \code{"vglm"} models across up to \code{workers} C++
+\code{"mvn"} batches (for \code{"mostr"}, \code{"orm"}, and \code{"vglm"} models) and batched
+\code{"mostr"} bootstrap/FWB refits and predictions across up to \code{workers} C++
 OpenMP threads (respecting \code{OMP_NUM_THREADS} and \code{OMP_THREAD_LIMIT}) without
-spawning R worker processes; bootstrap, FWB, and fallback paths distribute
-draws across \code{workers} R worker processes and force single-threaded C++
-execution inside each worker to prevent nested parallelism. Single-call
-prediction and draw-reduction steps default to \code{1} thread unless
-\code{options(mostr.threads = k)} is set. Set \code{options(mostr.fast_path = FALSE)}
-to disable the optimized prediction, MVN, and draw-reduction paths and run
-the standard reference implementation instead; see \link{mostr_options}.
+spawning R worker processes; other bootstrap, FWB, and fallback paths
+distribute draws across \code{workers} R worker processes and force
+single-threaded C++ execution inside each worker to prevent nested
+parallelism. Single-call fitting, prediction, and draw-reduction steps
+default to \code{1} thread unless \code{options(mostr.threads = k)} is set. Set
+\code{options(mostr.fast_path = FALSE)} to disable all optimized fitting,
+prediction, MVN, bootstrap/FWB, and draw-reduction paths and run the
+standard reference implementation instead; see \link{mostr_options}.
 
 Fractional weighted bootstrap keeps every row in
 the refit data with positive patient-level weights, so it is available for
@@ -437,7 +440,7 @@ MVN, and FWB methods.
 trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
-  ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+  ordered(y) ~ yprev + splines::ns(time, 3) + tx,
   data = model_data,
   id_var = "id",
   absorb = "8"

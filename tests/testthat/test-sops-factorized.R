@@ -115,7 +115,7 @@ expect_fast_ref_equal <- function(fast_obj, ref_obj, tol = 1e-12, info = NULL) {
   }
 }
 
-test_that("options(mostr.fast_path = TRUE vs FALSE) matches across point summaries for orm and vglm", {
+test_that("options(mostr.fast_path = TRUE vs FALSE) matches across point summaries for mostr, orm, and vglm", {
   skip_on_cran() # The pass depends on the seed.
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
@@ -134,8 +134,15 @@ test_that("options(mostr.fast_path = TRUE vs FALSE) matches across point summari
   )
 
   fits <- lapply(orm_formulas, function(fml) {
-    suppressWarnings(mostm(fml, data = md, id_var = "id", absorb = "4"))
+    suppressWarnings(mostm(fml, data = md, engine = "orm", id_var = "id", absorb = "4"))
   })
+  fits$mostr_ns <- suppressWarnings(mostm(
+    ordered(y) ~ yprev + splines::ns(time, 3) * age + tx,
+    data = md,
+    engine = "mostr",
+    id_var = "id",
+    absorb = "4"
+  ))
   fits$vglm_po <- suppressWarnings(mostm(
     ordered(y) ~ yprev + rms::rcs(time, 3) + tx + age,
     data = md,
@@ -230,7 +237,7 @@ test_that("options(mostr.fast_path = TRUE vs FALSE) matches across point summari
   }
 })
 
-test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and workers = 1 vs 4 for orm and vglm", {
+test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and workers = 1 vs 4 for mostr, orm, and vglm", {
   skip_on_cran() # The pass depends on the seed.
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
@@ -243,15 +250,24 @@ test_that("inferences(method = 'mvn') matches fast_path = TRUE vs FALSE and work
   tmap <- stats::setNames(as.numeric(1:6) * 2.0, as.character(1:6))
 
   fits <- list(
+    mostr_ns = suppressWarnings(mostm(
+      ordered(y) ~ yprev + splines::ns(time, 3) + tx + age,
+      data = md,
+      engine = "mostr",
+      id_var = "id",
+      absorb = "4"
+    )),
     orm = suppressWarnings(mostm(
       ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
       data = md,
+      engine = "orm",
       id_var = "id",
       absorb = "4"
     )),
     orm_cov = suppressWarnings(mostm(
       ordered(y) ~ yprev + rms::rcs(time, 3) + tx + age,
       data = md,
+      engine = "orm",
       id_var = "id",
       absorb = "4"
     )),
@@ -561,7 +577,7 @@ test_that("vglm partial PO crossed-threshold MVN error matches between fast_path
   }
 })
 
-test_that("inferences(method = 'bootstrap' | 'fwb') matches fast_path = TRUE vs FALSE for orm and vglm", {
+test_that("inferences(method = 'bootstrap' | 'fwb') matches fast_path = TRUE vs FALSE for mostr, orm, and vglm", {
   skip_on_cran() # The pass depends on the seed.
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
@@ -570,9 +586,17 @@ test_that("inferences(method = 'bootstrap' | 'fwb') matches fast_path = TRUE vs 
   ss <- list(low = "1", mid = c("2", "3"), dead = "4")
 
   fits <- list(
+    mostr = suppressWarnings(mostm(
+      ordered(y) ~ yprev + splines::ns(time, 3) + tx + age,
+      data = md,
+      engine = "mostr",
+      id_var = "id",
+      absorb = "4"
+    )),
     orm = suppressWarnings(mostm(
       ordered(y) ~ yprev + rms::rcs(time, 3) + tx + age,
       data = md,
+      engine = "orm",
       id_var = "id",
       absorb = "4"
     )),
@@ -631,10 +655,11 @@ test_that("inferences(method = 'bootstrap' | 'fwb') matches fast_path = TRUE vs 
             return_draws = TRUE
           ))
         )
+        tol_b <- if (nm == "mostr") 1e-9 else 1e-12
         expect_fast_ref_equal(
           r_fast,
           r_ref,
-          tol = 1e-12,
+          tol = tol_b,
           info = paste(nm, onm, meth)
         )
       }
@@ -650,7 +675,12 @@ test_that("inferences(method = 'bootstrap' | 'fwb') matches fast_path = TRUE vs 
       list(mostr.fast_path = FALSE),
       suppressWarnings(inferences(s_ind, method = "fwb", n_draws = 6L, workers = 1L, seed = 31L))
     )
-    expect_fast_ref_equal(s_fast, s_ref, tol = 1e-12, info = paste(nm, "sops_fwb"))
+    expect_fast_ref_equal(
+      s_fast,
+      s_ref,
+      tol = if (nm == "mostr") 1e-9 else 1e-12,
+      info = paste(nm, "sops_fwb")
+    )
   }
 })
 
@@ -704,7 +734,7 @@ test_that("parallel future::multisession simulations run cleanly with workers = 
         traj <- mostr::sim_markov("actt2", n_patients = 120L, times = 1:6, seed = s)
         md <- mostr::prepare_markov_data(traj, absorb = 8)
         fit <- suppressWarnings(mostr::mostm(
-          ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+          ordered(y) ~ yprev + splines::ns(time, 3) + tx,
           data = md,
           id_var = "id",
           absorb = "8"

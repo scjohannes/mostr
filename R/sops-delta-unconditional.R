@@ -9,10 +9,10 @@ delta_validate_full_po_model <- function(model) {
       "proportional-odds orm and vglm models; blrm models are not supported."
     )
   }
-  if (!inherits(fit, c("orm", "vglm"))) {
+  if (!inherits(fit, c("mostr_fit", "orm", "vglm"))) {
     mostr_abort(
       "Analytical unconditional inference supports only full proportional-odds ",
-      "orm and vglm models."
+      "mostr_fit, orm, and vglm models."
     )
   }
 
@@ -168,7 +168,7 @@ delta_fitting_row_count <- function(model) {
   if (inherits(fit, "vglm")) {
     return(as.integer(stats::nobs(fit, type = "lm")))
   }
-  if (inherits(fit, "orm")) {
+  if (inherits(fit, c("mostr_fit", "orm"))) {
     if (!is.null(fit$x)) {
       return(nrow(fit$x))
     }
@@ -180,14 +180,14 @@ delta_fitting_row_count <- function(model) {
       return(as.integer(n))
     }
     mostr_abort(
-      "Could not determine the fitted orm row count. Refit with ",
+      "Could not determine the fitted row count. Refit with ",
       "`x = TRUE, y = TRUE`."
     )
   }
 
   mostr_abort(
     "Analytical unconditional inference supports only full proportional-odds ",
-    "orm and vglm models."
+    "mostr_fit, orm, and vglm models."
   )
 }
 
@@ -589,6 +589,40 @@ get_delta_cluster_vcov <- function(model, cluster = NULL, vcov = NULL) {
       robust,
       if (use_stored) "stored_robcov_vglm" else "computed_robcov_vglm"
     )
+  } else if (inherits(fit, "mostr_fit")) {
+    stored_metadata <- orm_robust_metadata(model)
+    use_stored <- is.null(cluster) &&
+      mostr_stored_covariance_valid(model, cluster_info$cluster)
+    robust <- if (use_stored) {
+      model
+    } else {
+      robcov_mostr(
+        fit,
+        cluster = cluster_info$cluster,
+        type = stored_metadata$type %||% "HC0",
+        cadjust = stored_metadata$cadjust %||% TRUE
+      )
+    }
+    covariance <- delta_validate_named_matrix(
+      robust$var,
+      names(beta),
+      "patient-cluster robust covariance",
+      positive_semidefinite = TRUE
+    )
+    metadata <- list(
+      source = if (use_stored) {
+        "stored_markov_robcov_mostr"
+      } else {
+        "computed_markov_robcov_mostr"
+      },
+      covariance = "patient_cluster_robust",
+      backend = "mostr",
+      type = orm_robust_metadata(robust)$type,
+      cadjust = orm_robust_metadata(robust)$cadjust,
+      adjustment_factor = orm_robust_metadata(robust)$adjustment_factor,
+      bread_type = orm_robust_metadata(robust)$bread_convention,
+      n_clusters = orm_robust_metadata(robust)$n_clusters
+    )
   } else {
     stored_metadata <- orm_robust_metadata(model)
     use_stored <- is.null(cluster) &&
@@ -679,7 +713,7 @@ get_delta_score_components <- function(model, cluster = NULL) {
   beta <- sop_delta_raw_coef(model)
   fit <- sop_delta_backend_model(model)
   delta_reject_weighted_unconditional(model)
-  if (inherits(fit, "orm")) {
+  if (inherits(fit, c("mostr_fit", "orm"))) {
     delta_reject_penalized_orm_unconditional(fit)
   }
   cluster_info <- resolve_delta_cluster(model, cluster = cluster)
@@ -702,17 +736,56 @@ get_delta_score_components <- function(model, cluster = NULL) {
       backend_cadjust_ignored = NA
     )
   } else {
-    row_scores <- compute_scores_orm(fit)
-    bread <- delta_normalize_orm_backend_matrix(
-      orm_model_bread(fit)$bread,
+    cluster_character <- as.character(cluster_info$cluster)
+    cluster_int <- match(cluster_character, cluster_info$ids)
+    scores <- compute_scores_orm_native(
       fit,
-      names(beta)
+      weights = NULL,
+      cluster_int = cluster_int,
+      n_clusters = length(cluster_info$ids)
+    )
+    scores <- delta_validate_scores(
+      scores,
+      names(beta),
+      length(cluster_info$ids)
+    )
+    rownames(scores) <- cluster_info$ids
+    bread_raw <- if (inherits(fit, "mostr_fit")) {
+      mostr_model_bread(fit)$bread
+    } else {
+      delta_normalize_orm_backend_matrix(
+        orm_model_bread(fit)$bread,
+        fit,
+        names(beta)
+      )
+    }
+    bread <- delta_validate_named_matrix(
+      bread_raw,
+      names(beta),
+      "model-based bread",
+      positive_definite = TRUE
     )
     component_metadata <- list(
-      bread_source = "rms_inverse_total_information",
+      bread_source = if (inherits(fit, "mostr_fit")) {
+        "mostr_inverse_total_information"
+      } else {
+        "rms_inverse_total_information"
+      },
       backend_hc_type_ignored = NA_character_,
-      backend_cadjust_ignored = NA
+      backend_cadjust_ignored = NA,
+      cluster_source = cluster_info$metadata$source,
+      n_patients = nrow(scores)
     )
+    n <- nrow(scores)
+    Ainv <- n * bread
+    dimnames(Ainv) <- list(names(beta), names(beta))
+    return(list(
+      ids = cluster_info$ids,
+      scores = scores,
+      Ainv = Ainv,
+      n = n,
+      metadata = component_metadata
+    ))
   }
 
   row_scores <- delta_validate_scores(row_scores, names(beta), n_rows)

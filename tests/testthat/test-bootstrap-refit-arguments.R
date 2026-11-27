@@ -16,6 +16,7 @@ fit_orm_in_closure <- function(data, use_logistic, first_time) {
   mostm(
     ordered(y) ~ time + tx + yprev,
     data = data,
+    engine = "orm",
     id_var = "id",
     absorb = 6,
     family = if (use_logistic) "logistic" else "probit",
@@ -110,6 +111,15 @@ fit_weighted_in_closure <- function(data, backend) {
     orm = mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
+      engine = "orm",
+      weights = row_weights,
+      id_var = "id",
+      absorb = 6
+    ),
+    mostr = mostm(
+      ordered(y) ~ time + tx + yprev,
+      data = data,
+      engine = "mostr",
       weights = row_weights,
       id_var = "id",
       absorb = 6
@@ -260,6 +270,15 @@ fit_subset_in_closure <- function(data, backend) {
     orm = mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
+      engine = "orm",
+      subset = keep_rows,
+      id_var = "id",
+      absorb = 6
+    ),
+    mostr = mostm(
+      ordered(y) ~ time + tx + yprev,
+      data = data,
+      engine = "mostr",
       subset = keep_rows,
       id_var = "id",
       absorb = 6
@@ -272,7 +291,7 @@ test_that("refits of mostm() fits with an outside subset vector succeed", {
   skip_if_not_installed("rms")
 
   data <- make_test_data(n_patients = 40, times = 1:6, seed = 5901)
-  for (backend in c("vglm", "orm")) {
+  for (backend in c("mostr", "vglm", "orm")) {
     fit <- fit_subset_in_closure(data, backend)
     refit_data <- mostr:::markov_model_refit_data(fit)
     expect_false(data$id[[1]] %in% refit_data$id)

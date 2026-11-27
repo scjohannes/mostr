@@ -20,7 +20,7 @@
       run_sop_delta_plan(case$plan, unsupported_model)
     Condition
       Error:
-      ! Analytical SOP inference supports only `vglm`, `robcov_vglm`, and `orm` models.
+      ! Analytical SOP inference supports only `mostr_fit`, `vglm`, `robcov_vglm`, and `orm` models.
 
 ---
 

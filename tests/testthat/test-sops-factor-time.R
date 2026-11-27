@@ -112,6 +112,7 @@ absorbing_factor_visit_fit <- function() {
     case$fit <- mostm(
       y ~ tx + time + yprev,
       data = case$data,
+      engine = "orm",
       id_var = "id",
       first_followup_time = "1",
       absorb = case$absorb,

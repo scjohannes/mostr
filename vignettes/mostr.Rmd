@@ -72,8 +72,8 @@ model_data <- prepare_markov_data(trial, absorb = 8)
 ## Fit a transition model
 
 `mostm()` fits the model. The formula predicts the state from the previous
-state, a smooth function of time (a restricted cubic spline with three knots,
-`rms::rcs(time, 3)`), and treatment. `id_var = "id"` tells mostr which rows
+state, a smooth function of time (a natural cubic spline with three degrees of
+freedom, `splines::ns(time, 3)`), and treatment. `id_var = "id"` tells mostr which rows
 belong to the same patient: it uses this to compute standard errors that
 allow for the correlation between one patient's transitions, and to store
 each patient's starting state for later predictions. `absorb = "8"` names
@@ -84,7 +84,7 @@ may be absorbing.
 
 ```{r fit}
 fit <- mostm(
-  y ~ yprev + rms::rcs(time, 3) + tx,
+  y ~ yprev + splines::ns(time, 3) + tx,
   data = model_data,
   id_var = "id",
   absorb = "8"
@@ -93,7 +93,8 @@ fit <- mostm(
 exp(coef(fit)["tx"])
 ```
 
-By default `mostm()` fits a proportional-odds model with `rms::orm()`. The
+By default `mostm()` fits a proportional-odds model with its built-in `"mostr"`
+engine (no external modeling packages required). The
 treatment coefficient, shown here as an odds ratio, is close to the simulated
 0.7. It describes a single day's transition for patients who start that day
 in the same state, which is hard to communicate. The quantities below
@@ -204,7 +205,7 @@ plot_sops(probabilities_ci, facet_var = "state", linetype_var = "tx") +
 ```
 
 The delta method is available for first-order, proportional-odds models
-fitted with `engine = "orm"` or `"vglm"`. For other models, `inferences()`
+fitted with `engine = "mostr"`, `"orm"`, or `"vglm"`. For other models, `inferences()`
 offers simulation (`method = "mvn"`, the default) and two kinds of bootstrap
 (`method = "bootstrap"` and `method = "fwb"`).
 

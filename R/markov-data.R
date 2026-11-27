@@ -60,7 +60,7 @@
 #'
 #' # Fit a transition model to the prepared data
 #' fit <- mostm(
-#'   y ~ yprev + rms::rcs(time, 3) + tx,
+#'   y ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -74,7 +74,7 @@
 #'   factor_previous = FALSE
 #' )
 #' fit_linear <- mostm(
-#'   y ~ yprev + rms::rcs(time, 3) + tx,
+#'   y ~ yprev + splines::ns(time, 3) + tx,
 #'   data = numeric_data,
 #'   id_var = "id",
 #'   absorb = "8"

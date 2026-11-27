@@ -69,9 +69,9 @@ plot_lp_difference <- function(
   previous_states = NULL,
   line_width = 0.7
 ) {
-  if (!inherits(model, c("orm", "blrm", "vglm", "robcov_vglm"))) {
+  if (!inherits(model, c("mostr_fit", "orm", "blrm", "vglm", "robcov_vglm"))) {
     mostr_abort(
-      "`model` must be an `orm`, `blrm`, `vglm`, or ",
+      "`model` must be a `mostr_fit`, `orm`, `blrm`, `vglm`, or ",
       "`robcov_vglm` object."
     )
   }
@@ -309,6 +309,14 @@ markov_linear_predictor_matrix <- function(model, newdata) {
   }
   if (inherits(model, "blrm")) {
     return(plot_blrm_lp_median_matrix(model, newdata))
+  }
+  if (inherits(model, "mostr_fit")) {
+    gamma <- get_effective_coefs(model)
+    x <- mostr_model_matrix(model, newdata, include_intercept = TRUE)
+    x <- x[, colnames(gamma), drop = FALSE]
+    out <- x %*% t(gamma)
+    colnames(out) <- rownames(gamma) %||% paste0("eta", seq_len(ncol(out)))
+    return(out)
   }
   if (inherits(model, "orm")) {
     gamma <- get_effective_coefs(model)

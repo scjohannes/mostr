@@ -242,7 +242,7 @@ test_that("get_effective_coefs() reports unsupported and mismatched coefficients
 
   expect_error(
     get_effective_coefs(list()),
-    "only supports vglm and orm",
+    "only supports mostr_fit, vglm, and orm",
     fixed = TRUE
   )
 
@@ -396,7 +396,7 @@ test_that("orm score helpers cover validation and alignment branches", {
 
   expect_error(
     mostr:::compute_scores_orm(list()),
-    "must be an orm object",
+    "must be a mostr_fit or orm object",
     fixed = TRUE
   )
   expect_error(
@@ -562,7 +562,7 @@ test_that("markov_msm_build validates model classes and design alignment", {
         data.frame(yprev = 1),
         settings = markov_settings(y_levels = 1:6)
       ),
-      error = "supports only vglm and orm"
+      error = "supports only mostr_fit, vglm, and orm"
     ),
     list(
       label = "an orm design that loses a column at a later visit",

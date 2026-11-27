@@ -41,7 +41,6 @@ This example simulates ordinal outcomes from a viral respiratory disease trial, 
 
 ```{r sop-workflow, fig.alt = "Line plot of the probability of each of the eight states on days 1 to 28, with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1, at home without limitations, rises from 0 to about 0.64 under control and 0.76 under treatment by day 28, while the hospital states decline."}
 library(mostr)
-library(rms)
 library(ggplot2)
 
 set.seed(20260526)
@@ -58,13 +57,10 @@ trial <- sim_markov(
 markov_data <- prepare_markov_data(trial, absorb = 8)
 
 fit <- mostm(
-  y ~ rms::rcs(time, 4) + tx + yprev,
+  y ~ splines::ns(time, 4) + tx + yprev,
   data = markov_data,
   id_var = "id",
-  absorb = "8",
-  opt_method = "LM",
-  scale = TRUE,
-  maxit = 100
+  absorb = "8"
 )
 
 sop <- avg_sops(
@@ -86,12 +82,13 @@ plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
   )
 ```
 
-`mostm()` fits the model with one of three engines: `engine = "orm"` (the
-default) uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`, for example
-for partial proportional-odds models, and `engine = "blrm"` fits a Bayesian
-model with `rmsb::blrm()`. The SOP and diagnostic functions need a model
-fitted with `mostm()`, which stores the patient data they use; a model fitted
-directly with rms, VGAM, or rmsb lacks these data.
+`mostm()` fits the model with one of four engines: `engine = "mostr"` (the
+default) uses mostr's built-in compiled proportional-odds engine,
+`engine = "orm"` uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`, for
+example for partial proportional-odds models, and `engine = "blrm"` fits a
+Bayesian model with `rmsb::blrm()`. The SOP and diagnostic functions need a
+model fitted with `mostm()`, which stores the patient data they use; a model
+fitted directly with rms, VGAM, or rmsb lacks these data.
 
 
 ## Learn More

@@ -263,7 +263,7 @@ check_comparison_replay <- function(object, setup, reduce_draw, model) {
 # Returns a function from a coefficient vector to the stacked SOP array.
 comparison_coefficient_predictor <- function(model, setup) {
   model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (inherits(model_plan, c("vglm", "orm")) && !inherits(model_plan, "blrm")) {
+  if (inherits(model_plan, c("mostr_fit", "vglm", "orm")) && !inherits(model_plan, "blrm")) {
     plan <- tryCatch(
       compile_sop_execution_plan(
         model = model_plan,
@@ -347,7 +347,8 @@ comparison_simulation_draws <- function(
   results <- apply_sop_simulation_draws(
     n_draws = nrow(beta_draws),
     analysis_fn = analysis_fn,
-    workers = workers
+    workers = workers,
+    packages = c(bootstrap_worker_packages(model), "mostr")
   )
   successful <- which(!vapply(results, is.null, logical(1)))
   if (length(successful) == 0L) {
@@ -397,17 +398,37 @@ comparison_fwb_draws <- function(
     validate_draw_weight_column_available(setup$newdata_pred, weight_col)
   }
 
+  orm_fwb_ctx <- if (mostr_can_fast_bootstrap(model)) {
+    mostr_build_bootstrap_context(model, refit_data, setup$settings$id_var)
+  } else {
+    NULL
+  }
+
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
-      model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = setup$settings$y_levels,
-      absorb = setup$settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = boot_data$fwb_weight
-    )
+    m_boot <- if (!is.null(orm_fwb_ctx) && !is.null(fwb_weights)) {
+      mostr_fast_fwb_refit(orm_fwb_ctx, fwb_weights)
+    } else {
+      NULL
+    }
+    if (!is.null(m_boot)) {
+      boot_result <- list(
+        model = m_boot,
+        ylevels = setup$settings$y_levels,
+        absorb = setup$settings$absorb,
+        missing_states = character(0)
+      )
+    } else {
+      boot_result <- bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = setup$settings$y_levels,
+        absorb = setup$settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = boot_data$fwb_weight
+      )
+    }
     if (is.null(boot_result$model)) {
       return(NULL)
     }
@@ -462,7 +483,7 @@ comparison_fwb_draws <- function(
     data = refit_data,
     id_var = setup$settings$id_var,
     workers = workers,
-    packages = c("rms", "VGAM", "Hmisc", "stats")
+    packages = bootstrap_worker_packages(model)
   )
   results <- keep_successful_draws(results)
   list(

@@ -15,8 +15,8 @@ change_base_cells <- function(half = c("default", "slow")) {
   half <- match.arg(half)
   cells <- list()
   weighted <- half == "slow"
-  for (engine in c("orm", "vglm")) {
-    for (time in c("linear", "rcs", "factor")) {
+  for (engine in grid_engines()) {
+    for (time in c("linear", grid_spline_time(engine), "factor")) {
       cells[[length(cells) + 1L]] <- grid_cell(engine, time = time, weighted = weighted)
       weighted <- !weighted
     }

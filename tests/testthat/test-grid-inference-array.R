@@ -29,33 +29,33 @@ inference_array <- utils::read.table(
   colClasses = "character",
   text = "
   result           method     engine  order  odds     weights  profiles  by      scale     comparison
-  avg_comparisons  mvn        orm     1      full     none     stored    none    visit     difference
+  avg_comparisons  mvn        mostr   1      full     none     stored    none    visit     difference
   avg_comparisons  bootstrap  vglm    2      partial  integer  newdata   marker  time_map  ratio
   comparisons      fwb        vglm    2      partial  none     stored    -       visit     time_benefit
-  avg_comparisons  fwb        orm     1      full     integer  newdata   none    time_map  time_benefit
+  avg_comparisons  fwb        mostr   1      full     integer  newdata   none    time_map  time_benefit
   avg_state_time   delta      vglm    1      full     integer  stored    none    visit     -
-  avg_state_time   bootstrap  orm     2      full     none     newdata   marker  visit     -
+  avg_state_time   bootstrap  mostr   2      full     none     newdata   marker  visit     -
   comparisons      mvn        vglm    1      partial  integer  newdata   -       time_map  difference
-  state_time       delta      orm     1      full     none     stored    -       time_map  -
+  state_time       delta      mostr   1      full     none     stored    -       time_map  -
   avg_sops         bootstrap  vglm    1      partial  none     stored    none    -         -
-  comparisons      mvn        orm     1      full     none     stored    -       visit     ratio
-  avg_sops         mvn        orm     2      full     integer  stored    marker  -         -
-  sops             delta      orm     1      full     none     newdata   -       -         -
+  comparisons      mvn        mostr   1      full     none     stored    -       visit     ratio
+  avg_sops         mvn        mostr   2      full     integer  stored    marker  -         -
+  sops             delta      mostr   1      full     none     newdata   -       -         -
   state_time       mvn        vglm    2      partial  integer  newdata   -       visit     -
   sops             mvn        vglm    2      partial  integer  stored    -       -         -
   avg_state_time   fwb        vglm    1      partial  none     stored    marker  time_map  -
-  avg_comparisons  bootstrap  orm     2      full     none     stored    none    visit     difference
-  comparisons      delta      orm     1      full     none     stored    -       visit     difference
-  avg_sops         fwb        orm     1      full     none     newdata   none    -         -
-  avg_comparisons  fwb        orm     1      full     none     stored    marker  visit     difference
-  avg_comparisons  fwb        orm     1      full     none     stored    none    visit     ratio
-  avg_comparisons  mvn        orm     1      full     none     stored    marker  visit     time_benefit
-  avg_state_time   mvn        orm     1      full     none     stored    none    visit     -
-  sops             fwb        orm     1      full     none     stored    -       -         -
-  state_time       fwb        orm     1      full     none     stored    -       visit     -
-  avg_sops         delta      orm     1      full     none     stored    none    -         -
-  avg_comparisons  delta      orm     1      full     none     stored    none    visit     difference
-  avg_comparisons  bootstrap  orm     1      full     none     stored    none    visit     time_benefit
+  avg_comparisons  bootstrap  mostr   2      full     none     stored    none    visit     difference
+  comparisons      delta      mostr   1      full     none     stored    -       visit     difference
+  avg_sops         fwb        mostr   1      full     none     newdata   none    -         -
+  avg_comparisons  fwb        mostr   1      full     none     stored    marker  visit     difference
+  avg_comparisons  fwb        mostr   1      full     none     stored    none    visit     ratio
+  avg_comparisons  mvn        mostr   1      full     none     stored    marker  visit     time_benefit
+  avg_state_time   mvn        mostr   1      full     none     stored    none    visit     -
+  sops             fwb        mostr   1      full     none     stored    -       -         -
+  state_time       fwb        mostr   1      full     none     stored    -       visit     -
+  avg_sops         delta      mostr   1      full     none     stored    none    -         -
+  avg_comparisons  delta      mostr   1      full     none     stored    none    visit     difference
+  avg_comparisons  bootstrap  mostr   1      full     none     stored    none    visit     time_benefit
 "
 )
 
@@ -89,7 +89,7 @@ test_that("the covering array covers every allowed pair of settings", {
   values <- list(
     result = c("sops", "avg_sops", "state_time", "avg_state_time", "comparisons", "avg_comparisons"),
     method = c("mvn", "bootstrap", "fwb", "delta"),
-    engine = c("orm", "vglm"),
+    engine = c("mostr", "vglm"),
     order = c("1", "2"),
     odds = c("full", "partial"),
     weights = c("none", "integer"),
@@ -107,7 +107,7 @@ test_that("the covering array covers every allowed pair of settings", {
   all_rows$comparison[!compares] <- "-"
   allowed <- with(
     all_rows,
-    !(odds == "partial" & engine == "orm") &
+    !(odds == "partial" & engine == "mostr") &
       !(method == "bootstrap" & !averaged) &
       !(method == "delta" & (order == "2" | odds == "partial" | by == "marker" |
         comparison %in% c("ratio", "time_benefit")))

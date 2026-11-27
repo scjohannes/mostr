@@ -40,7 +40,11 @@ mostm_fit_vglm <- function(
   subset_rows <- setup$subset_rows
   function.name <- "vglm"
 
-  formula <- add_rms_formula_helpers(setup$formula)
+  formula <- if (formula_uses_rms_helpers(setup$formula)) {
+    add_rms_formula_helpers(setup$formula)
+  } else {
+    setup$formula
+  }
 
   setup_smart <- utils::getFromNamespace("setup.smart", "VGAM")
   get_smart_prediction <- utils::getFromNamespace(
@@ -272,8 +276,45 @@ mostm_fit_vglm <- function(
   list(fit = answer, fit_data = fit_data)
 }
 
-add_rms_formula_helpers <- function(formula) {
+formula_uses_rms_helpers <- function(formula) {
   if (!inherits(formula, "formula")) {
+    return(FALSE)
+  }
+  helpers <- c(
+    vapply(rms_basis_registry(), function(h) h$helper, character(1)),
+    "%ia%"
+  )
+  found <- FALSE
+  walk <- function(expr) {
+    if (found || !is.call(expr)) {
+      return(invisible(NULL))
+    }
+    head_sym <- expr[[1L]]
+    if (is.name(head_sym) && as.character(head_sym) %in% helpers) {
+      found <<- TRUE
+      return(invisible(NULL))
+    }
+    if (
+      is.call(head_sym) &&
+        length(head_sym) == 3L &&
+        is.name(head_sym[[1L]]) &&
+        as.character(head_sym[[1L]]) %in% c("::", ":::") &&
+        as.character(head_sym[[3L]]) %in% helpers
+    ) {
+      found <<- TRUE
+      return(invisible(NULL))
+    }
+    for (i in seq_along(expr)[-1L]) {
+      walk(expr[[i]])
+    }
+    invisible(NULL)
+  }
+  walk(formula)
+  found
+}
+
+add_rms_formula_helpers <- function(formula) {
+  if (!inherits(formula, "formula") || !requireNamespace("rms", quietly = TRUE)) {
     return(formula)
   }
 

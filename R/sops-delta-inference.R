@@ -140,9 +140,9 @@ delta_validate_sop_scope <- function(object, model, by) {
     )
   }
   model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (!inherits(model_plan, c("orm", "vglm")) || inherits(model_plan, "blrm")) {
+  if (!inherits(model_plan, c("mostr_fit", "orm", "vglm")) || inherits(model_plan, "blrm")) {
     mostr_abort(
-      "Analytical delta inference currently supports frequentist `orm`, ",
+      "Analytical delta inference currently supports frequentist `mostr_fit`, `orm`, ",
       "`vglm`, and `robcov_vglm` models."
     )
   }

@@ -21,7 +21,7 @@ apply_sop_simulation_draws <- function(
   n_draws,
   analysis_fn,
   workers,
-  packages = c("rms", "VGAM", "stats", "mostr")
+  packages = c("stats", "splines", "mostr")
 ) {
   use_parallel <- !is.null(workers) && workers > 1
   draw_ids <- seq_len(n_draws)

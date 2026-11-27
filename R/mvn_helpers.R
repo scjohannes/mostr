@@ -80,6 +80,13 @@ set_coef.default <- function(model, new_coefs) {
 
 #' @rdname set_coef
 #' @export
+set_coef.mostr_fit <- function(model, new_coefs) {
+  set_coef.default(model, new_coefs)
+}
+
+
+#' @rdname set_coef
+#' @export
 set_coef.orm <- function(model, new_coefs) {
   set_coef.default(model, new_coefs)
 }
@@ -223,7 +230,7 @@ set_coef.vglm <- function(model, new_coefs) {
 #' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -232,11 +239,11 @@ set_coef.vglm <- function(model, new_coefs) {
 #' # The robust covariance stored by mostm(), clustered by patient. The
 #' # square roots of its diagonal entries are the robust standard errors.
 #' robust <- get_vcov_robust(fit)
-#' sqrt(diag(robust))[c("time", "tx")]
+#' sqrt(diag(robust))[c("yprev2", "tx")]
 #'
 #' # Recomputed with the HC1 correction for the number of coefficients
 #' robust_hc1 <- get_vcov_robust(fit, cluster = ~id, type = "HC1")
-#' sqrt(diag(robust_hc1))[c("time", "tx")]
+#' sqrt(diag(robust_hc1))[c("yprev2", "tx")]
 #'
 #' @seealso [mostm()], [robcov_vglm()], [set_coef()]
 #'
@@ -269,7 +276,16 @@ get_vcov_robust <- function(
     model <- sop_delta_backend_model(model)
   }
 
-  # --- Case 2: package-owned orm robust covariance ---
+  # --- Case 2: package-owned mostr_fit or orm robust covariance ---
+  if (
+    inherits(model, "mostr_fit") &&
+      is.null(cluster) &&
+      type_missing &&
+      cadjust_missing &&
+      mostr_stored_covariance_valid(model)
+  ) {
+    return(model$var)
+  }
   if (
     inherits(model, "orm") &&
       is.null(cluster) &&
@@ -282,7 +298,16 @@ get_vcov_robust <- function(
 
   # --- Case 3: No clustering requested ---
   if (is.null(cluster)) {
-    if (inherits(model, "vglm")) {
+    if (inherits(model, "mostr_fit")) {
+      return(
+        robcov_mostr(
+          model,
+          cluster = NULL,
+          type = type,
+          cadjust = cadjust
+        )$var
+      )
+    } else if (inherits(model, "vglm")) {
       return(
         robcov_vglm(
           model,
@@ -392,7 +417,22 @@ get_vcov_robust <- function(
   }
 
   # --- Case 5: Compute robust vcov based on model class ---
-  if (inherits(model, "vglm")) {
+  if (inherits(model, "mostr_fit")) {
+    stored_metadata <- orm_robust_metadata(model)
+    mostr_type <- if (type_missing) stored_metadata$type %||% type else type
+    mostr_cadjust <- if (cadjust_missing) {
+      stored_metadata$cadjust %||% cadjust
+    } else {
+      cadjust
+    }
+    robcov_result <- robcov_mostr(
+      model,
+      cluster = cluster,
+      type = mostr_type,
+      cadjust = mostr_cadjust
+    )
+    return(robcov_result$var)
+  } else if (inherits(model, "vglm")) {
     # Use our robcov_vglm function
     robcov_result <- robcov_vglm(
       model,
@@ -424,7 +464,7 @@ get_vcov_robust <- function(
       "Unsupported model class for robust vcov: ",
       class(model)[1],
       "\n",
-      "Supported classes: vglm, orm, lrm, robcov_vglm"
+      "Supported classes: mostr_fit, vglm, orm, lrm, robcov_vglm"
     )
   }
 }

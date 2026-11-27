@@ -10,9 +10,16 @@
 #' include the state at the previous visit (`yprev`), time, and treatment.
 #'
 #' The model is a cumulative logit (proportional odds) model. `engine`
-#' chooses the package that fits it:
+#' chooses how it is fitted:
 #'
-#' * `"orm"` (the default) fits by maximum likelihood with [rms::orm()].
+#' * `"mostr"` (the default) uses `mostr`'s built-in proportional-odds
+#'   cumulative logit engine, implemented in compiled C++ with standard base R
+#'   formula handling (`stats::model.frame()` and `stats::model.matrix()`). It
+#'   requires no external modeling packages and natively supports base R basis
+#'   functions such as `splines::ns()`, `splines::bs()`, `stats::poly()`, and
+#'   inline `factor()` terms.
+#' * `"orm"` fits by maximum likelihood with [rms::orm()]. This engine needs
+#'   the rms package.
 #' * `"vglm"` fits by maximum likelihood with [VGAM::vglm()]. Use it for a
 #'   partial proportional odds model, in which some predictors have a separate
 #'   effect at each threshold between states: supply
@@ -28,7 +35,8 @@
 #'   does not name the spline; `mostm()` refuses a `parallel` formula that
 #'   names it.
 #'   Without `family`, this engine fits the same proportional
-#'   odds model as `"orm"`, so changing `engine` is enough to compare the two.
+#'   odds model as `"mostr"` and `"orm"`, so changing `engine` is enough to
+#'   compare them.
 #' * `"blrm"` fits a Bayesian model with [rmsb::blrm()], which samples from the
 #'   posterior distribution with Stan. This engine needs the rmsb package.
 #'   For a partial proportional odds model, name the predictors whose effect
@@ -59,7 +67,7 @@
 #' comes from rounding, not from crossed thresholds, and is set to zero.
 #'
 #' @param formula A model formula with the current state as the response, for
-#'   example `ordered(y) ~ yprev + rms::rcs(time, 4) + tx`. Offsets are not
+#'   example `ordered(y) ~ yprev + splines::ns(time, 4) + tx`. Offsets are not
 #'   supported. For the `"orm"` and `"blrm"` engines, categorical predictors,
 #'   including time, must be factor or character columns of `data` rather
 #'   than converted with `factor()` inside the formula; for factor time, also
@@ -72,18 +80,25 @@
 #'   thresholds between states, use partial proportional odds with
 #'   `engine = "vglm"` or `"blrm"`.
 #'
-#'   Time terms are written inline, for example `rms::rcs(time, 4)`,
-#'   `log(time)` or `rms::pol(time, 2)`; the prediction functions evaluate
+#'   Time terms are written inline, for example `splines::ns(time, 4)`,
+#'   `log(time)`, or `rms::rcs(time, 4)`; the prediction functions evaluate
 #'   them at each requested time. For the `"orm"` and `"blrm"` engines, use
 #'   `rms::rcs()` and `rms::pol()` rather than `splines::ns()`,
 #'   `splines::bs()` or `stats::poly()`, for time and for any other variable:
 #'   rms evaluates the latter again on the prediction rows, which gives a
-#'   different basis, so `mostm()` refuses them. For `"blrm"`, both rules
-#'   apply to the `ppo` formula as well.
+#'   different basis, so `mostm()` refuses them. The `"mostr"` and `"vglm"`
+#'   engines preserve the fitted basis attributes (`predvars`) and support
+#'   `splines::ns()`, `splines::bs()`, `stats::poly()`, and inline `factor()`
+#'   terms natively. For `"blrm"`, both rules apply to the `ppo` formula as
+#'   well.
 #' @param data A data frame with one row per patient and visit.
 #' @param ... Arguments for the engine, given by name. Each must be an
 #'   argument of the chosen engine; an argument that belongs to a different
 #'   engine is an error that names the engine it belongs to.
+#'   * `"mostr"`: native solver and regularization arguments: `maxit`, `eps`,
+#'     `gradtol`, `abstol`, `minstepsize`, `maxetastep`, `scale`, `initial`,
+#'     `penalty`, `penalty.matrix`, `var.penalty`, `normwt`, `na.action`, and
+#'     `linear.predictors`.
 #'   * `"orm"`: arguments of [rms::orm()] and [rms::orm.fit()], such as
 #'     `penalty`, `maxit`, or `na.action`.
 #'   * `"vglm"`: arguments of [VGAM::vglm()], such as `family`, `constraints`,
@@ -111,14 +126,15 @@
 #'   state occupancy and inference functions need them, so the engine
 #'   arguments that control this (`x` and `y` for rms and rmsb, `x.arg` and
 #'   `y.arg` for VGAM) are not accepted.
-#' @param engine The package that fits the model: `"orm"`, `"vglm"`, or
-#'   `"blrm"`. See the description above.
+#' @param engine The fitting engine: `"mostr"` (the default), `"orm"`,
+#'   `"vglm"`, or `"blrm"`. See the description above.
 #' @param id_var Name of the column in `data` that identifies patients, for
 #'   example `"id"`. It is required, because the rows of one patient belong
 #'   together: `mostm()` uses it to store each patient's starting row for
-#'   automatic predictions, the `"orm"` and `"vglm"` engines use it for
-#'   standard errors that allow for correlation between the transitions of one
-#'   patient, and the bootstrap resamples or reweights whole patients by it.
+#'   automatic predictions, the `"mostr"`, `"orm"`, and `"vglm"` engines use
+#'   it for standard errors that allow for correlation between the transitions
+#'   of one patient, and the bootstrap resamples or reweights whole patients by
+#'   it.
 #' @param time_var Name of the time column in `data`. It is used to find each
 #'   patient's starting row, and [sops()] and the other prediction functions
 #'   set this column to each requested visit.
@@ -160,15 +176,15 @@
 #' @param subset Optional selection of the rows of `data` to fit, as a logical
 #'   expression evaluated in `data`, for example `time <= 28`.
 #' @param type Small-sample correction of the patient-clustered standard
-#'   errors of the `"orm"` and `"vglm"` engines. `"HC0"` (the default) applies
-#'   none. `"HC1"` multiplies the variance by \eqn{(m - 1) / (m - p)}, where
-#'   \eqn{m} is the number of fitted rows with positive weight and \eqn{p} is
-#'   the number of model coefficients.
+#'   errors of the `"mostr"`, `"orm"`, and `"vglm"` engines. `"HC0"` (the
+#'   default) applies none. `"HC1"` multiplies the variance by
+#'   \eqn{(m - 1) / (m - p)}, where \eqn{m} is the number of fitted rows with
+#'   positive weight and \eqn{p} is the number of model coefficients.
 #' @param cadjust Logical. Multiply the patient-clustered variance of the
-#'   `"orm"` and `"vglm"` engines by \eqn{n / (n - 1)}, where \eqn{n} is the
-#'   number of patients? `NULL` (the default) applies this correction. It is
-#'   independent of `type`, so `type = "HC1"` with `cadjust = TRUE` applies
-#'   both factors.
+#'   `"mostr"`, `"orm"`, and `"vglm"` engines by \eqn{n / (n - 1)}, where
+#'   \eqn{n} is the number of patients? `NULL` (the default) applies this
+#'   correction. It is independent of `type`, so `type = "HC1"` with
+#'   `cadjust = TRUE` applies both factors.
 #'
 #' @details
 #' ## Starting rows
@@ -247,17 +263,18 @@
 #'
 #' `weights` and `subset` are evaluated once, first in `data` and then where
 #' `mostm()` was called, so they can refer to vectors outside `data`. The
-#' weights must be finite and non-negative. `engine = "orm"` fits a row with
-#' zero weight as if it were left out; `engine = "vglm"` cannot fit such a
-#' row, so leave it out with `subset`. The data stored on the fit contain
-#' only the rows selected by `subset`, and each row keeps its weight, so
-#' bootstrap refits resample rows together with their weights.
+#' weights must be finite and non-negative. `engine = "mostr"` and
+#' `engine = "orm"` fit a row with zero weight as if it were left out;
+#' `engine = "vglm"` cannot fit such a row, so leave it out with `subset`. The
+#' data stored on the fit contain only the rows selected by `subset`, and each
+#' row keeps its weight, so bootstrap refits resample rows together with their
+#' weights.
 #'
 #' ## Standard errors
 #'
-#' For the `"orm"` and `"vglm"` engines, the covariance matrix of the
-#' coefficients stored on the fit gives standard errors that remain valid when
-#' the transitions of one patient are correlated. It comes from a sandwich
+#' For the `"mostr"`, `"orm"`, and `"vglm"` engines, the covariance matrix of
+#' the coefficients stored on the fit gives standard errors that remain valid
+#' when the transitions of one patient are correlated. It comes from a sandwich
 #' estimator that adds up the contributions of each patient, as identified by
 #' `id_var` (cluster-robust standard errors); `type` and `cadjust` set its
 #' small-sample corrections. These standard errors are used by
@@ -291,8 +308,9 @@
 #' that variable has one random effect, and `include_re = TRUE` gives each
 #' prediction row the random effect of its value of that variable.
 #'
-#' With `engine = "orm"` or `"vglm"`, `cluster()` and `mix_re()` terms are
-#' errors, although [rms::orm()] can fit them from rms version 8.2 on. State
+#' With `engine = "mostr"`, `"orm"`, or `"vglm"`, `cluster()` and `mix_re()`
+#' terms are errors, although [rms::orm()] can fit them from rms version 8.2
+#' on. State
 #' occupancy probabilities from such a fit would describe only a patient whose
 #' random effect is 0, which is not the average over patients. With these
 #' engines, the patient-clustered standard errors described under "Standard
@@ -316,6 +334,8 @@
 #' @return The fitted model, with the data needed by the state occupancy and
 #'   inference functions attached. The returned object's `call` is the
 #'   `mostm()` call. Its class depends on `engine`:
+#'   * `"mostr"`: a `mostr_fit` object whose covariance matrix (`vcov(fit)`)
+#'     holds the patient-clustered variance.
 #'   * `"orm"`: an `orm` object whose covariance matrix (`vcov(fit)`) holds
 #'     the patient-clustered variance. For a fit with `penalty`, this is the
 #'     sampling variance of the penalized estimates around the values they
@@ -339,7 +359,7 @@
 #'
 #' # State 8, death, is absorbing: patients who reach it stay there.
 #' fit <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -347,14 +367,14 @@
 #'
 #' # The same model fitted with VGAM
 #' fit_vglm <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8",
 #'   engine = "vglm"
 #' )
 #' # Both engines reach the same maximum of the log-likelihood
-#' c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm$vglm_fit))
+#' c(mostr = stats::logLik(fit), vglm = stats::logLik(fit_vglm$vglm_fit))
 #'
 #' # Probability of each state on day 10 with and without treatment. SOPs are
 #' # calculated one day at a time, so request every day up to day 10.
@@ -394,14 +414,14 @@
 #' }
 #'
 #' @seealso [sops()] and [avg_sops()] for state occupancy probabilities,
-#'   [inferences()] for confidence intervals, and [prepare_markov_data()] for
-#'   preparing the data.
+#'   [inferences()] for confidence intervals, [prepare_markov_data()] for
+#'   preparing the data, and [mostr_options] for package options.
 #' @export
 mostm <- function(
   formula,
   data,
   ...,
-  engine = c("orm", "vglm", "blrm"),
+  engine = c("mostr", "orm", "vglm", "blrm"),
   id_var,
   time_var = "time",
   p_var = "yprev",
@@ -425,13 +445,18 @@ mostm <- function(
   model_call[[1L]] <- quote(mostm)
   model_call$engine <- engine
   dots <- match.call(expand.dots = FALSE)$...
+  if (engine == "orm" && !requireNamespace("rms", quietly = TRUE)) {
+    mostr_abort(
+      "Package 'rms' is required for `engine = \"orm\"`."
+    )
+  }
   mostm_check_engine_args(engine, dots, refit_args)
 
   if (engine == "blrm") {
     if (!missing(type) || !is.null(cadjust)) {
       mostr_abort(
         "`type` and `cadjust` set the patient-clustered standard errors of the ",
-        "\"orm\" and \"vglm\" engines. `engine = \"blrm\"` takes its ",
+        "\"mostr\", \"orm\", and \"vglm\" engines. `engine = \"blrm\"` takes its ",
         "uncertainty from the posterior draws."
       )
     }
@@ -582,6 +607,7 @@ mostm <- function(
   )
   fitted <- switch(
     engine,
+    mostr = mostm_fit_mostr(setup, ..., coefficients_only = coefficients_only),
     orm = mostm_fit_orm(setup, ...),
     vglm = mostm_fit_vglm(setup, ...),
     blrm = mostm_fit_blrm(setup, ...)
@@ -648,6 +674,12 @@ mostm <- function(
 
   robust <- switch(
     engine,
+    mostr = robcov_mostr(
+      fit,
+      cluster = fit_data[[id_var]],
+      type = type,
+      cadjust = cadjust
+    ),
     orm = robcov_orm(
       fit,
       cluster = fit_data[[id_var]],
@@ -777,7 +809,25 @@ mostm_fixed_args <- function() {
 mostm_engine_args <- function(engine) {
   args <- switch(
     engine,
-    orm = c(names(formals(rms::orm)), names(formals(rms::orm.fit))),
+    mostr = c(
+      "maxit",
+      "eps",
+      "gradtol",
+      "abstol",
+      "minstepsize",
+      "maxetastep",
+      "scale",
+      "initial",
+      "penalty",
+      "penalty.matrix",
+      "var.penalty",
+      "normwt",
+      "na.action",
+      "linear.predictors"
+    ),
+    orm = if (requireNamespace("rms", quietly = TRUE)) {
+      c(names(formals(rms::orm)), names(formals(rms::orm.fit)))
+    },
     # `form2` is listed although mostm_fit_vglm() no longer takes it, so
     # that mostm_check_vglm_xij() refuses it with its reason instead of the
     # generic "Not an argument" error. `xij` comes from VGAM::vglm.control().
@@ -1111,6 +1161,11 @@ mostm_check_random_effects <- function(formula, engine) {
         "patient whose random effect is 0, which is not the average over ",
         "patients. "
       )
+    } else if (engine == "mostr") {
+      paste0(
+        "The native `mostr` engine fits marginal proportional-odds models ",
+        "without random effects. "
+      )
     } else if (several) {
       "`VGAM::vglm()` would fit such terms as ordinary predictors. "
     } else {
@@ -1145,11 +1200,14 @@ mostm_check_strata <- function(formula, engine) {
   }
   fitter <- switch(
     engine,
+    mostr = "`mostm(engine = \"mostr\")`",
     orm = "`rms::orm()`",
     vglm = "`VGAM::vglm()`",
     blrm = "`rmsb::blrm()`"
   )
-  consequence <- if (engine == "vglm" && several) {
+  consequence <- if (engine == "mostr") {
+    " does not support Cox stratification terms. "
+  } else if (engine == "vglm" && several) {
     " would fit these variables as ordinary predictors, not a stratified model. "
   } else if (engine == "vglm") {
     " would fit the variable as an ordinary predictor, not a stratified model. "
@@ -1160,6 +1218,11 @@ mostm_check_strata <- function(formula, engine) {
   }
   ppo_engines <- switch(
     engine,
+    mostr = paste0(
+      "use `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = ",
+      "TRUE, parallel = FALSE ~ ", variable, ")` or `engine = \"blrm\"` with ",
+      "`ppo = ~", variable, "`."
+    ),
     orm = paste0(
       "use `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = ",
       "TRUE, parallel = FALSE ~ ", variable, ")` or `engine = \"blrm\"` with ",

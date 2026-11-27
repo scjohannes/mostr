@@ -48,6 +48,7 @@ delta_comparison_factor_case <- local({
       fit <- suppressWarnings(mostm(
         y ~ time + tx + yprev,
         data = data,
+        engine = "orm",
         id_var = "id",
         first_followup_time = visits[1L],
         opt_method = "LM",

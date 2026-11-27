@@ -23,6 +23,7 @@ local_spline_delta_orm_case <- local({
       model <- mostm(
         y ~ rms::rcs(time, 3) + tx + rms::rcs(yprev, 4),
         data = data,
+        engine = "orm",
         id_var = "id",
         opt_method = "LM",
         scale = TRUE,

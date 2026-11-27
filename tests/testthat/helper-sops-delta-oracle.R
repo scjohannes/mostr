@@ -211,7 +211,7 @@ reference_delta_model_inputs <- function(model, col_names) {
       },
       numeric(length(full_gamma))
     )
-  } else if (inherits(model, "orm")) {
+  } else if (inherits(model, c("mostr_fit", "orm"))) {
     theta <- stats::coef(model)
     M <- model$non.slopes
     slope_names <- names(theta)[-seq_len(M)]

@@ -33,7 +33,7 @@
 #' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -119,8 +119,9 @@ predict_markov_sops <- function(
       !is.null(methods::slot(model_fast, "constraints")),
       error = function(e) FALSE
     ))
+  mostr_fast <- inherits(model_fast, "mostr_fit")
   orm_fast <- inherits(model_fast, "orm") && !inherits(model_fast, "blrm")
-  use_fast <- (vglm_fast || orm_fast) && length(dots) == 0L
+  use_fast <- (mostr_fast || vglm_fast || orm_fast) && length(dots) == 0L
 
   if (!use_fast) {
     if (!inherits(model_fast, "blrm")) {
@@ -194,7 +195,7 @@ predict_markov_sops <- function(
 
   # General stacked fallback (second-order p2_var, strata, 3-way interactions,
   # or when `options(mostr.fast_path = FALSE)` selects the reference path).
-  use_dedup_stacked <- use_fast_path && has_dedup && orm_fast
+  use_dedup_stacked <- use_fast_path && has_dedup && (mostr_fast || orm_fast)
   plan_data <- if (use_dedup_stacked) newdata_u else newdata
   fallback_condition <- NULL
   plan <- tryCatch(

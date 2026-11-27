@@ -152,7 +152,7 @@
 #' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
-#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   ordered(y) ~ yprev + splines::ns(time, 3) + tx,
 #'   data = model_data,
 #'   id_var = "id",
 #'   absorb = "8"
@@ -520,6 +520,21 @@ inferences_avg_time <- function(
       conf_level = conf_level,
       conf_type = conf_type,
       return_draws = return_draws
+    )
+    if (!is.null(fast_res)) {
+      return(fast_res)
+    }
+  }
+  if (method %in% c("bootstrap", "fwb")) {
+    fast_res <- inferences_avg_time_fast(
+      object = object,
+      method = method,
+      n_draws = n_draws,
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws,
+      use_coefstart = use_coefstart
     )
     if (!is.null(fast_res)) {
       return(fast_res)

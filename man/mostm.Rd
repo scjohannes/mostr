@@ -8,7 +8,7 @@ mostm(
   formula,
   data,
   ...,
-  engine = c("orm", "vglm", "blrm"),
+  engine = c("mostr", "orm", "vglm", "blrm"),
   id_var,
   time_var = "time",
   p_var = "yprev",
@@ -24,7 +24,7 @@ mostm(
 }
 \arguments{
 \item{formula}{A model formula with the current state as the response, for
-example \code{ordered(y) ~ yprev + rms::rcs(time, 4) + tx}. Offsets are not
+example \code{ordered(y) ~ yprev + splines::ns(time, 4) + tx}. Offsets are not
 supported. For the \code{"orm"} and \code{"blrm"} engines, categorical predictors,
 including time, must be factor or character columns of \code{data} rather
 than converted with \code{factor()} inside the formula; for factor time, also
@@ -37,14 +37,17 @@ ordinary covariate instead; to let its effect differ between the
 thresholds between states, use partial proportional odds with
 \code{engine = "vglm"} or \code{"blrm"}.
 
-Time terms are written inline, for example \code{rms::rcs(time, 4)},
-\code{log(time)} or \code{rms::pol(time, 2)}; the prediction functions evaluate
+Time terms are written inline, for example \code{splines::ns(time, 4)},
+\code{log(time)}, or \code{rms::rcs(time, 4)}; the prediction functions evaluate
 them at each requested time. For the \code{"orm"} and \code{"blrm"} engines, use
 \code{rms::rcs()} and \code{rms::pol()} rather than \code{splines::ns()},
 \code{splines::bs()} or \code{stats::poly()}, for time and for any other variable:
 rms evaluates the latter again on the prediction rows, which gives a
-different basis, so \code{mostm()} refuses them. For \code{"blrm"}, both rules
-apply to the \code{ppo} formula as well.}
+different basis, so \code{mostm()} refuses them. The \code{"mostr"} and \code{"vglm"}
+engines preserve the fitted basis attributes (\code{predvars}) and support
+\code{splines::ns()}, \code{splines::bs()}, \code{stats::poly()}, and inline \code{factor()}
+terms natively. For \code{"blrm"}, both rules apply to the \code{ppo} formula as
+well.}
 
 \item{data}{A data frame with one row per patient and visit.}
 
@@ -52,6 +55,10 @@ apply to the \code{ppo} formula as well.}
 argument of the chosen engine; an argument that belongs to a different
 engine is an error that names the engine it belongs to.
 \itemize{
+\item \code{"mostr"}: native solver and regularization arguments: \code{maxit}, \code{eps},
+\code{gradtol}, \code{abstol}, \code{minstepsize}, \code{maxetastep}, \code{scale}, \code{initial},
+\code{penalty}, \code{penalty.matrix}, \code{var.penalty}, \code{normwt}, \code{na.action}, and
+\code{linear.predictors}.
 \item \code{"orm"}: arguments of \code{\link[rms:orm]{rms::orm()}} and \code{\link[rms:orm.fit]{rms::orm.fit()}}, such as
 \code{penalty}, \code{maxit}, or \code{na.action}.
 \item \code{"vglm"}: arguments of \code{\link[VGAM:vglm]{VGAM::vglm()}}, such as \code{family}, \code{constraints},
@@ -81,15 +88,16 @@ state occupancy and inference functions need them, so the engine
 arguments that control this (\code{x} and \code{y} for rms and rmsb, \code{x.arg} and
 \code{y.arg} for VGAM) are not accepted.}
 
-\item{engine}{The package that fits the model: \code{"orm"}, \code{"vglm"}, or
-\code{"blrm"}. See the description above.}
+\item{engine}{The fitting engine: \code{"mostr"} (the default), \code{"orm"},
+\code{"vglm"}, or \code{"blrm"}. See the description above.}
 
 \item{id_var}{Name of the column in \code{data} that identifies patients, for
 example \code{"id"}. It is required, because the rows of one patient belong
 together: \code{mostm()} uses it to store each patient's starting row for
-automatic predictions, the \code{"orm"} and \code{"vglm"} engines use it for
-standard errors that allow for correlation between the transitions of one
-patient, and the bootstrap resamples or reweights whole patients by it.}
+automatic predictions, the \code{"mostr"}, \code{"orm"}, and \code{"vglm"} engines use
+it for standard errors that allow for correlation between the transitions
+of one patient, and the bootstrap resamples or reweights whole patients by
+it.}
 
 \item{time_var}{Name of the time column in \code{data}. It is used to find each
 patient's starting row, and \code{\link[=sops]{sops()}} and the other prediction functions
@@ -140,22 +148,24 @@ variance for a weighted fit.}
 expression evaluated in \code{data}, for example \code{time <= 28}.}
 
 \item{type}{Small-sample correction of the patient-clustered standard
-errors of the \code{"orm"} and \code{"vglm"} engines. \code{"HC0"} (the default) applies
-none. \code{"HC1"} multiplies the variance by \eqn{(m - 1) / (m - p)}, where
-\eqn{m} is the number of fitted rows with positive weight and \eqn{p} is
-the number of model coefficients.}
+errors of the \code{"mostr"}, \code{"orm"}, and \code{"vglm"} engines. \code{"HC0"} (the
+default) applies none. \code{"HC1"} multiplies the variance by
+\eqn{(m - 1) / (m - p)}, where \eqn{m} is the number of fitted rows with
+positive weight and \eqn{p} is the number of model coefficients.}
 
 \item{cadjust}{Logical. Multiply the patient-clustered variance of the
-\code{"orm"} and \code{"vglm"} engines by \eqn{n / (n - 1)}, where \eqn{n} is the
-number of patients? \code{NULL} (the default) applies this correction. It is
-independent of \code{type}, so \code{type = "HC1"} with \code{cadjust = TRUE} applies
-both factors.}
+\code{"mostr"}, \code{"orm"}, and \code{"vglm"} engines by \eqn{n / (n - 1)}, where
+\eqn{n} is the number of patients? \code{NULL} (the default) applies this
+correction. It is independent of \code{type}, so \code{type = "HC1"} with
+\code{cadjust = TRUE} applies both factors.}
 }
 \value{
 The fitted model, with the data needed by the state occupancy and
 inference functions attached. The returned object's \code{call} is the
 \code{mostm()} call. Its class depends on \code{engine}:
 \itemize{
+\item \code{"mostr"}: a \code{mostr_fit} object whose covariance matrix (\code{vcov(fit)})
+holds the patient-clustered variance.
 \item \code{"orm"}: an \code{orm} object whose covariance matrix (\code{vcov(fit)}) holds
 the patient-clustered variance. For a fit with \code{penalty}, this is the
 sampling variance of the penalized estimates around the values they
@@ -177,9 +187,16 @@ include the state at the previous visit (\code{yprev}), time, and treatment.
 }
 \details{
 The model is a cumulative logit (proportional odds) model. \code{engine}
-chooses the package that fits it:
+chooses how it is fitted:
 \itemize{
-\item \code{"orm"} (the default) fits by maximum likelihood with \code{\link[rms:orm]{rms::orm()}}.
+\item \code{"mostr"} (the default) uses \code{mostr}'s built-in proportional-odds
+cumulative logit engine, implemented in compiled C++ with standard base R
+formula handling (\code{stats::model.frame()} and \code{stats::model.matrix()}). It
+requires no external modeling packages and natively supports base R basis
+functions such as \code{splines::ns()}, \code{splines::bs()}, \code{stats::poly()}, and
+inline \code{factor()} terms.
+\item \code{"orm"} fits by maximum likelihood with \code{\link[rms:orm]{rms::orm()}}. This engine needs
+the rms package.
 \item \code{"vglm"} fits by maximum likelihood with \code{\link[VGAM:vglm]{VGAM::vglm()}}. Use it for a
 partial proportional odds model, in which some predictors have a separate
 effect at each threshold between states: supply
@@ -195,7 +212,8 @@ that spline its matrix there and use \code{parallel = FALSE} or a formula that
 does not name the spline; \code{mostm()} refuses a \code{parallel} formula that
 names it.
 Without \code{family}, this engine fits the same proportional
-odds model as \code{"orm"}, so changing \code{engine} is enough to compare the two.
+odds model as \code{"mostr"} and \code{"orm"}, so changing \code{engine} is enough to
+compare them.
 \item \code{"blrm"} fits a Bayesian model with \code{\link[rmsb:blrm]{rmsb::blrm()}}, which samples from the
 posterior distribution with Stan. This engine needs the rmsb package.
 For a partial proportional odds model, name the predictors whose effect
@@ -306,18 +324,19 @@ say how much time passes between visits.
 
 \code{weights} and \code{subset} are evaluated once, first in \code{data} and then where
 \code{mostm()} was called, so they can refer to vectors outside \code{data}. The
-weights must be finite and non-negative. \code{engine = "orm"} fits a row with
-zero weight as if it were left out; \code{engine = "vglm"} cannot fit such a
-row, so leave it out with \code{subset}. The data stored on the fit contain
-only the rows selected by \code{subset}, and each row keeps its weight, so
-bootstrap refits resample rows together with their weights.
+weights must be finite and non-negative. \code{engine = "mostr"} and
+\code{engine = "orm"} fit a row with zero weight as if it were left out;
+\code{engine = "vglm"} cannot fit such a row, so leave it out with \code{subset}. The
+data stored on the fit contain only the rows selected by \code{subset}, and each
+row keeps its weight, so bootstrap refits resample rows together with their
+weights.
 }
 
 \subsection{Standard errors}{
 
-For the \code{"orm"} and \code{"vglm"} engines, the covariance matrix of the
-coefficients stored on the fit gives standard errors that remain valid when
-the transitions of one patient are correlated. It comes from a sandwich
+For the \code{"mostr"}, \code{"orm"}, and \code{"vglm"} engines, the covariance matrix of
+the coefficients stored on the fit gives standard errors that remain valid
+when the transitions of one patient are correlated. It comes from a sandwich
 estimator that adds up the contributions of each patient, as identified by
 \code{id_var} (cluster-robust standard errors); \code{type} and \code{cadjust} set its
 small-sample corrections. These standard errors are used by
@@ -352,8 +371,9 @@ With \code{cluster()} on another variable, such as \code{cluster(site)}, each va
 that variable has one random effect, and \code{include_re = TRUE} gives each
 prediction row the random effect of its value of that variable.
 
-With \code{engine = "orm"} or \code{"vglm"}, \code{cluster()} and \code{mix_re()} terms are
-errors, although \code{\link[rms:orm]{rms::orm()}} can fit them from rms version 8.2 on. State
+With \code{engine = "mostr"}, \code{"orm"}, or \code{"vglm"}, \code{cluster()} and \code{mix_re()}
+terms are errors, although \code{\link[rms:orm]{rms::orm()}} can fit them from rms version 8.2
+on. State
 occupancy probabilities from such a fit would describe only a patient whose
 random effect is 0, which is not the average over patients. With these
 engines, the patient-clustered standard errors described under "Standard
@@ -389,7 +409,7 @@ model_data <- prepare_markov_data(trajectories, absorb = 8)
 
 # State 8, death, is absorbing: patients who reach it stay there.
 fit <- mostm(
-  ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+  ordered(y) ~ yprev + splines::ns(time, 3) + tx,
   data = model_data,
   id_var = "id",
   absorb = "8"
@@ -397,14 +417,14 @@ fit <- mostm(
 
 # The same model fitted with VGAM
 fit_vglm <- mostm(
-  ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+  ordered(y) ~ yprev + splines::ns(time, 3) + tx,
   data = model_data,
   id_var = "id",
   absorb = "8",
   engine = "vglm"
 )
 # Both engines reach the same maximum of the log-likelihood
-c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm$vglm_fit))
+c(mostr = stats::logLik(fit), vglm = stats::logLik(fit_vglm$vglm_fit))
 
 # Probability of each state on day 10 with and without treatment. SOPs are
 # calculated one day at a time, so request every day up to day 10.
@@ -446,6 +466,6 @@ if (requireNamespace("rmsb", quietly = TRUE)) {
 }
 \seealso{
 \code{\link[=sops]{sops()}} and \code{\link[=avg_sops]{avg_sops()}} for state occupancy probabilities,
-\code{\link[=inferences]{inferences()}} for confidence intervals, and \code{\link[=prepare_markov_data]{prepare_markov_data()}} for
-preparing the data.
+\code{\link[=inferences]{inferences()}} for confidence intervals, \code{\link[=prepare_markov_data]{prepare_markov_data()}} for
+preparing the data, and \link{mostr_options} for package options.
 }

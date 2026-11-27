@@ -8,7 +8,7 @@ with_stored_refit_data <- function(model, data, id_var = "id") {
 test_that("bootstrap_model_coefs validates inputs", {
   expect_error(
     bootstrap_model_coefs(lm(mpg ~ wt, data = mtcars), n_draws = 1),
-    "model must be an orm object",
+    "model must be a mostr_fit, orm",
     fixed = TRUE
   )
 
@@ -39,7 +39,7 @@ test_that("bootstrap_model_coefs validates inputs", {
 
   expect_error(
     bootstrap_model_coefs(lm(mpg ~ wt, data = mtcars), n_draws = 1),
-    "model must be an orm object",
+    "model must be a mostr_fit, orm",
     fixed = TRUE
   )
 })

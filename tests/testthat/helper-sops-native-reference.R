@@ -158,7 +158,7 @@ reference_backend_gamma <- function(model, col_names) {
   }
   if (inherits(model, "vglm")) {
     gamma <- t(VGAM::coef(model, matrix = TRUE))
-  } else if (inherits(model, "orm")) {
+  } else if (inherits(model, c("mostr_fit", "orm"))) {
     coefficients <- stats::coef(model)
     M <- model$non.slopes
     slopes <- coefficients[-seq_len(M)]

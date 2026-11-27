@@ -33,7 +33,6 @@ result.
 
 ``` r
 library(mostr)
-library(rms)
 library(ggplot2)
 
 set.seed(20260526)
@@ -50,13 +49,10 @@ trial <- sim_markov(
 markov_data <- prepare_markov_data(trial, absorb = 8)
 
 fit <- mostm(
-  y ~ rms::rcs(time, 4) + tx + yprev,
+  y ~ splines::ns(time, 4) + tx + yprev,
   data = markov_data,
   id_var = "id",
-  absorb = "8",
-  opt_method = "LM",
-  scale = TRUE,
-  maxit = 100
+  absorb = "8"
 )
 
 sop <- avg_sops(
@@ -71,10 +67,10 @@ sop <- avg_sops(
 # (state 8) on day 28, by treatment
 sop[sop$time == 28 & sop$state %in% c("1", "8"), ]
 #>     time state tx   estimate  std.error   conf.low  conf.high
-#> 28    28     1  0 0.64231935 0.02549514 0.59096237 0.69060408
-#> 224   28     8  0 0.09382702 0.01891344 0.06275124 0.13802586
-#> 252   28     1  1 0.76158952 0.02166771 0.71657232 0.80143789
-#> 448   28     8  1 0.05384236 0.01314013 0.03318549 0.08621089
+#> 28    28     1  0 0.62287510 0.02561445 0.57151835 0.67161322
+#> 224   28     8  0 0.09456785 0.01893515 0.06341599 0.13875534
+#> 252   28     1  1 0.74215082 0.02257228 0.69550627 0.78387045
+#> 448   28     8  1 0.05503768 0.01328790 0.03409590 0.08767442
 
 plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
   labs(
@@ -85,8 +81,9 @@ plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
 
 <img src="man/figures/README-sop-workflow-1.png" alt="Line plot of the probability of each of the eight states on days 1 to 28, with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1, at home without limitations, rises from 0 to about 0.64 under control and 0.76 under treatment by day 28, while the hospital states decline." width="100%" />
 
-`mostm()` fits the model with one of three engines: `engine = "orm"`
-(the default) uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`,
+`mostm()` fits the model with one of four engines: `engine = "mostr"`
+(the default) uses mostr's built-in compiled proportional-odds engine,
+`engine = "orm"` uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`,
 for example for partial proportional-odds models, and `engine = "blrm"`
 fits a Bayesian model with `rmsb::blrm()`. The SOP and diagnostic
 functions need a model fitted with `mostm()`, which stores the patient

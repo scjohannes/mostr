@@ -58,8 +58,10 @@ messages are the package's current ones. `README.md` is rendered from `README.Rm
 Every exported function's help page has examples that run in `R CMD check`
 (issue #26). Each example is self-contained: it simulates
 `sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)`, prepares it
-with `prepare_markov_data(absorb = 8)`, fits `mostm()` with the default orm
-engine, and then calls the function. There is no shared example fit in `data/`
+with `prepare_markov_data(absorb = 8)`, fits `mostm()` with the default
+`"mostr"` engine and `splines::ns(time, 3)`, and then calls the function.
+Examples that call `rms::orm()` directly are guarded with
+`@examplesIf rlang::is_installed("rms")`. There is no shared example fit in `data/`
 or in an internal helper. vglm examples use 100 patients over 10 days because
 the vglm robust covariance dominates their time. Simulation intervals use 20
 draws; refitting bootstraps and the `blrm` fit in `?mostm` are in
@@ -109,7 +111,7 @@ cannot reuse a previous diagnostic's image URL for a different plot.
 flowchart TD
     A[Longitudinal ordinal data] --> B[prepare_markov_data]
     G[sim_markov] --> B
-    B --> C["mostm: engine orm, vglm, or blrm"]
+    B --> C["mostm: engine mostr, orm, vglm, or blrm"]
     C --> D[sops, state_time, comparisons and their avg_ partners]
     D --> E[inferences]
     E --> F[Plots / time_in_state / vcov]
@@ -122,12 +124,12 @@ flowchart TD
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET patient table `violet_baseline`; previous-state conditional categorical sampling |
 | Data preparation | `R/markov-data.R`, `R/markov-model-data.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); store fitted patient profiles and refit data |
-| Model fitting | `R/mostm.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`); `mostm_fit_orm`, `mostm_fit_vglm`, `mostm_fit_blrm` fit each engine; stored data and `markov_engine` provenance |
+| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/orm_solver.cpp`, `src/orm_pipeline.cpp`, `src/orm_boot_batch.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"orm"`, `"vglm"`, or `"blrm"`); native zero-`rms` `"mostr"` engine returning `mostr_fit` with compiled C++ Schur-complement solver (`cpp_orm_fit`), batched multi-draw OpenMP bootstrap/FWB kernel (`cpp_orm_bootstrap_batch`, supporting both `splines::ns()` and `rms::rcs()`), and pipeline kernels (`cpp_orm_scores`, `cpp_orm_invert_info`, `cpp_orm_compress_rows`); pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
 | Settings | `R/markov-settings.R` | `markov_settings` (validating constructor), `markov_model_settings` (a fit's settings), `resolve_markov_settings` (a public call's settings), `markov_result_settings` (a result's settings); see "Settings" below |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; `warn_skipped_sop_visits` checks requested `times` against the fitted visits |
-| Recursion | `R/sops-dispatch.R`, `R/sops-factorized.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp`, `src/sops_fast.cpp` | Native factorized propagation (with bit-exact profile deduplication, additive-arm shared exponentials, and OpenMP batching for `orm` and `vglm`), stacked native execution plan, and R engine for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds; global `options(mostr.fast_path = FALSE)` opt-out |
+| Recursion | `R/sops-dispatch.R`, `R/sops-factorized.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp`, `src/sops_fast.cpp` | Native factorized propagation (with bit-exact profile deduplication, additive-arm shared exponentials, `splines::ns()`/`rms::rcs()` shifted-knot updates, and OpenMP batching for `mostr_fit`, `orm`, and `vglm`), stacked native execution plan, and R engine for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds; global `options(mostr.fast_path = FALSE)` opt-out |
 | Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | Native derivative recursion, coefficient uncertainty, and patient sampling contributions |
-| Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-mvn-fast.R`, `R/sops-inference-draws.R`, `R/sops-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences`; compiled factorized MVN batching and C++ draw-matrix CI reduction (`cpp_summarize_draw_matrix`), posterior draws, ordinary and fractional weighted refits, centralized single-thread default (`R/mostr-options.R`) |
+| Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-mvn-fast.R`, `R/sops-inference-draws.R`, `R/sops-draws.R`, `R/sops-bootstrap-inference.R`, `R/sops-bootstrap-batch.R`, `R/bootstrap_helpers.R`, `R/bootstrap-coefs.R`, `R/mostr-options.R`, `R/sops-comparisons-individual-inference.R` | `inferences`, `bootstrap_model_coefs`; compiled factorized MVN batching (`mostr_fit`, `orm`, `vglm`), C++ draw-matrix CI reduction (`cpp_summarize_draw_matrix`), batched C++ multi-draw `"mostr"` bootstrap/FWB refitting and SOP prediction, posterior draws, and centralized single-thread default (`R/mostr-options.R`) |
 | Summaries | `R/sops-time-in-state.R`, `R/sops-interpolate.R`, `R/sops-delta-accessors.R` | `time_in_state`, `interpolate_sops`, `vcov`; integration, visit-time mapping, covariance subsets |
 | Errors | `R/mostr-abort.R` | `mostr_abort` raises every package error with class `mostr_error`; `mostr_error_call` picks the exported function shown in the error |
 | Diagnostics and plots | `R/diagnostic-*.R`, `R/viz-*.R` | Occupancy, average time in states (`plot_time`: stacked bars require non-overlapping state sets read from `time_args`), contrasts, transitions, correlation, variograms, and linear predictor comparisons (`plot_lp_difference`: previous states from `markov_fitted_previous_states()`, the rule SOP prediction applies, so a state never seen as a previous state, such as an absorbing one, is left out by default and refused when requested) |
@@ -152,26 +154,31 @@ names. New arguments should reuse these names.
 ### Model fitting
 
 `mostm()` in `R/mostm.R` is the only exported fitting function. Its `engine`
-argument chooses the package that fits the cumulative-logit transition model:
-`"orm"` (`rms::orm()`, the default), `"vglm"` (`VGAM::vglm()`), or `"blrm"`
-(`rmsb::blrm()`, in Suggests). The name `engine` leaves `backend` free, so a
-blrm fit can pass rmsb's own `backend` (rstan or cmdstan) through `...`.
+argument chooses the engine that fits the cumulative-logit transition model:
+`"mostr"` (the default, built-in compiled C++ engine using base R
+`stats::model.frame()` / `stats::model.matrix()`, zero external modeling
+dependencies), `"orm"` (pure `rms::orm()`, in `Suggests`), `"vglm"`
+(`VGAM::vglm()`), or `"blrm"` (`rmsb::blrm()`, in `Suggests`). The name
+`engine` leaves `backend` free, so a blrm fit can pass rmsb's own `backend`
+(rstan or cmdstan) through `...`.
 
 ```mermaid
 flowchart TD
     A["mostm(formula, data, ..., engine)"] --> B[Check engine arguments in ...]
-    B --> C[Validate data, offsets, inline factors, required id_var and time_var; evaluate weights and subset once]
+    B --> C[Validate data, offsets, required id_var and time_var; engine-specific formula checks; evaluate weights and subset once]
     C --> D{engine}
-    D -->|orm| E[mostm_fit_orm: rms::orm]
+    D -->|mostr| E0["mostm_fit_mostr: base R model.frame/matrix + C++ Schur-Newton"]
+    D -->|orm| E["mostm_fit_orm: pure rms::orm"]
     D -->|vglm| F[mostm_fit_vglm: VGAM model build]
     D -->|blrm| G[mostm_fit_blrm: rmsb::blrm]
-    E --> H[Fit and aligned fitting rows]
+    E0 --> H[Fit and aligned fitting rows]
+    E --> H
     F --> H
     G --> H
     H --> I[Stored refit data, starting profiles, refit argument values, settings]
     I --> J[mostm call and markov_engine attribute]
-    J --> K{orm or vglm, and not a bootstrap refit?}
-    K -->|yes| L[robcov_orm or robcov_vglm]
+    J --> K{mostr, orm, or vglm, and not a bootstrap refit?}
+    K -->|yes| L[robcov_mostr, robcov_orm, or robcov_vglm]
     K -->|no| M[Fit returned]
     L --> M
 ```
@@ -275,10 +282,29 @@ flowchart TD
   argument lists are looked up only when a name is not accepted, because the
   blrm list loads rmsb and rstan, which would slow every orm or vglm fit and
   bootstrap refit.
-- `mostm_fit_orm()` and `mostm_fit_blrm()` call the engine with
-  `x = TRUE, y = TRUE` and rebuild the fitting rows with
-  `markov_rms_model_frame()`. `mostm_fit_orm()` stops when `rms::orm()`
-  returns a failed fit (`fail = TRUE`). `mostm_fit_vglm()` in
+- `mostm_fit_mostr()` (`R/mostr-fit.R`) implements the native zero-`rms`
+  `"mostr"` engine, returning an S3 `"mostr_fit"` object built on pure base R
+  `stats::model.frame()`, `stats::model.matrix()`, `stats::terms()` (preserving
+  `predvars`, `xlevels`, `contrasts`, `assign`, `na.action`), native response
+  recoding (`mostr_recode_y()`), native `robcov_mostr()`, and exported S3
+  methods (`coef`, `vcov`, `logLik`, `nobs`, `terms`, `formula`,
+  `model.frame`, `model.matrix`, `predict`, `print`, `summary`, `set_coef`).
+  Because it uses standard `predvars` and `xlevels`, `"mostr"` natively
+  supports `splines::ns()`, `splines::bs()`, `stats::poly()`, and inline
+  `factor()` terms without loading `rms` or `Hmisc`. `mostr_solve_core()`
+  optionally compresses duplicate `(x_i, y_i)` rows into exact weighted
+  sufficient statistics (`cpp_orm_compress_rows()` in `src/orm_pipeline.cpp`,
+  gated by `mostr_use_fast_path()`) and calls `cpp_orm_fit()`
+  (`src/orm_solver.cpp`). `src/orm_boot_batch.cpp`
+  (`cpp_orm_bootstrap_batch()`, coordinated with `R/mostr-bootstrap-fast.R` and
+  `R/sops-bootstrap-batch.R`) runs all `B` ordinary-bootstrap or FWB
+  `"mostr_fit"` refits in a single C++ call with exact in-place
+  `splines::ns(x, df)` (`basis_type = 1L`) and `rms::rcs()` (`basis_type = 0L`)
+  knot/basis recomputation.
+- `mostm_fit_orm()` delegates directly to pure `rms::orm()` (`Suggests`) with
+  no hybrid interception. `mostm_fit_blrm()` calls `rmsb::blrm()` with
+  `x = TRUE, y = TRUE` and rebuilds the fitting rows with
+  `markov_rms_model_frame()`. `mostm_fit_vglm()` in
   `R/vglm_helpers.R` builds the model as `VGAM::vglm()` does, with rms formula
   helpers. The returned fit has one VGAM assignment per inline rms basis
   column (`split_rms_basis_assign()`). The fit itself uses that per-column
@@ -1193,7 +1219,7 @@ replays and bootstrap refits only see complete `by` values: resamples draw
 from those same patients, and the omission of missing keys by the grouping
 helpers below never drops a profile from an average.
 
-`inferences_simulation()` (`R/sops-inference.R`), `inferences_avg_time()` (`R/sops-avg-time.R`), `inferences_avg_comparisons_linear()` and `inferences_avg_comparisons_time_benefit_simulation()` (`R/sops-comparisons-inference.R`), and `comparison_simulation_draws()` (`R/sops-comparisons-individual-inference.R`) draw `beta_draws` with `generate_sop_coefficient_draws()` (so the RNG stream is identical regardless of execution path, with `.Random.seed` snapshot/restore on any post-draw fallback) and dispatch first-order `orm` and `vglm` fits (both full and partial proportional odds) to `R/sops-mvn-fast.R` when `mostr_use_fast_path()` is `TRUE`. For `avg_state_time()` and linear `avg_comparisons(estimand = "sop" | "time_in_state")`, `inferences_mvn_avg_state_time_fast()` and `inferences_mvn_avg_comparisons_linear_fast()` call `inferences_simulation_fast(..., return_matrix_only = TRUE)` and reduce the compact `[D x (G * T * K)]` draw matrix directly in matrix form (`draw_mat %*% W_op` with real-time trapezoidal weights and baseline-anchor offsets when `time_map` is supplied, plus pairwise `difference`/`ratio` contrasts) before summarizing in C++, avoiding materialization of any `[D * G * T * K]` intermediate `avg_sops` data frame. `beta_draws_to_factorized_coefs()` maps raw coefficient draws once (directly for `orm` or via `get_effective_coef_map()` for `vglm`) and evaluates all draws in one OpenMP-parallel `cpp_run_sop_factorized_batch()` call (`workers = NULL` or `1` runs strictly single-threaded via `mostr_resolve_threads()` in `R/mostr-options.R`; `workers > 1` uses up to `workers` OpenMP threads clamped by `OMP_NUM_THREADS` / `OMP_THREAD_LIMIT` without spawning R workers). Any draw with crossed thresholds or numerical failure falls back to the reference per-draw simulation loop to preserve exact error counts and diagnostics. Setting `options(mostr.fast_path = FALSE)` bypasses `R/sops-factorized.R`, `R/sops-mvn-fast.R`, and the C++ `cpp_dedup_profiles()` / `cpp_summarize_draw_matrix()` fast paths in `R/sops-comparisons-reduce.R` and `R/sops-draws.R`, reverting 100% of calculations to the standard reference paths. Parallel R workers (`apply_to_bootstrap()`, `apply_to_fwb_bootstrap()`, `apply_sop_simulation_draws()`) force `options(mostr.threads = 1L)` inside each worker so nested OpenMP parallelism never occurs.
+`inferences_simulation()` (`R/sops-inference.R`), `inferences_avg_time()` (`R/sops-avg-time.R`), `inferences_avg_comparisons_linear()` and `inferences_avg_comparisons_time_benefit_simulation()` (`R/sops-comparisons-inference.R`), and `comparison_simulation_draws()` (`R/sops-comparisons-individual-inference.R`) draw `beta_draws` with `generate_sop_coefficient_draws()` (so the RNG stream is identical regardless of execution path, with `.Random.seed` snapshot/restore on any post-draw fallback) and dispatch first-order `mostr_fit`, `orm`, and `vglm` fits (both full and partial proportional odds) to `R/sops-mvn-fast.R` when `mostr_use_fast_path()` is `TRUE`. For `avg_state_time()` and linear `avg_comparisons(estimand = "sop" | "time_in_state")`, `inferences_mvn_avg_state_time_fast()` and `inferences_mvn_avg_comparisons_linear_fast()` call `inferences_simulation_fast(..., return_matrix_only = TRUE)` and reduce the compact `[D x (G * T * K)]` draw matrix directly in matrix form (`draw_mat %*% W_op` with real-time trapezoidal weights and baseline-anchor offsets when `time_map` is supplied, plus pairwise `difference`/`ratio` contrasts) before summarizing in C++, avoiding materialization of any `[D * G * T * K]` intermediate `avg_sops` data frame. `beta_draws_to_factorized_coefs()` maps raw coefficient draws once (directly for `mostr_fit` and `orm`, or via `get_effective_coef_map()` for `vglm`) and evaluates all draws in one OpenMP-parallel `cpp_run_sop_factorized_batch()` call (`workers = NULL` or `1` runs strictly single-threaded via `mostr_resolve_threads()` in `R/mostr-options.R`; `workers > 1` uses up to `workers` OpenMP threads clamped by `OMP_NUM_THREADS` / `OMP_THREAD_LIMIT` without spawning R workers). Any draw with crossed thresholds or numerical failure falls back to the reference per-draw simulation loop to preserve exact error counts and diagnostics. Setting `options(mostr.fast_path = FALSE)` bypasses `R/sops-factorized.R`, `R/sops-mvn-fast.R`, `R/sops-bootstrap-batch.R`, `R/mostr-bootstrap-fast.R`, row compression in `R/mostr-fit.R`, and the C++ `cpp_dedup_profiles()` / `cpp_summarize_draw_matrix()` fast paths in `R/sops-comparisons-reduce.R` and `R/sops-draws.R`, reverting 100% of calculations to the standard reference paths. Parallel R workers (`apply_to_bootstrap()`, `apply_to_fwb_bootstrap()`, `apply_sop_simulation_draws()`) force `options(mostr.threads = 1L)` inside each worker so nested OpenMP parallelism never occurs.
 
 Grouping therefore exists only on averaged results, in `avg_args$by`. A
 `markov_sops` result always has one row per profile, time, and state, and

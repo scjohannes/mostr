@@ -54,6 +54,29 @@ inferences_bootstrap <- function(
     ))
   }
 
+  if (
+    can_use_sop_bootstrap_batch(
+      attr(object, "model"),
+      markov_result_settings(object),
+      workers
+    )
+  ) {
+    fast_res <- inferences_bootstrap_avg_sops_fast(
+      object = object,
+      method = method,
+      n_boot = n_boot,
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws,
+      use_coefstart = use_coefstart,
+      return_matrix_only = FALSE
+    )
+    if (!is.null(fast_res)) {
+      return(fast_res)
+    }
+  }
+
   # --- 1. Extract Stored Attributes ---
   model <- attr(object, "model")
   prediction_data <- attr(object, "newdata_pred")
@@ -91,6 +114,13 @@ inferences_bootstrap <- function(
     settings$p2_var
   )
 
+  # Prebuilt native context for zero-formula-parsing FWB refits.
+  orm_fwb_ctx <- if (method == "fwb" && mostr_can_fast_bootstrap(model)) {
+    mostr_build_bootstrap_context(model, refit_data, id_var)
+  } else {
+    NULL
+  }
+
   # --- 3. Define Analysis Function ---
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
     baseline_anchor <- NULL
@@ -106,23 +136,34 @@ inferences_bootstrap <- function(
       fit_weights <- boot_data$fwb_weight
     }
 
-    # A. Relevel factors and refit model
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
-      model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = y_levels,
-      absorb = settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = fit_weights
-    )
+    # A. Relevel factors and refit model (fast invariant-X path for mostr_fit FWB)
+    m_boot <- if (method == "fwb" && !is.null(orm_fwb_ctx) && !is.null(fwb_weights)) {
+      mostr_fast_fwb_refit(orm_fwb_ctx, fwb_weights)
+    } else {
+      NULL
+    }
+    if (!is.null(m_boot)) {
+      boot_ylevels <- y_levels
+      boot_absorb <- settings$absorb
+      missing_states <- character(0)
+    } else {
+      boot_result <- bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = y_levels,
+        absorb = settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = fit_weights
+      )
 
-    m_boot <- boot_result$model
-    boot_data <- boot_result$data
-    boot_ylevels <- boot_result$ylevels
-    boot_absorb <- boot_result$absorb
-    missing_states <- boot_result$missing_states
+      m_boot <- boot_result$model
+      boot_data <- boot_result$data
+      boot_ylevels <- boot_result$ylevels
+      boot_absorb <- boot_result$absorb
+      missing_states <- boot_result$missing_states
+    }
 
     if (is.null(m_boot)) {
       return(NULL)
@@ -388,7 +429,7 @@ inferences_bootstrap <- function(
       data = refit_data,
       id_var = id_var,
       workers = workers,
-      packages = c("rms", "VGAM", "Hmisc", "stats")
+      packages = bootstrap_worker_packages(model)
     )
   } else {
     fwb_samples <- generate_fwb_bootstrap_weights(
@@ -403,7 +444,7 @@ inferences_bootstrap <- function(
       data = refit_data,
       id_var = id_var,
       workers = workers,
-      packages = c("rms", "VGAM", "Hmisc", "stats")
+      packages = bootstrap_worker_packages(model)
     )
   }
 
@@ -495,24 +536,41 @@ inferences_bootstrap_sops_fwb <- function(
     settings$p2_var
   )
 
+  orm_fwb_ctx <- if (mostr_can_fast_bootstrap(model)) {
+    mostr_build_bootstrap_context(model, refit_data, id_var)
+  } else {
+    NULL
+  }
+
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
     fit_weights <- boot_data$fwb_weight
 
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
-      model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = y_levels,
-      absorb = settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = fit_weights
-    )
+    m_boot <- if (!is.null(orm_fwb_ctx) && !is.null(fwb_weights)) {
+      mostr_fast_fwb_refit(orm_fwb_ctx, fwb_weights)
+    } else {
+      NULL
+    }
+    if (!is.null(m_boot)) {
+      boot_ylevels <- y_levels
+      boot_absorb <- settings$absorb
+      missing_states <- character(0)
+    } else {
+      boot_result <- bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = y_levels,
+        absorb = settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = fit_weights
+      )
 
-    m_boot <- boot_result$model
-    boot_ylevels <- boot_result$ylevels
-    boot_absorb <- boot_result$absorb
-    missing_states <- boot_result$missing_states
+      m_boot <- boot_result$model
+      boot_ylevels <- boot_result$ylevels
+      boot_absorb <- boot_result$absorb
+      missing_states <- boot_result$missing_states
+    }
 
     if (is.null(m_boot)) {
       return(NULL)
@@ -580,7 +638,7 @@ inferences_bootstrap_sops_fwb <- function(
     data = refit_data,
     id_var = id_var,
     workers = workers,
-    packages = c("rms", "VGAM", "Hmisc", "stats")
+    packages = bootstrap_worker_packages(model)
   )
 
   boot_results <- keep_successful_draws(boot_results)

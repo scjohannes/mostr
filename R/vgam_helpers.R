@@ -51,11 +51,11 @@ get_effective_coefs <- function(model, beta = NULL) {
     return(get_effective_coefs_vglm(model, beta = beta))
   }
 
-  if (inherits(model, "orm")) {
+  if (inherits(model, c("mostr_fit", "orm"))) {
     return(get_effective_coefs_orm(model, beta = beta))
   }
 
-  mostr_abort("get_effective_coefs only supports vglm and orm objects.")
+  mostr_abort("get_effective_coefs only supports mostr_fit, vglm, and orm objects.")
 }
 
 get_effective_coefs_vglm <- function(model, beta = NULL) {
