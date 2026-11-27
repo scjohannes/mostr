@@ -259,5 +259,6 @@ inferences(days_home, method = "delta")
 \seealso{
 \code{\link[=avg_state_time]{avg_state_time()}} for averaged times, \code{\link[=sops]{sops()}} for each profile's
 state occupancy probabilities, \code{\link[=comparisons]{comparisons()}} for each profile's
-comparisons.
+comparisons, \link{mostr_options} for performance, threading, and memory
+options.
 }

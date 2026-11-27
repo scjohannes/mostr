@@ -130,7 +130,7 @@
 #' @inheritSection sops Settings taken from the fit
 #'
 #' @seealso [comparisons()] for the comparison of each profile before
-#'   averaging, [avg_sops()], [sops()], [inferences()]
+#'   averaging, [avg_sops()], [sops()], [inferences()], [mostr_options]
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside

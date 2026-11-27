@@ -54,9 +54,15 @@
 #'   error. For unconditional
 #'   inference, the cluster labels must match the stored starting-profile patient
 #'   IDs exactly.
-#' @param workers Number of parallel workers. If NULL (default) or 1, uses
-#'   sequential processing. If > 1, uses parallel processing with that many
-#'   workers.
+#' @param workers Number of parallel workers or threads. If `NULL` (default) or
+#'   `1`, runs strictly single-threaded (`1` thread, with no OpenMP threads or
+#'   background R processes spawned), which prevents CPU oversubscription when
+#'   running many independent simulations in parallel with `future`. If `> 1`,
+#'   fast `"mvn"` runs for `"orm"` and `"vglm"` models parallelize across draws
+#'   using up to `workers` C++ OpenMP threads (capped by `OMP_NUM_THREADS` and
+#'   `OMP_THREAD_LIMIT`) without spawning R worker processes, while bootstrap,
+#'   FWB, and fallback paths distribute draws across `workers` R workers (each
+#'   forced single-threaded).
 #' @param conf_level Confidence level for intervals (default 0.95). For `blrm`
 #'   SOP objects this argument is ignored; rerun `sops()`/`avg_sops()` with
 #'   `conf_level` to change posterior intervals.
@@ -286,6 +292,21 @@
 #' why. A final warning then says how many of the draws failed, because the
 #' confidence intervals rest on the remaining draws only.
 #'
+#' ## Parallelism and Threading
+#' By default (`workers = NULL` or `workers = 1`), `inferences()` runs strictly
+#' single-threaded without spawning OpenMP threads or background processes, so
+#' calling `mostm()` and `inferences()` inside parallel `future` simulation
+#' loops does not oversubscribe CPU cores. Setting `workers > 1` runs compiled
+#' `"mvn"` batches for `"orm"` and `"vglm"` models across up to `workers` C++
+#' OpenMP threads (respecting `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`) without
+#' spawning R worker processes; bootstrap, FWB, and fallback paths distribute
+#' draws across `workers` R worker processes and force single-threaded C++
+#' execution inside each worker to prevent nested parallelism. Single-call
+#' prediction and draw-reduction steps default to `1` thread unless
+#' `options(mostr.threads = k)` is set. Set `options(mostr.fast_path = FALSE)`
+#' to disable the optimized prediction, MVN, and draw-reduction paths and run
+#' the standard reference implementation instead; see [mostr_options].
+#'
 #' Fractional weighted bootstrap keeps every row in
 #' the refit data with positive patient-level weights, so it is available for
 #' individual `sops()` objects. The same holds for [comparisons()] results,
@@ -368,7 +389,7 @@
 #' MVN, and FWB methods.
 #'
 #' @seealso [avg_sops()], [sops()], [get_draws()],
-#'   [robcov_vglm()], [set_coef()]
+#'   [robcov_vglm()], [set_coef()], [mostr_options]
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
@@ -896,10 +917,34 @@ inferences_simulation <- function(
   object_keys <- sop_draw_cell_key(object, group_cols)
 
   # --- 4. From one draw of the coefficients to its SOPs ---
-  # orm and vglm fits build their designs once and run them with each draw's
-  # coefficients. Other fits, and designs that cannot be built, predict with
-  # the model's coefficients replaced.
+  # orm and vglm fits first try the factorized C++ batch engine (evaluating all
+  # D draws in one OpenMP-parallel call, gated on `options(mostr.fast_path)`).
+  # Otherwise they fall back to the compiled per-draw execution plan or R engine.
   model_chk <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
+  fast_res <- inferences_simulation_fast(
+    object = object,
+    model_chk = model_chk,
+    beta_draws = beta_draws,
+    newdata_pred = newdata_pred,
+    is_avg = is_avg,
+    grid = grid,
+    variables = variables,
+    by = by,
+    times = times,
+    settings = settings,
+    n_cf = n_cf,
+    n_each = n_each,
+    group_cols = group_cols,
+    object_keys = object_keys,
+    workers = workers,
+    conf_level = conf_level,
+    conf_type = conf_type,
+    return_draws = return_draws
+  )
+  if (!is.null(fast_res)) {
+    return(fast_res)
+  }
+
   execution_plan <- NULL
   if (inherits(model_chk, c("vglm", "orm")) && !inherits(model_chk, "blrm")) {
     execution_plan <- tryCatch(
@@ -1054,6 +1099,15 @@ summarize_sop_draw_matrix <- function(
   conf_type,
   point_estimates
 ) {
+  if (mostr_use_fast_path()) {
+    return(summarize_sop_draw_matrix_fast(
+      draw_values = draw_values,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      point_estimates = point_estimates,
+      n_threads = mostr_resolve_threads(use_option = TRUE)
+    ))
+  }
   stats <- apply(
     draw_values,
     2L,

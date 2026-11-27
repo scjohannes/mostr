@@ -308,6 +308,10 @@ apply_to_bootstrap <- function(
 
   # Wrapper function that materializes data then runs analysis
   wrapper_fn <- function(boot_ids) {
+    if (use_parallel) {
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
     # Materialize bootstrap sample from ID lookup
     boot_data <- materialize_indexed(
       boot_ids,
@@ -335,6 +339,7 @@ apply_to_bootstrap <- function(
         packages = c(packages),
         globals = c(
           globals,
+          "use_parallel",
           "data",
           "id_var",
           "analysis_fn",
@@ -368,6 +373,10 @@ apply_to_fwb_bootstrap <- function(
   record_failure <- run_draw_recording_failure
 
   wrapper_fn <- function(fwb_weights) {
+    if (use_parallel) {
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
     boot_data <- materialize_fwb(fwb_weights, data, id_var)
     record_failure(function() {
       record_crossings(analysis_fn, boot_data, fwb_weights)
@@ -387,6 +396,7 @@ apply_to_fwb_bootstrap <- function(
         packages = c(packages),
         globals = c(
           globals,
+          "use_parallel",
           "data",
           "id_var",
           "analysis_fn",

@@ -298,5 +298,6 @@ inferences(days_by_arm, method = "delta")
 
 }
 \seealso{
-\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}, \code{\link[=time_in_state]{time_in_state()}}, \code{\link[=inferences]{inferences()}}
+\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}, \code{\link[=time_in_state]{time_in_state()}},
+\code{\link[=inferences]{inferences()}}, \link{mostr_options}
 }

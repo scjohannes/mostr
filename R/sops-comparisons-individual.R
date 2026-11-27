@@ -110,7 +110,8 @@
 #' @inheritSection sops Settings taken from the fit
 #'
 #' @seealso [avg_comparisons()] for averaged comparisons, [sops()] for each
-#'   profile's state occupancy probabilities.
+#'   profile's state occupancy probabilities, [mostr_options] for performance,
+#'   threading, and memory options.
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside

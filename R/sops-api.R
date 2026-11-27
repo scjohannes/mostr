@@ -170,7 +170,8 @@
 #' from `newdata` first.
 #'
 #' @seealso [avg_sops()] for averaged SOPs, [soprob_markov()] for the
-#'   underlying computation.
+#'   underlying computation, [mostr_options] for performance, threading, and
+#'   memory options.
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
@@ -778,7 +779,8 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'
 #' @seealso [sops()] for individual-level SOPs, [inferences()] for analytical,
 #'   simulation, or bootstrap
-#'   uncertainty and [avg_comparisons()] for specialized estimands.
+#'   uncertainty, [avg_comparisons()] for specialized estimands, and
+#'   [mostr_options] for performance, threading, and memory options.
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
@@ -1007,24 +1009,40 @@ avg_sops_impl <- function(
     default = "unique"
   )
   resolved_times <- time_res$times
-  sops_array <- predict_markov_sops(
-    model = model,
-    newdata = newdata_expanded,
-    times = resolved_times,
-    settings = settings,
-    ...
-  )
-  result <- marginalize_sops_array(
-    sops_array = sops_array,
-    grid = grid,
-    times = resolved_times,
-    y_levels = settings$y_levels,
-    variables = var_list,
-    n_cf = nrow(grid),
-    n_each = nrow(baseline_data),
-    by = by,
-    newdata = newdata_expanded
-  )
+  result <- if (length(list(...)) == 0L) {
+    avg_sops_point_factorized(
+      model = model,
+      baseline_data = baseline_data,
+      newdata_expanded = newdata_expanded,
+      grid = grid,
+      variables = var_list,
+      by = by,
+      times = resolved_times,
+      settings = settings
+    )
+  } else {
+    NULL
+  }
+  if (is.null(result)) {
+    sops_array <- predict_markov_sops(
+      model = model,
+      newdata = newdata_expanded,
+      times = resolved_times,
+      settings = settings,
+      ...
+    )
+    result <- marginalize_sops_array(
+      sops_array = sops_array,
+      grid = grid,
+      times = resolved_times,
+      y_levels = settings$y_levels,
+      variables = var_list,
+      n_cf = nrow(grid),
+      n_each = nrow(baseline_data),
+      by = by,
+      newdata = newdata_expanded
+    )
+  }
 
   set_sops_attrs(
     result,

@@ -35,3 +35,19 @@ cpp_blrm_probabilities <- function(base_eta, intercepts, threshold_eta, threshol
 cpp_markov_update_second_order_po <- function(previous, scalar_predictor, cutpoints, observations, states, older, current, absorb) {
   .Call(`_mostr_cpp_markov_update_second_order_po`, previous, scalar_predictor, cutpoints, observations, states, older, current, absorb)
 }
+
+cpp_dedup_profiles <- function(cols) {
+  .Call(`_mostr_cpp_dedup_profiles`, cols)
+}
+
+cpp_summarize_draw_matrix <- function(draw_values, alpha, is_perc, critical, point_estimates, n_threads) {
+  .Call(`_mostr_cpp_summarize_draw_matrix`, draw_values, alpha, is_perc, critical, point_estimates, n_threads)
+}
+
+cpp_aggregate_group_weights <- function(pat_to_u, u_to_group, pat_weights, n_u, n_groups, n_threads) {
+  .Call(`_mostr_cpp_aggregate_group_weights`, pat_to_u, u_to_group, pat_weights, n_u, n_groups, n_threads)
+}
+
+cpp_run_sop_factorized_batch <- function(X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_time, X_prev, bvis_coef_idx, bvis_stat_idx, bvis_time_idx, bprev_coef_idx, bprev_stat_idx, bprev_prev_idx, X_vis_po, X_vis_npo, X_bp_po, X_bp_npo, pat_po_coef_idx, pat_npo_coef_idx, stat_po_coef_idx, stat_npo_coef_idx, vis_po_coef_idx, vis_npo_coef_idx, bp_po_coef_idx, bp_npo_coef_idx, cutpoints, po_coefs, npo_coefs, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, rcs_stat_updates, rcs_time_updates, n_threads) {
+  .Call(`_mostr_cpp_run_sop_factorized_batch`, X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_time, X_prev, bvis_coef_idx, bvis_stat_idx, bvis_time_idx, bprev_coef_idx, bprev_stat_idx, bprev_prev_idx, X_vis_po, X_vis_npo, X_bp_po, X_bp_npo, pat_po_coef_idx, pat_npo_coef_idx, stat_po_coef_idx, stat_npo_coef_idx, vis_po_coef_idx, vis_npo_coef_idx, bp_po_coef_idx, bp_npo_coef_idx, cutpoints, po_coefs, npo_coefs, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, rcs_stat_updates, rcs_time_updates, n_threads)
+}

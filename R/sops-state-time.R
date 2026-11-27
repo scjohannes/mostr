@@ -87,7 +87,8 @@
 #'
 #' @seealso [avg_state_time()] for averaged times, [sops()] for each profile's
 #'   state occupancy probabilities, [comparisons()] for each profile's
-#'   comparisons.
+#'   comparisons, [mostr_options] for performance, threading, and memory
+#'   options.
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside

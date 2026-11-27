@@ -85,6 +85,101 @@ compute_ci_from_draws <- function(
     return(out)
   }
 
+  # Fast compiled C++ draw-matrix CI reduction when every cell has the same
+  # number of draws and atomic grouping columns (avoids data.table + per-cell
+  # R quantile/sd dispatch overhead). Respects `mostr.fast_path` and
+  # `mostr.threads`.
+  if (mostr_use_fast_path() && !isTRUE(keep_na_groups)) {
+    sub_df <- draws_df[, c(group_cols, "estimate"), drop = FALSE]
+    keep_grp <- stats::complete.cases(sub_df[, group_cols, drop = FALSE])
+    if (!any(keep_grp)) {
+      mostr_abort("no rows to aggregate")
+    }
+    sub_df <- sub_df[keep_grp, , drop = FALSE]
+    cols_key <- vector("list", length(group_cols))
+    can_fast <- TRUE
+    for (ci in seq_along(group_cols)) {
+      v <- sub_df[[ci]]
+      if (!is.null(dim(v)) || is.list(v)) {
+        can_fast <- FALSE
+        break
+      }
+      if (is.factor(v)) {
+        cols_key[[ci]] <- unclass(v)
+      } else if (
+        is.integer(v) || is.logical(v) || is.double(v) || is.character(v)
+      ) {
+        cols_key[[ci]] <- v
+      } else {
+        can_fast <- FALSE
+        break
+      }
+    }
+    if (can_fast) {
+      ded <- cpp_dedup_profiles(cols_key)
+      n_cells <- length(ded$first_idx)
+      n_d <- if (n_cells > 0L) ded$counts[1L] else 0L
+      if (n_cells > 0L && n_d >= 1L && all(ded$counts == n_d)) {
+        ord_map <- order(ded$map, method = "radix")
+        draw_mat <- matrix(
+          as.double(sub_df$estimate[ord_map]),
+          nrow = n_d,
+          ncol = n_cells
+        )
+        has_obs <- colSums(!is.na(draw_mat)) > 0L
+        if (!any(has_obs)) {
+          mostr_abort("no rows to aggregate")
+        }
+        first_idx <- ded$first_idx
+        if (!all(has_obs)) {
+          draw_mat <- draw_mat[, has_obs, drop = FALSE]
+          first_idx <- first_idx[has_obs]
+          n_cells <- length(first_idx)
+        }
+        alpha <- 1 - conf_level
+        is_perc <- identical(conf_type, "perc")
+        critical <- abs(stats::qnorm(alpha / 2))
+        pt_vec <- if (is_perc) {
+          numeric(0)
+        } else if (is.null(point_estimates)) {
+          as.double(colMeans(draw_mat, na.rm = TRUE))
+        } else {
+          numeric(n_cells)
+        }
+        res_cpp <- cpp_summarize_draw_matrix(
+          draw_values = draw_mat,
+          alpha = alpha,
+          is_perc = is_perc,
+          critical = critical,
+          point_estimates = pt_vec,
+          n_threads = mostr_resolve_threads(use_option = TRUE)
+        )
+        summary_stats <- sub_df[first_idx, group_cols, drop = FALSE]
+        summary_stats$conf.low <- res_cpp$conf.low
+        summary_stats$conf.high <- res_cpp$conf.high
+        summary_stats$std.error <- res_cpp$std.error
+        rows <- do.call(order, lapply(summary_stats[rev(group_cols)], as.factor))
+        summary_stats <- summary_stats[rows, , drop = FALSE]
+        rownames(summary_stats) <- NULL
+        if (!is_perc && !is.null(point_estimates)) {
+          centers <- point_estimates[, c(group_cols, "estimate"), drop = FALSE]
+          names(centers)[names(centers) == "estimate"] <- ".center"
+          summary_stats <- merge(
+            summary_stats,
+            centers,
+            by = group_cols,
+            all.x = TRUE,
+            sort = FALSE
+          )
+          summary_stats$conf.low <- summary_stats$.center + summary_stats$conf.low
+          summary_stats$conf.high <- summary_stats$.center + summary_stats$conf.high
+          summary_stats$.center <- NULL
+        }
+        return(summary_stats)
+      }
+    }
+  }
+
   work <- data.table::as.data.table(
     draws_df[, c(group_cols, "estimate"), drop = FALSE]
   )

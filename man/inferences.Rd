@@ -70,9 +70,15 @@ error. For unconditional
 inference, the cluster labels must match the stored starting-profile patient
 IDs exactly.}
 
-\item{workers}{Number of parallel workers. If NULL (default) or 1, uses
-sequential processing. If > 1, uses parallel processing with that many
-workers.}
+\item{workers}{Number of parallel workers or threads. If \code{NULL} (default) or
+\code{1}, runs strictly single-threaded (\code{1} thread, with no OpenMP threads or
+background R processes spawned), which prevents CPU oversubscription when
+running many independent simulations in parallel with \code{future}. If \verb{> 1},
+fast \code{"mvn"} runs for \code{"orm"} and \code{"vglm"} models parallelize across draws
+using up to \code{workers} C++ OpenMP threads (capped by \code{OMP_NUM_THREADS} and
+\code{OMP_THREAD_LIMIT}) without spawning R worker processes, while bootstrap,
+FWB, and fallback paths distribute draws across \code{workers} R workers (each
+forced single-threaded).}
 
 \item{seed}{Optional integer seed. The caller's complete RNG state is
 restored on exit.}
@@ -322,6 +328,23 @@ A draw whose refit or prediction fails, for example because the model
 cannot be fitted to that resample, is left out with a warning that says
 why. A final warning then says how many of the draws failed, because the
 confidence intervals rest on the remaining draws only.
+}
+
+\subsection{Parallelism and Threading}{
+
+By default (\code{workers = NULL} or \code{workers = 1}), \code{inferences()} runs strictly
+single-threaded without spawning OpenMP threads or background processes, so
+calling \code{mostm()} and \code{inferences()} inside parallel \code{future} simulation
+loops does not oversubscribe CPU cores. Setting \code{workers > 1} runs compiled
+\code{"mvn"} batches for \code{"orm"} and \code{"vglm"} models across up to \code{workers} C++
+OpenMP threads (respecting \code{OMP_NUM_THREADS} and \code{OMP_THREAD_LIMIT}) without
+spawning R worker processes; bootstrap, FWB, and fallback paths distribute
+draws across \code{workers} R worker processes and force single-threaded C++
+execution inside each worker to prevent nested parallelism. Single-call
+prediction and draw-reduction steps default to \code{1} thread unless
+\code{options(mostr.threads = k)} is set. Set \code{options(mostr.fast_path = FALSE)}
+to disable the optimized prediction, MVN, and draw-reduction paths and run
+the standard reference implementation instead; see \link{mostr_options}.
 
 Fractional weighted bootstrap keeps every row in
 the refit data with positive patient-level weights, so it is available for
@@ -452,7 +475,7 @@ inferences(days_home, method = "fwb", n_draws = 10, seed = 1)
 }
 \seealso{
 \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=sops]{sops()}}, \code{\link[=get_draws]{get_draws()}},
-\code{\link[=robcov_vglm]{robcov_vglm()}}, \code{\link[=set_coef]{set_coef()}}
+\code{\link[=robcov_vglm]{robcov_vglm()}}, \code{\link[=set_coef]{set_coef()}}, \link{mostr_options}
 
 \code{\link[=get_draws]{get_draws()}} to extract individual draws from any inference method
 }

@@ -65,6 +65,7 @@ inferences_profile_results <- function(
   } else {
     comparison_simulation_draws(
       model = model,
+      object = object,
       setup = setup,
       reduce_draw = reduce_draw,
       n_draws = n_draws,
@@ -296,6 +297,7 @@ comparison_coefficient_predictor <- function(model, setup) {
 
 comparison_simulation_draws <- function(
   model,
+  object,
   setup,
   reduce_draw,
   n_draws,
@@ -307,6 +309,19 @@ comparison_simulation_draws <- function(
     n_draws = n_draws,
     vcov = vcov
   )
+
+  fast_res <- comparison_simulation_draws_fast(
+    model = model,
+    object = object,
+    setup = setup,
+    reduce_draw = reduce_draw,
+    beta_draws = beta_draws,
+    workers = workers
+  )
+  if (!is.null(fast_res)) {
+    return(fast_res)
+  }
+
   predict_array <- comparison_coefficient_predictor(model, setup)
 
   analysis_fn <- function(i) {

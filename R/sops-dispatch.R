@@ -135,11 +135,72 @@ predict_markov_sops <- function(
   }
 
   validate_fast_previous_state_support(model_fast, settings)
+  use_fast_path <- mostr_use_fast_path()
+  dedup <- if (use_fast_path) {
+    deduplicate_sop_profiles(model_fast, newdata, settings)
+  } else {
+    NULL
+  }
+  has_dedup <- !is.null(dedup) && dedup$n_unique < nrow(newdata)
+  newdata_u <- if (has_dedup) newdata[dedup$first_idx, , drop = FALSE] else newdata
+  prof_counts <- if (has_dedup) dedup$counts else rep.int(1L, nrow(newdata_u))
+
+  if (use_fast_path) {
+    max_plan_bytes <- execution_plan_max_bytes()
+    fact_plan <- compile_sop_factorized_plan(
+      model = model_fast,
+      newdata_u = newdata_u,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+    if (!is.null(fact_plan)) {
+      fact_bytes <- (length(fact_plan$X_init_po) +
+        length(fact_plan$X_init_npo) +
+        length(fact_plan$X_pat_po) +
+        length(fact_plan$X_pat_npo) +
+        length(fact_plan$X_stat_po) +
+        length(fact_plan$X_stat_npo) +
+        length(fact_plan$X_time) +
+        length(fact_plan$X_prev) +
+        length(fact_plan$X_vis_po) +
+        length(fact_plan$X_vis_npo) +
+        length(fact_plan$X_bp_po) +
+        length(fact_plan$X_bp_npo)) * 8
+      if (fact_bytes > max_plan_bytes) {
+        fact_plan <- NULL
+      }
+    }
+    if (!is.null(fact_plan)) {
+      vals <- run_sop_factorized_point(
+        fact_plan,
+        get_effective_coefs(model_fast),
+        output_mode = 1L
+      )
+      out_u <- array(
+        as.double(vals),
+        dim = c(fact_plan$U, fact_plan$T, fact_plan$K)
+      )
+      out <- if (has_dedup) out_u[dedup$map, , , drop = FALSE] else out_u
+      dimnames(out) <- list(
+        rownames(newdata),
+        fact_plan$times,
+        as_state_labels(settings$y_levels)
+      )
+      return(out)
+    }
+  }
+
+  # General stacked fallback (second-order p2_var, strata, 3-way interactions,
+  # or when `options(mostr.fast_path = FALSE)` selects the reference path).
+  use_dedup_stacked <- use_fast_path && has_dedup && orm_fast
+  plan_data <- if (use_dedup_stacked) newdata_u else newdata
   fallback_condition <- NULL
   plan <- tryCatch(
     compile_sop_execution_plan(
       model = model_fast,
-      newdata = newdata,
+      newdata = plan_data,
       times = times,
       settings = settings,
       rows_prepared = TRUE
@@ -155,6 +216,9 @@ predict_markov_sops <- function(
   }
   resolved_times <- plan$times
   out <- run_sop_execution_plan(plan, get_effective_coefs(model_fast))
+  if (use_dedup_stacked) {
+    out <- out[dedup$map, , , drop = FALSE]
+  }
   dimnames(out) <- list(
     rownames(newdata),
     resolved_times,
@@ -162,6 +226,10 @@ predict_markov_sops <- function(
   )
   out
 }
+
+# Reference to the unmocked implementation so bootstrap fast paths honor
+# `testthat::local_mocked_bindings(predict_markov_sops = ...)` in tests.
+predict_markov_sops_default <- predict_markov_sops
 
 # A patient in an absorbing state can't leave it, so state occupancy
 # probabilities must start from a non-absorbing state. This refuses starting

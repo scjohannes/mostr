@@ -296,6 +296,49 @@ aggregate_value <- function(
     return(out)
   }
 
+  # Fast base-R path for `sum` without NA groups: avoids repeated data.table
+  # conversion overhead (~4-5 ms/call) when reducing small SOP tables across
+  # multiple state sets in `avg_comparisons()` / `avg_state_time()`.
+  if (mostr_use_fast_path() && identical(fun, sum) && !isTRUE(keep_na_groups)) {
+    sub_df <- data[, c(group_cols, value_col), drop = FALSE]
+    keep <- stats::complete.cases(sub_df)
+    if (!any(keep)) {
+      mostr_abort("no rows to aggregate")
+    }
+    sub_df <- sub_df[keep, , drop = FALSE]
+    cols_key <- vector("list", length(group_cols))
+    can_fast <- TRUE
+    for (ci in seq_along(group_cols)) {
+      v <- sub_df[[ci]]
+      if (!is.null(dim(v)) || is.list(v)) {
+        can_fast <- FALSE
+        break
+      }
+      if (is.factor(v)) {
+        cols_key[[ci]] <- unclass(v)
+      } else if (is.integer(v) || is.logical(v) || is.double(v) || is.character(v)) {
+        cols_key[[ci]] <- v
+      } else {
+        can_fast <- FALSE
+        break
+      }
+    }
+    if (can_fast) {
+      ded <- cpp_dedup_profiles(cols_key)
+      sums <- as.numeric(rowsum(
+        as.double(sub_df[[value_col]]),
+        ded$map,
+        reorder = FALSE
+      ))
+      out <- sub_df[ded$first_idx, group_cols, drop = FALSE]
+      out[[value_col]] <- sums
+      rows <- do.call(order, lapply(out[rev(group_cols)], as.factor))
+      out <- out[rows, , drop = FALSE]
+      rownames(out) <- NULL
+      return(out)
+    }
+  }
+
   work <- data.table::as.data.table(
     data[, c(group_cols, value_col), drop = FALSE]
   )
@@ -436,6 +479,20 @@ avg_comparison_time_benefit_point <- function(
   time_unit,
   ...
 ) {
+  if (!inherits(model, "blrm") && length(list(...)) == 0L) {
+    fast_tb <- avg_time_benefit_point_factorized(
+      model = model,
+      setup = setup,
+      comparison = comparison,
+      time_map = time_map,
+      baseline_time = baseline_time,
+      target_times = target_times,
+      time_unit = time_unit
+    )
+    if (!is.null(fast_tb)) {
+      return(fast_tb)
+    }
+  }
   ind <- sops_impl(
     model = model,
     newdata = setup$newdata_pred,

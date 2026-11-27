@@ -303,5 +303,6 @@ comparisons(
 }
 \seealso{
 \code{\link[=avg_comparisons]{avg_comparisons()}} for averaged comparisons, \code{\link[=sops]{sops()}} for each
-profile's state occupancy probabilities.
+profile's state occupancy probabilities, \link{mostr_options} for performance,
+threading, and memory options.
 }

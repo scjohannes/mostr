@@ -68,10 +68,40 @@ extern "C" SEXP _mostr_cpp_markov_update_second_order_po(SEXP previous, SEXP sca
     return cpp11::as_sexp(cpp_markov_update_second_order_po(cpp11::as_cpp<cpp11::decay_t<doubles>>(previous), cpp11::as_cpp<cpp11::decay_t<doubles>>(scalar_predictor), cpp11::as_cpp<cpp11::decay_t<doubles>>(cutpoints), cpp11::as_cpp<cpp11::decay_t<int>>(observations), cpp11::as_cpp<cpp11::decay_t<int>>(states), cpp11::as_cpp<cpp11::decay_t<integers>>(older), cpp11::as_cpp<cpp11::decay_t<integers>>(current), cpp11::as_cpp<cpp11::decay_t<integers>>(absorb)));
   END_CPP11
 }
+// sops_fast.cpp
+list cpp_dedup_profiles(list cols);
+extern "C" SEXP _mostr_cpp_dedup_profiles(SEXP cols) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_dedup_profiles(cpp11::as_cpp<cpp11::decay_t<list>>(cols)));
+  END_CPP11
+}
+// sops_fast.cpp
+list cpp_summarize_draw_matrix(doubles_matrix<> draw_values, double alpha, bool is_perc, double critical, doubles point_estimates, int n_threads);
+extern "C" SEXP _mostr_cpp_summarize_draw_matrix(SEXP draw_values, SEXP alpha, SEXP is_perc, SEXP critical, SEXP point_estimates, SEXP n_threads) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_summarize_draw_matrix(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(draw_values), cpp11::as_cpp<cpp11::decay_t<double>>(alpha), cpp11::as_cpp<cpp11::decay_t<bool>>(is_perc), cpp11::as_cpp<cpp11::decay_t<double>>(critical), cpp11::as_cpp<cpp11::decay_t<doubles>>(point_estimates), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
+  END_CPP11
+}
+// sops_fast.cpp
+doubles cpp_aggregate_group_weights(integers pat_to_u, integers u_to_group, doubles_matrix<> pat_weights, int n_u, int n_groups, int n_threads);
+extern "C" SEXP _mostr_cpp_aggregate_group_weights(SEXP pat_to_u, SEXP u_to_group, SEXP pat_weights, SEXP n_u, SEXP n_groups, SEXP n_threads) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_aggregate_group_weights(cpp11::as_cpp<cpp11::decay_t<integers>>(pat_to_u), cpp11::as_cpp<cpp11::decay_t<integers>>(u_to_group), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(pat_weights), cpp11::as_cpp<cpp11::decay_t<int>>(n_u), cpp11::as_cpp<cpp11::decay_t<int>>(n_groups), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
+  END_CPP11
+}
+// sops_fast.cpp
+list cpp_run_sop_factorized_batch(doubles_matrix<> X_init_po, doubles_matrix<> X_init_npo, doubles_matrix<> X_pat_po, doubles_matrix<> X_pat_npo, doubles_matrix<> X_stat_po, doubles_matrix<> X_stat_npo, doubles_matrix<> X_time, doubles_matrix<> X_prev, integers bvis_coef_idx, integers bvis_stat_idx, integers bvis_time_idx, integers bprev_coef_idx, integers bprev_stat_idx, integers bprev_prev_idx, doubles_matrix<> X_vis_po, doubles_matrix<> X_vis_npo, doubles_matrix<> X_bp_po, doubles_matrix<> X_bp_npo, integers pat_po_coef_idx, integers pat_npo_coef_idx, integers stat_po_coef_idx, integers stat_npo_coef_idx, integers vis_po_coef_idx, integers vis_npo_coef_idx, integers bp_po_coef_idx, integers bp_npo_coef_idx, doubles_matrix<> cutpoints, doubles_matrix<> po_coefs, doubles_matrix<> npo_coefs, logicals skip_draws, integers non_absorb, integers absorb, int n_times, integers profile_counts, int output_mode, int n_groups, integers row_group, doubles_matrix<> row_weights, int n_cf, list tb_rt, list rcs_stat_updates, list rcs_time_updates, int n_threads);
+extern "C" SEXP _mostr_cpp_run_sop_factorized_batch(SEXP X_init_po, SEXP X_init_npo, SEXP X_pat_po, SEXP X_pat_npo, SEXP X_stat_po, SEXP X_stat_npo, SEXP X_time, SEXP X_prev, SEXP bvis_coef_idx, SEXP bvis_stat_idx, SEXP bvis_time_idx, SEXP bprev_coef_idx, SEXP bprev_stat_idx, SEXP bprev_prev_idx, SEXP X_vis_po, SEXP X_vis_npo, SEXP X_bp_po, SEXP X_bp_npo, SEXP pat_po_coef_idx, SEXP pat_npo_coef_idx, SEXP stat_po_coef_idx, SEXP stat_npo_coef_idx, SEXP vis_po_coef_idx, SEXP vis_npo_coef_idx, SEXP bp_po_coef_idx, SEXP bp_npo_coef_idx, SEXP cutpoints, SEXP po_coefs, SEXP npo_coefs, SEXP skip_draws, SEXP non_absorb, SEXP absorb, SEXP n_times, SEXP profile_counts, SEXP output_mode, SEXP n_groups, SEXP row_group, SEXP row_weights, SEXP n_cf, SEXP tb_rt, SEXP rcs_stat_updates, SEXP rcs_time_updates, SEXP n_threads) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_run_sop_factorized_batch(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_init_po), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_init_npo), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_pat_po), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_pat_npo), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_stat_po), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_stat_npo), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_time), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_prev), cpp11::as_cpp<cpp11::decay_t<integers>>(bvis_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bvis_stat_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bvis_time_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bprev_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bprev_stat_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bprev_prev_idx), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_vis_po), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_vis_npo), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_bp_po), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X_bp_npo), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_po_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_npo_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(stat_po_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(stat_npo_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(vis_po_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(vis_npo_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bp_po_coef_idx), cpp11::as_cpp<cpp11::decay_t<integers>>(bp_npo_coef_idx), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cutpoints), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(po_coefs), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(npo_coefs), cpp11::as_cpp<cpp11::decay_t<logicals>>(skip_draws), cpp11::as_cpp<cpp11::decay_t<integers>>(non_absorb), cpp11::as_cpp<cpp11::decay_t<integers>>(absorb), cpp11::as_cpp<cpp11::decay_t<int>>(n_times), cpp11::as_cpp<cpp11::decay_t<integers>>(profile_counts), cpp11::as_cpp<cpp11::decay_t<int>>(output_mode), cpp11::as_cpp<cpp11::decay_t<int>>(n_groups), cpp11::as_cpp<cpp11::decay_t<integers>>(row_group), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(row_weights), cpp11::as_cpp<cpp11::decay_t<int>>(n_cf), cpp11::as_cpp<cpp11::decay_t<list>>(tb_rt), cpp11::as_cpp<cpp11::decay_t<list>>(rcs_stat_updates), cpp11::as_cpp<cpp11::decay_t<list>>(rcs_time_updates), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
+    {"_mostr_cpp_aggregate_group_weights",       (DL_FUNC) &_mostr_cpp_aggregate_group_weights,        6},
     {"_mostr_cpp_blrm_probabilities",            (DL_FUNC) &_mostr_cpp_blrm_probabilities,             7},
+    {"_mostr_cpp_dedup_profiles",                (DL_FUNC) &_mostr_cpp_dedup_profiles,                 1},
     {"_mostr_cpp_markov_update_draws",           (DL_FUNC) &_mostr_cpp_markov_update_draws,            7},
     {"_mostr_cpp_markov_update_logits",          (DL_FUNC) &_mostr_cpp_markov_update_logits,           4},
     {"_mostr_cpp_markov_update_po",              (DL_FUNC) &_mostr_cpp_markov_update_po,               5},
@@ -79,7 +109,9 @@ static const R_CallMethodDef CallEntries[] = {
     {"_mostr_cpp_markov_update_second_order_po", (DL_FUNC) &_mostr_cpp_markov_update_second_order_po,  8},
     {"_mostr_cpp_reduce_sops_draws",             (DL_FUNC) &_mostr_cpp_reduce_sops_draws,              7},
     {"_mostr_cpp_run_sop_delta",                 (DL_FUNC) &_mostr_cpp_run_sop_delta,                 10},
+    {"_mostr_cpp_run_sop_factorized_batch",      (DL_FUNC) &_mostr_cpp_run_sop_factorized_batch,      43},
     {"_mostr_cpp_sample_categorical_rows",       (DL_FUNC) &_mostr_cpp_sample_categorical_rows,        1},
+    {"_mostr_cpp_summarize_draw_matrix",         (DL_FUNC) &_mostr_cpp_summarize_draw_matrix,          6},
     {NULL, NULL, 0}
 };
 }

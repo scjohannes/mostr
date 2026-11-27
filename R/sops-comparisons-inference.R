@@ -154,6 +154,21 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
     vcov = vcov
   )
 
+  fast_res <- inferences_avg_comparisons_time_benefit_simulation_fast(
+    object = object,
+    model = model,
+    setup = setup,
+    args = args,
+    beta_draws = beta_draws,
+    workers = workers,
+    conf_level = conf_level,
+    conf_type = conf_type,
+    return_draws = return_draws
+  )
+  if (!is.null(fast_res)) {
+    return(fast_res)
+  }
+
   analysis_fn <- function(i) {
     model_i <- set_coef(model, beta_draws[i, ])
     sops_array <- tryCatch(
@@ -310,16 +325,56 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       )
     }
 
+    boot_settings <- markov_settings_update(
+      setup$settings,
+      y_levels = state_factor(boot_result$ylevels),
+      absorb = boot_result$absorb
+    )
+    boot_setup <- setup
+    boot_setup$baseline_data <- baseline_data
+    boot_setup$newdata_pred <- newdata_cf
+    boot_setup$n_each <- nrow(baseline_data)
+    boot_setup$settings <- boot_settings
+
+    if (
+      mostr_use_fast_path() &&
+        length(boot_result$missing_states) == 0L &&
+        identical(predict_markov_sops, predict_markov_sops_default)
+    ) {
+      fast_tb <- tryCatch(
+        list(
+          ok = TRUE,
+          val = avg_time_benefit_point_factorized(
+            model = m_boot,
+            setup = boot_setup,
+            comparison = args$comparison,
+            time_map = args$time_map,
+            baseline_time = args$baseline_time,
+            target_times = args$target_times,
+            time_unit = args$time_unit,
+            weights = baseline_weights
+          )
+        ),
+        error = function(e) {
+          rethrow_crossed_thresholds(e)
+          warning("soprob_markov failed: ", e$message)
+          list(ok = FALSE, val = NULL)
+        }
+      )
+      if (!fast_tb$ok) {
+        return(NULL)
+      }
+      if (!is.null(fast_tb$val)) {
+        return(fast_tb$val$result)
+      }
+    }
+
     sops_array <- tryCatch(
       predict_markov_sops(
         model = m_boot,
         newdata = newdata_cf,
         times = setup$times,
-        settings = markov_settings_update(
-          setup$settings,
-          y_levels = state_factor(boot_result$ylevels),
-          absorb = boot_result$absorb
-        )
+        settings = boot_settings
       ),
       error = function(e) {
         rethrow_crossed_thresholds(e)
@@ -338,10 +393,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       boot_ylevels = boot_result$ylevels,
       y_levels = setup$settings$y_levels
     )
-    boot_setup <- setup
-    boot_setup$baseline_data <- baseline_data
-    boot_setup$newdata_pred <- newdata_cf
-    boot_setup$n_each <- nrow(baseline_data)
+    boot_setup$settings <- setup$settings
     reduce_time_benefit_array_for_setup(
       sops_array = sops_array,
       setup = boot_setup,

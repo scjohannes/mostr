@@ -26,7 +26,13 @@ apply_sop_simulation_draws <- function(
   use_parallel <- !is.null(workers) && workers > 1
   draw_ids <- seq_len(n_draws)
   # Draws whose cut-points cross are counted and reported together.
-  draw_fn <- function(i) run_draw_recording_crossings(analysis_fn, i)
+  draw_fn <- function(i) {
+    if (use_parallel) {
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
+    run_draw_recording_crossings(analysis_fn, i)
+  }
 
   if (!use_parallel) {
     results <- lapply(draw_ids, draw_fn)

@@ -263,5 +263,6 @@ sops_boot[sops_boot$time == 14 & sops_boot$state == "1", ]
 \seealso{
 \code{\link[=sops]{sops()}} for individual-level SOPs, \code{\link[=inferences]{inferences()}} for analytical,
 simulation, or bootstrap
-uncertainty and \code{\link[=avg_comparisons]{avg_comparisons()}} for specialized estimands.
+uncertainty, \code{\link[=avg_comparisons]{avg_comparisons()}} for specialized estimands, and
+\link{mostr_options} for performance, threading, and memory options.
 }

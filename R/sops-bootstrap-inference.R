@@ -186,48 +186,85 @@ inferences_bootstrap <- function(
       )
     }
 
-    # Compute individual SOPs for counterfactual data. The refit keeps the
-    # original state labels, so supplied profiles are predicted as they are;
-    # `check_bootstrap_starting_states()` has made sure that their starting
-    # states are in every resample.
-    sops_array <- tryCatch(
-      predict_markov_sops(
-        model = m_boot,
-        newdata = newdata_cf,
-        times = times,
-        settings = markov_settings_update(
-          settings,
-          y_levels = state_factor(boot_ylevels),
-          absorb = boot_absorb
-        )
-      ),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning("soprob_markov failed: ", e$message)
+    # Compute marginalized SOPs for counterfactual data. When `newdata` was not
+    # supplied, `avg_sops_point_factorized()` evaluates unique baseline profiles
+    # once and aggregates directly in C++ (with FWB weights when present).
+    boot_settings <- markov_settings_update(
+      settings,
+      y_levels = state_factor(boot_ylevels),
+      absorb = boot_absorb
+    )
+    boot_avg <- NULL
+    if (
+      !newdata_supplied &&
+        mostr_use_fast_path() &&
+        identical(predict_markov_sops, predict_markov_sops_default)
+    ) {
+      fast_status <- tryCatch(
+        list(
+          ok = TRUE,
+          val = avg_sops_point_factorized(
+            model = m_boot,
+            baseline_data = baseline_boot,
+            newdata_expanded = newdata_cf,
+            grid = grid,
+            variables = variables,
+            by = by,
+            times = times,
+            settings = boot_settings,
+            weights = baseline_weights
+          )
+        ),
+        error = function(e) {
+          rethrow_crossed_thresholds(e)
+          warning("soprob_markov failed: ", e$message)
+          list(ok = FALSE, val = NULL)
+        }
+      )
+      if (!fast_status$ok) {
         return(NULL)
       }
-    )
-
-    if (is.null(sops_array)) {
-      return(NULL)
+      boot_avg <- fast_status$val
     }
 
-    # C. Marginalize (average) across patients for each counterfactual
-    # sops_array is [n_pat, n_times, n_boot_states]
-    n_cf <- nrow(grid)
-    n_each <- nrow(newdata_cf) / n_cf
-    boot_avg <- marginalize_sops_array(
-      sops_array = sops_array,
-      grid = grid,
-      times = times,
-      y_levels = state_factor(boot_ylevels),
-      variables = variables,
-      n_cf = n_cf,
-      n_each = n_each,
-      weights = baseline_weights,
-      by = by,
-      newdata = newdata_cf
-    )
+    if (is.null(boot_avg)) {
+      sops_array <- tryCatch(
+        predict_markov_sops(
+          model = m_boot,
+          newdata = newdata_cf,
+          times = times,
+          settings = boot_settings
+        ),
+        error = function(e) {
+          rethrow_crossed_thresholds(e)
+          warning("soprob_markov failed: ", e$message)
+          return(NULL)
+        }
+      )
+
+      if (is.null(sops_array)) {
+        return(NULL)
+      }
+
+      # C. Marginalize (average) across patients for each counterfactual
+      # sops_array is [n_pat, n_times, n_boot_states]
+      n_cf <- nrow(grid)
+      n_each <- nrow(newdata_cf) / n_cf
+      boot_avg <- marginalize_sops_array(
+        sops_array = sops_array,
+        grid = grid,
+        times = times,
+        y_levels = state_factor(boot_ylevels),
+        variables = variables,
+        n_cf = n_cf,
+        n_each = n_each,
+        weights = baseline_weights,
+        by = by,
+        newdata = newdata_cf
+      )
+    } else {
+      n_cf <- nrow(grid)
+    }
 
     if (!is.null(by)) {
       if (length(missing_states) > 0) {

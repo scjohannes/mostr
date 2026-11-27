@@ -144,7 +144,8 @@
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
 #'
-#' @seealso [avg_sops()], [avg_comparisons()], [time_in_state()], [inferences()]
+#' @seealso [avg_sops()], [avg_comparisons()], [time_in_state()],
+#'   [inferences()], [mostr_options]
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.

@@ -244,5 +244,6 @@ arm_sops[arm_sops$time == 14, ]
 }
 \seealso{
 \code{\link[=avg_sops]{avg_sops()}} for averaged SOPs, \code{\link[=soprob_markov]{soprob_markov()}} for the
-underlying computation.
+underlying computation, \link{mostr_options} for performance, threading, and
+memory options.
 }
