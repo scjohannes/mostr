@@ -4,7 +4,7 @@
 # Reuses the already-built design matrix `model$x` and response `model$y`,
 # warm-starts the strictly concave proportional-odds solver from `coef(model)`,
 # and batches all B bootstrap/FWB draws into a single compiled C++ OpenMP call
-# (`cpp_orm_bootstrap_batch`) with:
+# (`cpp_mostr_bootstrap_batch`) with:
 #   - pre-grouped state slices and pre-compressed sufficient-statistics buckets
 #     for discrete models,
 #   - per-thread zero-allocation scratch workspaces and thread-safe pure C++
@@ -20,12 +20,7 @@ mostr_can_fast_bootstrap <- function(model) {
   if (!mostr_use_fast_path()) {
     return(FALSE)
   }
-  if (
-    !isTRUE(getOption(
-      "mostr.fast_bootstrap",
-      getOption("mostr.orm_fast_bootstrap", TRUE)
-    ))
-  ) {
+  if (!isTRUE(getOption("mostr.fast_bootstrap", TRUE))) {
     return(FALSE)
   }
   inherits(model, "mostr_fit") &&
@@ -686,11 +681,11 @@ mostr_build_bootstrap_context <- function(model, refit_data, id_var) {
   # design matrix for both FWB and ordinary bootstrap.
   comp_info <- NULL
   if (
-    isTRUE(getOption("mostr.compress", getOption("mostr.orm_compress", TRUE))) &&
+    isTRUE(getOption("mostr.compress", TRUE)) &&
       n >= 256L &&
       p > 0L
   ) {
-    comp <- cpp_orm_compress_rows(
+    comp <- cpp_mostr_compress_rows(
       X = X_fwb,
       y_idx = rec$y_int,
       weights = double(),
@@ -755,7 +750,7 @@ mostr_build_bootstrap_context <- function(model, refit_data, id_var) {
         nrow(b_m) == p &&
         ncol(b_m) == p
     ) {
-      sc <- cpp_orm_factor_schur_cache(a_diag, a_sub, ab_m, b_m)
+      sc <- cpp_mostr_factor_schur_cache(a_diag, a_sub, ab_m, b_m)
       if (isTRUE(sc$ok)) {
         schur_cache <- sc
       }
@@ -920,10 +915,7 @@ mostr_bootstrap_refit_batch <- function(
   ia_3 <- if (is_boot) ctx$ia_p3 else integer(0)
 
   if (is.null(solver_mode)) {
-    solver_mode <- getOption(
-      "mostr.boot_solver",
-      getOption("mostr.orm_boot_solver", 0L)
-    )
+    solver_mode <- getOption("mostr.boot_solver", 0L)
   }
   if (
     is.null(n_threads) ||
@@ -936,7 +928,7 @@ mostr_bootstrap_refit_batch <- function(
     n_threads <- mostr_resolve_threads(workers = n_threads)
   }
 
-  res <- cpp_orm_bootstrap_batch(
+  res <- cpp_mostr_bootstrap_batch(
     x = x_in,
     y = y_in,
     K = as.integer(ctx$K),
@@ -1032,7 +1024,7 @@ mostr_fast_fwb_refit <- function(ctx, fwb_weights) {
   w_work <- if (ctx$normwt) w_row * ctx$n / sum(w_row) else w_row
 
   if (!is.null(ctx$comp_info)) {
-    w_u <- cpp_orm_aggregate_weights(
+    w_u <- cpp_mostr_aggregate_weights(
       ctx$comp_info$row_bucket,
       as.double(w_work),
       ctx$comp_info$n_unique

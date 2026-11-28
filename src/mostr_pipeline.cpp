@@ -136,14 +136,14 @@ inline uint64_t mix64(uint64_t h) {
 
 } // namespace
 
-// Fused C++ ORM score + cluster aggregation kernel.
+// Fused C++ proportional-odds score + cluster aggregation kernel.
 // Never materializes n x M eta or d_eta matrices.
 // Preserves exact log-space / algebraic stability for extreme outliers (issue #48).
 // When n_clusters > 0: returns G x (M + p) cluster-summed score matrix (rows with
 //   cluster_idx[i] == 0 or weight == 0 are skipped after checking cut-points).
 // When n_clusters == 0: returns n x (M + p) row-level score matrix.
 [[cpp11::register]]
-list cpp_orm_scores(
+list cpp_mostr_scores(
     doubles_matrix<> X,
     integers y_idx,
     doubles alpha,
@@ -213,7 +213,7 @@ list cpp_orm_scores(
   for (int i = 0; i < n; ++i) {
     const int yi = y_ptr[i];
     if (yi == NA_INTEGER || yi < 1 || yi > M + 1) {
-      cpp11::stop("Invalid outcome index in cpp_orm_scores().");
+      cpp11::stop("Invalid outcome index in cpp_mostr_scores().");
     }
     const int c = yi - 1; // 0..M
 
@@ -304,11 +304,11 @@ list cpp_orm_scores(
   return out;
 }
 
-// Fast exact block-Schur inversion of rms::orm tridiagonal-arrow information matrix.
+// Fast exact block-Schur inversion of tridiagonal-arrow proportional-odds information matrix.
 // Returns symmetric (k + p) x (k + p) inverse matrix, optionally unscaled.
 // Returns list(ok = logical, inv = matrix).
 [[cpp11::register]]
-list cpp_orm_invert_info(
+list cpp_mostr_invert_info(
     doubles a_diag,
     doubles a_sub,
     doubles_matrix<> ab,
@@ -487,7 +487,7 @@ list cpp_orm_invert_info(
 // Early-aborts if uniqueness ratio exceeds `max_ratio` on the first `probe_n` positive-weight rows
 // so continuous-covariate datasets incur negligible overhead (< 0.2 ms).
 [[cpp11::register]]
-list cpp_orm_compress_rows(
+list cpp_mostr_compress_rows(
     doubles_matrix<> X,
     integers y_idx,
     doubles weights,
@@ -666,7 +666,7 @@ list cpp_orm_compress_rows(
 
 // Fast O(n) weight aggregation into precomputed sufficient-statistics buckets.
 [[cpp11::register]]
-doubles cpp_orm_aggregate_weights(integers row_bucket, doubles weights, int n_buckets) {
+doubles cpp_mostr_aggregate_weights(integers row_bucket, doubles weights, int n_buckets) {
   const int n = static_cast<int>(row_bucket.size());
   const int* b_ptr = INTEGER(SEXP(row_bucket));
   const double* w_ptr = REAL(SEXP(weights));

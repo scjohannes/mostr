@@ -242,8 +242,8 @@ inferences_bootstrap_avg_sops_fast <- function(
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
 
-  orm_ctx <- mostr_build_bootstrap_context(model, refit_data, id_var)
-  if (is.null(orm_ctx)) {
+  mostr_ctx <- mostr_build_bootstrap_context(model, refit_data, id_var)
+  if (is.null(mostr_ctx)) {
     return(NULL)
   }
 
@@ -309,7 +309,7 @@ inferences_bootstrap_avg_sops_fast <- function(
 
   # Verify patient ID alignment BEFORE consuming RNG.
   refit_unique_ids <- unique(refit_data[[id_var]])
-  ctx_idx <- match(orm_ctx$pat_ids, as.character(refit_unique_ids))
+  ctx_idx <- match(mostr_ctx$pat_ids, as.character(refit_unique_ids))
   if (anyNA(ctx_idx)) {
     return(NULL)
   }
@@ -352,7 +352,7 @@ inferences_bootstrap_avg_sops_fast <- function(
     pat_weights_raw <- samp$pat_weights
   }
 
-  # Align pat_weights columns with orm_ctx$pat_ids (usually identical order).
+  # Align pat_weights columns with mostr_ctx$pat_ids (usually identical order).
   pat_weights_ctx <- if (identical(ctx_idx, seq_along(unique_ids))) {
     pat_weights_raw
   } else {
@@ -361,9 +361,9 @@ inferences_bootstrap_avg_sops_fast <- function(
 
   n_threads <- mostr_resolve_threads(workers = workers)
 
-  # 1. Batched ORM refits for all n_boot draws.
+  # 1. Batched mostr_fit refits for all n_boot draws.
   refit_res <- mostr_bootstrap_refit_batch(
-    ctx = orm_ctx,
+    ctx = mostr_ctx,
     method = method,
     pat_weights = pat_weights_ctx,
     n_threads = n_threads
@@ -1029,8 +1029,8 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
 
-  orm_ctx <- mostr_build_bootstrap_context(model, refit_data, id_var)
-  if (is.null(orm_ctx)) {
+  mostr_ctx <- mostr_build_bootstrap_context(model, refit_data, id_var)
+  if (is.null(mostr_ctx)) {
     return(NULL)
   }
 
@@ -1103,7 +1103,7 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
   }
 
   refit_unique_ids <- unique(refit_data[[id_var]])
-  ctx_idx <- match(orm_ctx$pat_ids, as.character(refit_unique_ids))
+  ctx_idx <- match(mostr_ctx$pat_ids, as.character(refit_unique_ids))
   if (anyNA(ctx_idx)) {
     return(NULL)
   }
@@ -1153,7 +1153,7 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
 
   n_threads <- mostr_resolve_threads(workers = workers)
   refit_res <- mostr_bootstrap_refit_batch(
-    ctx = orm_ctx,
+    ctx = mostr_ctx,
     method = method,
     pat_weights = pat_weights_ctx,
     n_threads = n_threads

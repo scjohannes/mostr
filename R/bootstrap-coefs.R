@@ -176,7 +176,7 @@ bootstrap_model_coefs <- function(
     character(1)
   )
 
-  # Fast batched C++ path for `orm` coefficient bootstrap: generate exact same
+  # Fast batched C++ path for `mostr_fit` coefficient bootstrap: generate exact same
   # `sample.int()` patient multiplicities without per-draw `ave()`/`paste()`/
   # `data.frame()` overhead, solve all B draws in ONE C++ call (strictly 1T
   # when `workers` is NULL/1, or `min(workers, omp_cap)` OpenMP threads when
@@ -184,7 +184,7 @@ bootstrap_model_coefs <- function(
   # support drops or a draw does not converge.
   n_threads <- mostr_resolve_threads(workers = workers)
   worker_parallel <- !is.null(workers) && workers > 1
-  orm_ctx <- if (mostr_can_fast_bootstrap(model)) {
+  mostr_ctx <- if (mostr_can_fast_bootstrap(model)) {
     mostr_build_bootstrap_context(model, data, id_var)
   } else {
     NULL
@@ -244,14 +244,14 @@ bootstrap_model_coefs <- function(
     as.list(coefs)
   }
 
-  if (!is.null(orm_ctx)) {
+  if (!is.null(mostr_ctx)) {
     boot_mat <- bootstrap_sample_matrix(
       data = data,
       id_var = id_var,
       n_boot = n_draws
     )
     batch <- mostr_bootstrap_refit_batch(
-      ctx = orm_ctx,
+      ctx = mostr_ctx,
       method = "bootstrap",
       pat_weights = boot_mat$pat_mult,
       n_threads = n_threads
@@ -261,7 +261,7 @@ bootstrap_model_coefs <- function(
     # run through `analysis_fn` to set the affected coefficients to NA and emit
     # the `lacks_reference` warning (even if that column is not in the formula).
     if (length(previous_cols) > 0L) {
-      data_pat_idx <- match(as.character(data[[id_var]]), orm_ctx$pat_ids)
+      data_pat_idx <- match(as.character(data[[id_var]]), mostr_ctx$pat_ids)
       for (col in previous_cols) {
         ref_pats <- unique(data_pat_idx[
           as_state_labels(data[[col]]) == reference_levels[[col]]
@@ -280,7 +280,7 @@ bootstrap_model_coefs <- function(
 
     if (!any(batch$fallback)) {
       result <- data.frame(boot_id = seq_len(n_draws), check.names = FALSE)
-      cnames <- orm_ctx$coef_names
+      cnames <- mostr_ctx$coef_names
       for (j in seq_along(cnames)) {
         result[[cnames[j]]] <- as.double(batch$coef_mat[j, ])
       }
@@ -289,7 +289,7 @@ bootstrap_model_coefs <- function(
 
     row_plan <- bootstrap_row_plan(data, id_var)
     bs_coefs_list <- vector("list", n_draws)
-    cnames <- orm_ctx$coef_names
+    cnames <- mostr_ctx$coef_names
     fb_idx <- which(batch$fallback)
     ok_idx <- which(!batch$fallback)
     for (b in ok_idx) {

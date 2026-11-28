@@ -5,60 +5,60 @@
 #include "cpp11/declarations.hpp"
 #include <R_ext/Visibility.h>
 
-// orm_boot_batch.cpp
-list cpp_orm_bootstrap_batch(doubles_matrix<> x, integers y, int K, doubles orig_w, integers row_pat_idx, int n_pat, bool use_comp, integers row_bucket, int n_orig_rows, doubles_matrix<> pat_weights, bool is_boot, bool normwt, doubles_matrix<> penalty_matrix, doubles coef_init, bool scale_x, doubles xbar, doubles xsd, doubles cache_Daa, doubles cache_Laa, doubles_matrix<> cache_Z, doubles_matrix<> cache_Ls, integers pat_row_counts, integers pat_fac_ptr, integers pat_fac_lvl, int n_fac_lvls, list rcs_specs_r, integers ia_target, integers ia_p1, integers ia_p2, integers ia_p3, int maxit, double objtol, double gradtol, double paramtol, double maxetastep, int solver_mode, int n_threads);
-extern "C" SEXP _mostr_cpp_orm_bootstrap_batch(SEXP x, SEXP y, SEXP K, SEXP orig_w, SEXP row_pat_idx, SEXP n_pat, SEXP use_comp, SEXP row_bucket, SEXP n_orig_rows, SEXP pat_weights, SEXP is_boot, SEXP normwt, SEXP penalty_matrix, SEXP coef_init, SEXP scale_x, SEXP xbar, SEXP xsd, SEXP cache_Daa, SEXP cache_Laa, SEXP cache_Z, SEXP cache_Ls, SEXP pat_row_counts, SEXP pat_fac_ptr, SEXP pat_fac_lvl, SEXP n_fac_lvls, SEXP rcs_specs_r, SEXP ia_target, SEXP ia_p1, SEXP ia_p2, SEXP ia_p3, SEXP maxit, SEXP objtol, SEXP gradtol, SEXP paramtol, SEXP maxetastep, SEXP solver_mode, SEXP n_threads) {
+// mostr_boot_batch.cpp
+list cpp_mostr_bootstrap_batch(doubles_matrix<> x, integers y, int K, doubles orig_w, integers row_pat_idx, int n_pat, bool use_comp, integers row_bucket, int n_orig_rows, doubles_matrix<> pat_weights, bool is_boot, bool normwt, doubles_matrix<> penalty_matrix, doubles coef_init, bool scale_x, doubles xbar, doubles xsd, doubles cache_Daa, doubles cache_Laa, doubles_matrix<> cache_Z, doubles_matrix<> cache_Ls, integers pat_row_counts, integers pat_fac_ptr, integers pat_fac_lvl, int n_fac_lvls, list rcs_specs_r, integers ia_target, integers ia_p1, integers ia_p2, integers ia_p3, int maxit, double objtol, double gradtol, double paramtol, double maxetastep, int solver_mode, int n_threads);
+extern "C" SEXP _mostr_cpp_mostr_bootstrap_batch(SEXP x, SEXP y, SEXP K, SEXP orig_w, SEXP row_pat_idx, SEXP n_pat, SEXP use_comp, SEXP row_bucket, SEXP n_orig_rows, SEXP pat_weights, SEXP is_boot, SEXP normwt, SEXP penalty_matrix, SEXP coef_init, SEXP scale_x, SEXP xbar, SEXP xsd, SEXP cache_Daa, SEXP cache_Laa, SEXP cache_Z, SEXP cache_Ls, SEXP pat_row_counts, SEXP pat_fac_ptr, SEXP pat_fac_lvl, SEXP n_fac_lvls, SEXP rcs_specs_r, SEXP ia_target, SEXP ia_p1, SEXP ia_p2, SEXP ia_p3, SEXP maxit, SEXP objtol, SEXP gradtol, SEXP paramtol, SEXP maxetastep, SEXP solver_mode, SEXP n_threads) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_bootstrap_batch(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(x), cpp11::as_cpp<cpp11::decay_t<integers>>(y), cpp11::as_cpp<cpp11::decay_t<int>>(K), cpp11::as_cpp<cpp11::decay_t<doubles>>(orig_w), cpp11::as_cpp<cpp11::decay_t<integers>>(row_pat_idx), cpp11::as_cpp<cpp11::decay_t<int>>(n_pat), cpp11::as_cpp<cpp11::decay_t<bool>>(use_comp), cpp11::as_cpp<cpp11::decay_t<integers>>(row_bucket), cpp11::as_cpp<cpp11::decay_t<int>>(n_orig_rows), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(pat_weights), cpp11::as_cpp<cpp11::decay_t<bool>>(is_boot), cpp11::as_cpp<cpp11::decay_t<bool>>(normwt), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(penalty_matrix), cpp11::as_cpp<cpp11::decay_t<doubles>>(coef_init), cpp11::as_cpp<cpp11::decay_t<bool>>(scale_x), cpp11::as_cpp<cpp11::decay_t<doubles>>(xbar), cpp11::as_cpp<cpp11::decay_t<doubles>>(xsd), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Daa), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Laa), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Z), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Ls), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_row_counts), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_fac_ptr), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_fac_lvl), cpp11::as_cpp<cpp11::decay_t<int>>(n_fac_lvls), cpp11::as_cpp<cpp11::decay_t<list>>(rcs_specs_r), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_target), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_p1), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_p2), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_p3), cpp11::as_cpp<cpp11::decay_t<int>>(maxit), cpp11::as_cpp<cpp11::decay_t<double>>(objtol), cpp11::as_cpp<cpp11::decay_t<double>>(gradtol), cpp11::as_cpp<cpp11::decay_t<double>>(paramtol), cpp11::as_cpp<cpp11::decay_t<double>>(maxetastep), cpp11::as_cpp<cpp11::decay_t<int>>(solver_mode), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
+    return cpp11::as_sexp(cpp_mostr_bootstrap_batch(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(x), cpp11::as_cpp<cpp11::decay_t<integers>>(y), cpp11::as_cpp<cpp11::decay_t<int>>(K), cpp11::as_cpp<cpp11::decay_t<doubles>>(orig_w), cpp11::as_cpp<cpp11::decay_t<integers>>(row_pat_idx), cpp11::as_cpp<cpp11::decay_t<int>>(n_pat), cpp11::as_cpp<cpp11::decay_t<bool>>(use_comp), cpp11::as_cpp<cpp11::decay_t<integers>>(row_bucket), cpp11::as_cpp<cpp11::decay_t<int>>(n_orig_rows), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(pat_weights), cpp11::as_cpp<cpp11::decay_t<bool>>(is_boot), cpp11::as_cpp<cpp11::decay_t<bool>>(normwt), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(penalty_matrix), cpp11::as_cpp<cpp11::decay_t<doubles>>(coef_init), cpp11::as_cpp<cpp11::decay_t<bool>>(scale_x), cpp11::as_cpp<cpp11::decay_t<doubles>>(xbar), cpp11::as_cpp<cpp11::decay_t<doubles>>(xsd), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Daa), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Laa), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Z), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Ls), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_row_counts), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_fac_ptr), cpp11::as_cpp<cpp11::decay_t<integers>>(pat_fac_lvl), cpp11::as_cpp<cpp11::decay_t<int>>(n_fac_lvls), cpp11::as_cpp<cpp11::decay_t<list>>(rcs_specs_r), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_target), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_p1), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_p2), cpp11::as_cpp<cpp11::decay_t<integers>>(ia_p3), cpp11::as_cpp<cpp11::decay_t<int>>(maxit), cpp11::as_cpp<cpp11::decay_t<double>>(objtol), cpp11::as_cpp<cpp11::decay_t<double>>(gradtol), cpp11::as_cpp<cpp11::decay_t<double>>(paramtol), cpp11::as_cpp<cpp11::decay_t<double>>(maxetastep), cpp11::as_cpp<cpp11::decay_t<int>>(solver_mode), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
   END_CPP11
 }
-// orm_pipeline.cpp
-list cpp_orm_scores(doubles_matrix<> X, integers y_idx, doubles alpha, doubles beta, doubles weights, integers cluster_idx, int n_clusters);
-extern "C" SEXP _mostr_cpp_orm_scores(SEXP X, SEXP y_idx, SEXP alpha, SEXP beta, SEXP weights, SEXP cluster_idx, SEXP n_clusters) {
+// mostr_pipeline.cpp
+list cpp_mostr_scores(doubles_matrix<> X, integers y_idx, doubles alpha, doubles beta, doubles weights, integers cluster_idx, int n_clusters);
+extern "C" SEXP _mostr_cpp_mostr_scores(SEXP X, SEXP y_idx, SEXP alpha, SEXP beta, SEXP weights, SEXP cluster_idx, SEXP n_clusters) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_scores(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X), cpp11::as_cpp<cpp11::decay_t<integers>>(y_idx), cpp11::as_cpp<cpp11::decay_t<doubles>>(alpha), cpp11::as_cpp<cpp11::decay_t<doubles>>(beta), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<integers>>(cluster_idx), cpp11::as_cpp<cpp11::decay_t<int>>(n_clusters)));
+    return cpp11::as_sexp(cpp_mostr_scores(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X), cpp11::as_cpp<cpp11::decay_t<integers>>(y_idx), cpp11::as_cpp<cpp11::decay_t<doubles>>(alpha), cpp11::as_cpp<cpp11::decay_t<doubles>>(beta), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<integers>>(cluster_idx), cpp11::as_cpp<cpp11::decay_t<int>>(n_clusters)));
   END_CPP11
 }
-// orm_pipeline.cpp
-list cpp_orm_invert_info(doubles a_diag, doubles a_sub, doubles_matrix<> ab, doubles_matrix<> b, bool has_scale, doubles xbar, doubles xsd);
-extern "C" SEXP _mostr_cpp_orm_invert_info(SEXP a_diag, SEXP a_sub, SEXP ab, SEXP b, SEXP has_scale, SEXP xbar, SEXP xsd) {
+// mostr_pipeline.cpp
+list cpp_mostr_invert_info(doubles a_diag, doubles a_sub, doubles_matrix<> ab, doubles_matrix<> b, bool has_scale, doubles xbar, doubles xsd);
+extern "C" SEXP _mostr_cpp_mostr_invert_info(SEXP a_diag, SEXP a_sub, SEXP ab, SEXP b, SEXP has_scale, SEXP xbar, SEXP xsd) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_invert_info(cpp11::as_cpp<cpp11::decay_t<doubles>>(a_diag), cpp11::as_cpp<cpp11::decay_t<doubles>>(a_sub), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(ab), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(b), cpp11::as_cpp<cpp11::decay_t<bool>>(has_scale), cpp11::as_cpp<cpp11::decay_t<doubles>>(xbar), cpp11::as_cpp<cpp11::decay_t<doubles>>(xsd)));
+    return cpp11::as_sexp(cpp_mostr_invert_info(cpp11::as_cpp<cpp11::decay_t<doubles>>(a_diag), cpp11::as_cpp<cpp11::decay_t<doubles>>(a_sub), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(ab), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(b), cpp11::as_cpp<cpp11::decay_t<bool>>(has_scale), cpp11::as_cpp<cpp11::decay_t<doubles>>(xbar), cpp11::as_cpp<cpp11::decay_t<doubles>>(xsd)));
   END_CPP11
 }
-// orm_pipeline.cpp
-list cpp_orm_compress_rows(doubles_matrix<> X, integers y_idx, doubles weights, double max_ratio, int probe_n);
-extern "C" SEXP _mostr_cpp_orm_compress_rows(SEXP X, SEXP y_idx, SEXP weights, SEXP max_ratio, SEXP probe_n) {
+// mostr_pipeline.cpp
+list cpp_mostr_compress_rows(doubles_matrix<> X, integers y_idx, doubles weights, double max_ratio, int probe_n);
+extern "C" SEXP _mostr_cpp_mostr_compress_rows(SEXP X, SEXP y_idx, SEXP weights, SEXP max_ratio, SEXP probe_n) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_compress_rows(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X), cpp11::as_cpp<cpp11::decay_t<integers>>(y_idx), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<double>>(max_ratio), cpp11::as_cpp<cpp11::decay_t<int>>(probe_n)));
+    return cpp11::as_sexp(cpp_mostr_compress_rows(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(X), cpp11::as_cpp<cpp11::decay_t<integers>>(y_idx), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<double>>(max_ratio), cpp11::as_cpp<cpp11::decay_t<int>>(probe_n)));
   END_CPP11
 }
-// orm_pipeline.cpp
-doubles cpp_orm_aggregate_weights(integers row_bucket, doubles weights, int n_buckets);
-extern "C" SEXP _mostr_cpp_orm_aggregate_weights(SEXP row_bucket, SEXP weights, SEXP n_buckets) {
+// mostr_pipeline.cpp
+doubles cpp_mostr_aggregate_weights(integers row_bucket, doubles weights, int n_buckets);
+extern "C" SEXP _mostr_cpp_mostr_aggregate_weights(SEXP row_bucket, SEXP weights, SEXP n_buckets) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_aggregate_weights(cpp11::as_cpp<cpp11::decay_t<integers>>(row_bucket), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<int>>(n_buckets)));
+    return cpp11::as_sexp(cpp_mostr_aggregate_weights(cpp11::as_cpp<cpp11::decay_t<integers>>(row_bucket), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<int>>(n_buckets)));
   END_CPP11
 }
-// orm_pipeline.cpp
+// mostr_pipeline.cpp
 bool cpp_any_dup_numeric_pair(doubles id, doubles time);
 extern "C" SEXP _mostr_cpp_any_dup_numeric_pair(SEXP id, SEXP time) {
   BEGIN_CPP11
     return cpp11::as_sexp(cpp_any_dup_numeric_pair(cpp11::as_cpp<cpp11::decay_t<doubles>>(id), cpp11::as_cpp<cpp11::decay_t<doubles>>(time)));
   END_CPP11
 }
-// orm_solver.cpp
-list cpp_orm_factor_schur_cache(doubles a_diag, doubles a_sub, doubles_matrix<> ab, doubles_matrix<> b);
-extern "C" SEXP _mostr_cpp_orm_factor_schur_cache(SEXP a_diag, SEXP a_sub, SEXP ab, SEXP b) {
+// mostr_solver.cpp
+list cpp_mostr_factor_schur_cache(doubles a_diag, doubles a_sub, doubles_matrix<> ab, doubles_matrix<> b);
+extern "C" SEXP _mostr_cpp_mostr_factor_schur_cache(SEXP a_diag, SEXP a_sub, SEXP ab, SEXP b) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_factor_schur_cache(cpp11::as_cpp<cpp11::decay_t<doubles>>(a_diag), cpp11::as_cpp<cpp11::decay_t<doubles>>(a_sub), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(ab), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(b)));
+    return cpp11::as_sexp(cpp_mostr_factor_schur_cache(cpp11::as_cpp<cpp11::decay_t<doubles>>(a_diag), cpp11::as_cpp<cpp11::decay_t<doubles>>(a_sub), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(ab), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(b)));
   END_CPP11
 }
-// orm_solver.cpp
-list cpp_orm_fit(doubles_matrix<> x, integers y, int K, doubles weights, doubles offset, doubles_matrix<> penalty_matrix, doubles initial, int maxit, double objtol, double gradtol, double paramtol, double maxetastep, bool compute_vcov, bool return_info, bool compute_lp, int kmid, bool scale_grad, int n_grad_scale, int solver_mode, doubles cache_Daa, doubles cache_Laa, doubles_matrix<> cache_Z, doubles_matrix<> cache_Ls, int n_threads);
-extern "C" SEXP _mostr_cpp_orm_fit(SEXP x, SEXP y, SEXP K, SEXP weights, SEXP offset, SEXP penalty_matrix, SEXP initial, SEXP maxit, SEXP objtol, SEXP gradtol, SEXP paramtol, SEXP maxetastep, SEXP compute_vcov, SEXP return_info, SEXP compute_lp, SEXP kmid, SEXP scale_grad, SEXP n_grad_scale, SEXP solver_mode, SEXP cache_Daa, SEXP cache_Laa, SEXP cache_Z, SEXP cache_Ls, SEXP n_threads) {
+// mostr_solver.cpp
+list cpp_mostr_fit(doubles_matrix<> x, integers y, int K, doubles weights, doubles offset, doubles_matrix<> penalty_matrix, doubles initial, int maxit, double objtol, double gradtol, double paramtol, double maxetastep, bool compute_vcov, bool return_info, bool compute_lp, int kmid, bool scale_grad, int n_grad_scale, int solver_mode, doubles cache_Daa, doubles cache_Laa, doubles_matrix<> cache_Z, doubles_matrix<> cache_Ls, int n_threads);
+extern "C" SEXP _mostr_cpp_mostr_fit(SEXP x, SEXP y, SEXP K, SEXP weights, SEXP offset, SEXP penalty_matrix, SEXP initial, SEXP maxit, SEXP objtol, SEXP gradtol, SEXP paramtol, SEXP maxetastep, SEXP compute_vcov, SEXP return_info, SEXP compute_lp, SEXP kmid, SEXP scale_grad, SEXP n_grad_scale, SEXP solver_mode, SEXP cache_Daa, SEXP cache_Laa, SEXP cache_Z, SEXP cache_Ls, SEXP n_threads) {
   BEGIN_CPP11
-    return cpp11::as_sexp(cpp_orm_fit(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(x), cpp11::as_cpp<cpp11::decay_t<integers>>(y), cpp11::as_cpp<cpp11::decay_t<int>>(K), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<doubles>>(offset), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(penalty_matrix), cpp11::as_cpp<cpp11::decay_t<doubles>>(initial), cpp11::as_cpp<cpp11::decay_t<int>>(maxit), cpp11::as_cpp<cpp11::decay_t<double>>(objtol), cpp11::as_cpp<cpp11::decay_t<double>>(gradtol), cpp11::as_cpp<cpp11::decay_t<double>>(paramtol), cpp11::as_cpp<cpp11::decay_t<double>>(maxetastep), cpp11::as_cpp<cpp11::decay_t<bool>>(compute_vcov), cpp11::as_cpp<cpp11::decay_t<bool>>(return_info), cpp11::as_cpp<cpp11::decay_t<bool>>(compute_lp), cpp11::as_cpp<cpp11::decay_t<int>>(kmid), cpp11::as_cpp<cpp11::decay_t<bool>>(scale_grad), cpp11::as_cpp<cpp11::decay_t<int>>(n_grad_scale), cpp11::as_cpp<cpp11::decay_t<int>>(solver_mode), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Daa), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Laa), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Z), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Ls), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
+    return cpp11::as_sexp(cpp_mostr_fit(cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(x), cpp11::as_cpp<cpp11::decay_t<integers>>(y), cpp11::as_cpp<cpp11::decay_t<int>>(K), cpp11::as_cpp<cpp11::decay_t<doubles>>(weights), cpp11::as_cpp<cpp11::decay_t<doubles>>(offset), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(penalty_matrix), cpp11::as_cpp<cpp11::decay_t<doubles>>(initial), cpp11::as_cpp<cpp11::decay_t<int>>(maxit), cpp11::as_cpp<cpp11::decay_t<double>>(objtol), cpp11::as_cpp<cpp11::decay_t<double>>(gradtol), cpp11::as_cpp<cpp11::decay_t<double>>(paramtol), cpp11::as_cpp<cpp11::decay_t<double>>(maxetastep), cpp11::as_cpp<cpp11::decay_t<bool>>(compute_vcov), cpp11::as_cpp<cpp11::decay_t<bool>>(return_info), cpp11::as_cpp<cpp11::decay_t<bool>>(compute_lp), cpp11::as_cpp<cpp11::decay_t<int>>(kmid), cpp11::as_cpp<cpp11::decay_t<bool>>(scale_grad), cpp11::as_cpp<cpp11::decay_t<int>>(n_grad_scale), cpp11::as_cpp<cpp11::decay_t<int>>(solver_mode), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Daa), cpp11::as_cpp<cpp11::decay_t<doubles>>(cache_Laa), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Z), cpp11::as_cpp<cpp11::decay_t<doubles_matrix<>>>(cache_Ls), cpp11::as_cpp<cpp11::decay_t<int>>(n_threads)));
   END_CPP11
 }
 // sops.cpp
@@ -164,13 +164,13 @@ static const R_CallMethodDef CallEntries[] = {
     {"_mostr_cpp_markov_update_po",              (DL_FUNC) &_mostr_cpp_markov_update_po,               5},
     {"_mostr_cpp_markov_update_second_order",    (DL_FUNC) &_mostr_cpp_markov_update_second_order,     7},
     {"_mostr_cpp_markov_update_second_order_po", (DL_FUNC) &_mostr_cpp_markov_update_second_order_po,  8},
-    {"_mostr_cpp_orm_aggregate_weights",         (DL_FUNC) &_mostr_cpp_orm_aggregate_weights,          3},
-    {"_mostr_cpp_orm_bootstrap_batch",           (DL_FUNC) &_mostr_cpp_orm_bootstrap_batch,           37},
-    {"_mostr_cpp_orm_compress_rows",             (DL_FUNC) &_mostr_cpp_orm_compress_rows,              5},
-    {"_mostr_cpp_orm_factor_schur_cache",        (DL_FUNC) &_mostr_cpp_orm_factor_schur_cache,         4},
-    {"_mostr_cpp_orm_fit",                       (DL_FUNC) &_mostr_cpp_orm_fit,                       24},
-    {"_mostr_cpp_orm_invert_info",               (DL_FUNC) &_mostr_cpp_orm_invert_info,                7},
-    {"_mostr_cpp_orm_scores",                    (DL_FUNC) &_mostr_cpp_orm_scores,                     7},
+    {"_mostr_cpp_mostr_aggregate_weights",       (DL_FUNC) &_mostr_cpp_mostr_aggregate_weights,        3},
+    {"_mostr_cpp_mostr_bootstrap_batch",         (DL_FUNC) &_mostr_cpp_mostr_bootstrap_batch,         37},
+    {"_mostr_cpp_mostr_compress_rows",           (DL_FUNC) &_mostr_cpp_mostr_compress_rows,            5},
+    {"_mostr_cpp_mostr_factor_schur_cache",      (DL_FUNC) &_mostr_cpp_mostr_factor_schur_cache,       4},
+    {"_mostr_cpp_mostr_fit",                     (DL_FUNC) &_mostr_cpp_mostr_fit,                     24},
+    {"_mostr_cpp_mostr_invert_info",             (DL_FUNC) &_mostr_cpp_mostr_invert_info,              7},
+    {"_mostr_cpp_mostr_scores",                  (DL_FUNC) &_mostr_cpp_mostr_scores,                   7},
     {"_mostr_cpp_reduce_sops_draws",             (DL_FUNC) &_mostr_cpp_reduce_sops_draws,              7},
     {"_mostr_cpp_run_sop_delta",                 (DL_FUNC) &_mostr_cpp_run_sop_delta,                 10},
     {"_mostr_cpp_run_sop_factorized_batch",      (DL_FUNC) &_mostr_cpp_run_sop_factorized_batch,      43},

@@ -240,7 +240,7 @@ orm_fast_invert_info <- function(fit) {
   xbar <- if (has_scale) as.double(sc$mean) else double()
   xsd <- if (has_scale) as.double(sc$sd) else double()
 
-  res <- cpp_orm_invert_info(
+  res <- cpp_mostr_invert_info(
     a_diag = a_diag,
     a_sub = a_sub,
     ab = ab,
@@ -586,7 +586,7 @@ compute_scores_orm_native <- function(
     weights <- if (all(w == 1)) double() else as.double(w)
   }
 
-  res <- cpp_orm_scores(
+  res <- cpp_mostr_scores(
     X = X,
     y_idx = as.integer(y_idx),
     alpha = alpha,

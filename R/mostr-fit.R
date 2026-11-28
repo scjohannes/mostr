@@ -3,7 +3,7 @@
 #
 # Built directly on base R `stats::model.frame()` / `stats::model.matrix()` /
 # `stats::terms()` (preserving `predvars`, `xlevels`, `contrasts`, `assign`,
-# and `na.action`) and our compiled C++ Schur-Newton solver (`cpp_orm_fit`),
+# and `na.action`) and our compiled C++ Schur-Newton solver (`cpp_mostr_fit`),
 # with zero dependency on `rms` or `Hmisc`.
 
 stop_failed_mostr_fit <- function(detail = NULL) {
@@ -255,8 +255,8 @@ mostr_solve_core <- function(
   n_grad_scale = nrow(x),
   schur_cache = NULL,
   compress = mostr_use_fast_path() &&
-    isTRUE(getOption("mostr.compress", getOption("mostr.orm_compress", TRUE))),
-  solver = getOption("mostr.solver", getOption("mostr.orm_solver", "auto"))
+    isTRUE(getOption("mostr.compress", TRUE)),
+  solver = getOption("mostr.solver", "auto")
 ) {
   n <- nrow(x)
   p <- ncol(x)
@@ -274,7 +274,7 @@ mostr_solve_core <- function(
   # for log-likelihood, gradient, and Hessian (information matrix). Early-aborts
   # in < 0.2 ms when covariates are continuous without O(n) allocation.
   if (compress && n >= 256L && p > 0L) {
-    comp <- cpp_orm_compress_rows(
+    comp <- cpp_mostr_compress_rows(
       X = x,
       y_idx = y_int,
       weights = weights,
@@ -324,7 +324,7 @@ mostr_solve_core <- function(
   # `options(mostr.threads = k)`, clamped by OpenMP environment caps.
   n_threads_fit <- mostr_resolve_threads(workers = NULL, use_option = TRUE)
 
-  z <- cpp_orm_fit(
+  z <- cpp_mostr_fit(
     x = x_fit,
     y = as.integer(y_fit - 1L),
     K = as.integer(k + 1L),

@@ -124,7 +124,7 @@ flowchart TD
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET patient table `violet_baseline`; previous-state conditional categorical sampling |
 | Data preparation | `R/markov-data.R`, `R/markov-model-data.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); store fitted patient profiles and refit data |
-| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/orm_solver.cpp`, `src/orm_pipeline.cpp`, `src/orm_boot_batch.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"orm"`, `"vglm"`, or `"blrm"`); native zero-`rms` `"mostr"` engine returning `mostr_fit` with compiled C++ Schur-complement solver (`cpp_orm_fit`), batched multi-draw OpenMP bootstrap/FWB kernel (`cpp_orm_bootstrap_batch`, supporting both `splines::ns()` and `rms::rcs()`), and pipeline kernels (`cpp_orm_scores`, `cpp_orm_invert_info`, `cpp_orm_compress_rows`); pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
+| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/mostr_solver.cpp`, `src/mostr_pipeline.cpp`, `src/mostr_boot_batch.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"orm"`, `"vglm"`, or `"blrm"`); native zero-`rms` `"mostr"` engine returning `mostr_fit` with compiled C++ Schur-complement solver (`cpp_mostr_fit`), batched multi-draw OpenMP bootstrap/FWB kernel (`cpp_mostr_bootstrap_batch`, supporting both `splines::ns()` and `rms::rcs()`), and pipeline kernels (`cpp_mostr_scores`, `cpp_mostr_invert_info`, `cpp_mostr_compress_rows`); pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
 | Settings | `R/markov-settings.R` | `markov_settings` (validating constructor), `markov_model_settings` (a fit's settings), `resolve_markov_settings` (a public call's settings), `markov_result_settings` (a result's settings); see "Settings" below |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; `warn_skipped_sop_visits` checks requested `times` against the fitted visits |
 | Recursion | `R/sops-dispatch.R`, `R/sops-factorized.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp`, `src/sops_fast.cpp` | Native factorized propagation (with bit-exact profile deduplication, additive-arm shared exponentials, `splines::ns()`/`rms::rcs()` shifted-knot updates, and OpenMP batching for `mostr_fit`, `orm`, and `vglm`), stacked native execution plan, and R engine for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds; global `options(mostr.fast_path = FALSE)` opt-out |
@@ -293,10 +293,10 @@ flowchart TD
   supports `splines::ns()`, `splines::bs()`, `stats::poly()`, and inline
   `factor()` terms without loading `rms` or `Hmisc`. `mostr_solve_core()`
   optionally compresses duplicate `(x_i, y_i)` rows into exact weighted
-  sufficient statistics (`cpp_orm_compress_rows()` in `src/orm_pipeline.cpp`,
-  gated by `mostr_use_fast_path()`) and calls `cpp_orm_fit()`
-  (`src/orm_solver.cpp`). `src/orm_boot_batch.cpp`
-  (`cpp_orm_bootstrap_batch()`, coordinated with `R/mostr-bootstrap-fast.R` and
+  sufficient statistics (`cpp_mostr_compress_rows()` in `src/mostr_pipeline.cpp`,
+  gated by `mostr_use_fast_path()`) and calls `cpp_mostr_fit()`
+  (`src/mostr_solver.cpp`). `src/mostr_boot_batch.cpp`
+  (`cpp_mostr_bootstrap_batch()`, coordinated with `R/mostr-bootstrap-fast.R` and
   `R/sops-bootstrap-batch.R`) runs all `B` ordinary-bootstrap or FWB
   `"mostr_fit"` refits in a single C++ call with exact in-place
   `splines::ns(x, df)` (`basis_type = 1L`) and `rms::rcs()` (`basis_type = 0L`)

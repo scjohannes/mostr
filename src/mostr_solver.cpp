@@ -1295,11 +1295,11 @@ bool compute_exact_vcov_orig(
 
 } // namespace
 
-// Factorize an original-scale orm info.matrix (a_diag, a_sub, ab, b) into
+// Factorize an original-scale proportional-odds info.matrix (a_diag, a_sub, ab, b) into
 // reusable Schur factors (D_aa, L_aa, Z = H_aa^{-1} H_ab, Ls = chol(S)) for
 // 0-dsyrk warm-started bootstrap / FWB refits.
 [[cpp11::register]]
-list cpp_orm_factor_schur_cache(
+list cpp_mostr_factor_schur_cache(
     doubles a_diag,
     doubles a_sub,
     doubles_matrix<> ab,
@@ -1384,7 +1384,7 @@ list cpp_orm_factor_schur_cache(
   return out;
 }
 
-// Unified compiled C++ ORM solver:
+// Unified compiled C++ mostr proportional-odds solver:
 //   solver_mode:
 //     0 = auto:
 //         - warm start with Schur cache & !need_final_hess:
@@ -1398,7 +1398,7 @@ list cpp_orm_factor_schur_cache(
 //     4 = lbfgs_schur_h0 (cached-Schur preconditioned L-BFGS)
 // Every accelerated mode falls back cleanly to exact Schur-Newton on stall/failure.
 [[cpp11::register]]
-list cpp_orm_fit(
+list cpp_mostr_fit(
     doubles_matrix<> x,
     integers y,
     int K,
@@ -1426,7 +1426,7 @@ list cpp_orm_fit(
   const int n = static_cast<int>(y.size());
   const int p = x.ncol();
   if (K < 2) {
-    cpp11::stop("ORM requires at least 2 distinct outcome levels.");
+    cpp11::stop("The mostr proportional-odds solver requires at least 2 distinct outcome levels.");
   }
   if (p > 0 && x.nrow() != n) {
     cpp11::stop("`x` and `y` must have the same number of rows.");
@@ -1665,9 +1665,8 @@ list cpp_orm_fit(
   prepare_work_matrix(!start_unscaled);
   if (!start_unscaled && !penalized && p > 0) {
     // Reject constant / zero-variance columns (e.g. a dropped factor level in
-    // a bootstrap resample) so `mostm_fast_orm()` falls back to `rms::orm()`,
-    // matching `rms::orm()`'s singular-matrix failure instead of leaving a
-    // stale warm-start coefficient via ridge damping.
+    // a bootstrap resample) so the fit reports a singular-matrix failure
+    // instead of leaving a stale warm-start coefficient via ridge damping.
     for (int j = 0; j < p; ++j) {
       if (sd[j] == 0.0) {
         return make_fail("design matrix has a constant or zero-variance column", 0);

@@ -3162,12 +3162,12 @@ bool solve_single_draw(
 
 } // namespace
 
-// Batched multi-draw ORM bootstrap & FWB refit kernel.
+// Batched multi-draw mostr proportional-odds bootstrap & FWB refit kernel.
 // Strict zero-oversubscription: runs strictly single-threaded (zero OpenMP
 // calls) whenever `n_threads <= 1`; parallelizes across B draws with OpenMP
 // only when explicitly requested with `n_threads > 1`.
 [[cpp11::register]]
-list cpp_orm_bootstrap_batch(
+list cpp_mostr_bootstrap_batch(
     doubles_matrix<> x,
     integers y,
     int K,
@@ -3211,7 +3211,7 @@ list cpp_orm_bootstrap_batch(
   const int nv = M + p;
   const int n_boot = pat_weights.ncol();
 
-  if (K < 2 || M < 1) cpp11::stop("ORM requires at least 2 distinct outcome levels.");
+  if (K < 2 || M < 1) cpp11::stop("The mostr proportional-odds solver requires at least 2 distinct outcome levels.");
   if (p > 0 && x.nrow() != n_in) cpp11::stop("`x` and `y` must have the same number of rows.");
   if (pat_weights.nrow() != n_pat) cpp11::stop("`pat_weights` nrow must equal `n_pat`.");
   if (static_cast<int>(coef_init.size()) != nv) cpp11::stop("`coef_init` must have length (K - 1) + p.");
