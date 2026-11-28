@@ -61,10 +61,13 @@ make_test_data <- function(
 
   data <- prepare_markov_data(raw_data, absorb = 6)
 
-  # Generate manual spline basis
-  # We use rcs() to get the basis, then extract columns
-  time_spl_m <- rms::rcs(data$time, 3)
-  knots <- attr(time_spl_m, "parms")
+  # Generate manual spline basis (uses rms::rcs when rms is installed, else
+  # splines::ns so callers that do not need rms run cleanly without it).
+  time_spl_m <- if (requireNamespace("rms", quietly = TRUE)) {
+    rms::rcs(data$time, 3)
+  } else {
+    splines::ns(data$time, df = 2)
+  }
   data$time_lin <- as.vector(time_spl_m[, 1])
   data$time_nlin_1 <- as.vector(time_spl_m[, 2])
 

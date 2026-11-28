@@ -106,8 +106,8 @@ test_that("predictions use the fit's time column", {
 })
 
 test_that("the prediction functions refuse the settings that the fit records", {
-  first <- grid_fit(grid_cell("orm"))
-  profiles <- grid_profiles(grid_cell("orm"))
+  first <- grid_fit(grid_cell("mostr"))
+  profiles <- grid_profiles(grid_cell("mostr"))
   expect_snapshot(error = TRUE, {
     sops(first, times = 1:4, p2_var = "ypprev")
     avg_sops(first, times = 1:4, p_var = "yprev")
@@ -194,7 +194,7 @@ test_that("the prediction functions refuse the settings that the fit records", {
 
 test_that("diagnostic plots refuse a setting that contradicts the fit", {
   second <- settings_second_order_fit()
-  first <- grid_fit(grid_cell("orm"))
+  first <- grid_fit(grid_cell("mostr"))
   day <- settings_day_fit()
   expect_snapshot(error = TRUE, {
     plot_transitions(second, times = 1:4, p2_var = "yprev")
@@ -243,10 +243,10 @@ test_that("`mostm()` records `absorb` and `gap_var`, and the predictions use the
   expect_identical(settings$absorb, 4)
   expect_null(settings$gap_var)
   expect_contains(settings$from_fit, c("absorb", "gap_var"))
-  gap_fit <- grid_fit(grid_cell("orm", visit = "gap"))
+  gap_fit <- grid_fit(grid_cell("mostr", visit = "gap"))
   expect_identical(markov_model_settings(gap_fit)$gap_var, "gap")
 
-  result <- sops(fit, newdata = grid_profiles(grid_cell("orm")), times = 1:4)
+  result <- sops(fit, newdata = grid_profiles(grid_cell("mostr")), times = 1:4)
   expect_identical(markov_result_settings(result)$absorb, 4)
   # State 4 keeps its probability: a patient who reaches it stays there.
   expect_lt(grid_largest_fall(result, grid_n_states, "rowid", 1:4), 1e-12)

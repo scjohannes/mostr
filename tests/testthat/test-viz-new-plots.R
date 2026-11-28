@@ -964,11 +964,12 @@ test_that("model correlations match exact trajectories for both Markov orders", 
   }
 })
 
-test_that("plot_lp_difference() on a real fit leaves out the absorbing state, for vglm as for orm", {
+test_that("plot_lp_difference() on a real fit leaves out the absorbing state, for vglm as for mostr and orm", {
   # The absorbing state never appears as a previous state in the fitted data,
   # so the default previous states leave it out whether or not the fit
   # records it as absorbing.
-  for (engine in c("orm", "vglm")) {
+  engines <- c("mostr", "vglm", if (requireNamespace("rms", quietly = TRUE)) "orm")
+  for (engine in engines) {
     cell <- grid_cell(engine)
     fit <- grid_fit(cell)
     unrecorded <- markov_set_settings(

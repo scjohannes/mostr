@@ -43,7 +43,8 @@ vglm_factor_fits <- function(factor_time = FALSE) {
   }
   vglm_factor_cache[[key]] <- list(
     data = data,
-    orm = fit("orm"),
+    mostr = fit("mostr"),
+    orm = if (requireNamespace("rms", quietly = TRUE)) fit("orm") else NULL,
     vglm = fit("vglm")
   )
   vglm_factor_cache[[key]]
@@ -72,14 +73,23 @@ test_that("vglm predictions accept numeric values of factor predictors", {
     variables = list(txf = c(0, 1)),
     times = 1:3
   )
-  from_orm <- avg_sops(
-    fits$orm,
+  from_mostr <- avg_sops(
+    fits$mostr,
     newdata = newdata,
     variables = list(txf = c(0, 1)),
     times = 1:3
   )
   expect_equal(as_number$estimate, as_factor$estimate)
-  expect_equal(as_number$estimate, from_orm$estimate, tolerance = 1e-6)
+  expect_equal(as_number$estimate, from_mostr$estimate, tolerance = 1e-6)
+  if (!is.null(fits$orm)) {
+    from_orm <- avg_sops(
+      fits$orm,
+      newdata = newdata,
+      variables = list(txf = c(0, 1)),
+      times = 1:3
+    )
+    expect_equal(as_number$estimate, from_orm$estimate, tolerance = 1e-6)
+  }
 
   numeric_rows <- transform(newdata, yprev = c(1, 2, 2, 1), txf = c(0, 0, 1, 1))
   expect_equal(
@@ -102,7 +112,10 @@ test_that("plot_transitions() takes numeric previous states for a vglm fit", {
 
   as_number <- tiles(fits$vglm, c(1, 2))
   expect_equal(as_number, tiles(fits$vglm, factor(c(1, 2))))
-  expect_equal(as_number, tiles(fits$orm, c(1, 2)), tolerance = 1e-6)
+  expect_equal(as_number, tiles(fits$mostr, c(1, 2)), tolerance = 1e-6)
+  if (!is.null(fits$orm)) {
+    expect_equal(as_number, tiles(fits$orm, c(1, 2)), tolerance = 1e-6)
+  }
 })
 
 test_that("vglm predictions accept numeric or character values of factor time", {
@@ -128,10 +141,17 @@ test_that("vglm predictions accept numeric or character values of factor time", 
     reference
   )
   expect_equal(
-    sops(fits$orm, newdata = rows(1), times = 1:3)$estimate,
+    sops(fits$mostr, newdata = rows(1), times = 1:3)$estimate,
     reference,
     tolerance = 1e-6
   )
+  if (!is.null(fits$orm)) {
+    expect_equal(
+      sops(fits$orm, newdata = rows(1), times = 1:3)$estimate,
+      reference,
+      tolerance = 1e-6
+    )
+  }
 })
 
 test_that("vglm predictions refuse values outside the fitted levels", {
