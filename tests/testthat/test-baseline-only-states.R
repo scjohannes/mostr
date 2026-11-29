@@ -4,10 +4,10 @@
 # patients, and give it probability 0 at every visit (issue #50).
 
 baseline_only_case <- local({
-  case <- NULL
-  function() {
-    if (!is.null(case)) {
-      return(case)
+  cases <- list()
+  function(engine = "mostr") {
+    if (!is.null(cases[[engine]])) {
+      return(cases[[engine]])
     }
     visit_days <- c(3, 7, 14, 28)
     trajectories <- sim_markov(
@@ -32,15 +32,16 @@ baseline_only_case <- local({
       id_var = "id",
       time_var = "visit",
       first_followup_time = "1",
-      absorb = "8"
+      absorb = "8",
+      engine = engine
     )
     start <- as.character(model_data$yprev[model_data$visit == "1"])
-    case <<- list(
+    cases[[engine]] <<- list(
       fit = fit,
       time_map = c("1" = 3, "2" = 7, "3" = 14, "4" = 28),
       share = table(factor(start, levels = as.character(1:8))) / length(start)
     )
-    case
+    cases[[engine]]
   }
 })
 
@@ -149,7 +150,8 @@ test_that("average time in states counts the time in a starting state that is no
 
 test_that("delta inference works for real-time totals with a starting state that is not fitted", {
   skip_on_cran() # Slow; the tests above check #50 on CRAN.
-  case <- baseline_only_case()
+  skip_if_not_installed("VGAM")
+  case <- baseline_only_case(engine = "vglm")
   totals <- avg_state_time(case$fit, times = factor(1:4), time_map = case$time_map)
   delta <- inferences(totals, method = "delta")
   expect_equal(delta$estimate, totals$estimate)

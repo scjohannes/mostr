@@ -638,6 +638,7 @@ describe("avg_sops() and inferences() pipeline", {
     model <- mostm(
       ordered(y) ~ time + tx + yprev,
       data = data,
+      engine = "orm",
       id_var = "id",
       absorb = 6
     )

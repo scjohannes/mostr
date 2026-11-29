@@ -96,6 +96,7 @@ articles:
       the outcome has many levels.
     contents:
       - articles/full-po-sops
+      - articles/splines-and-non-proportional-odds
       - articles/partial-po-vglm-sops
       - articles/second-order-orm-sops
       - articles/many-levels-previous-state-spline

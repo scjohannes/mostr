@@ -12,12 +12,22 @@
 #' The model is a cumulative logit (proportional odds) model. `engine`
 #' chooses how it is fitted:
 #'
-#' * `"mostr"` (the default) uses `mostr`'s built-in proportional-odds
-#'   cumulative logit engine, implemented in compiled C++ with standard base R
-#'   formula handling (`stats::model.frame()` and `stats::model.matrix()`). It
-#'   requires no external modeling packages and natively supports base R basis
-#'   functions such as `splines::ns()`, `splines::bs()`, `stats::poly()`, and
-#'   inline `factor()` terms.
+#' * `"mostr"` (the default) uses `mostr`'s built-in cumulative logit engine,
+#'   implemented in compiled C++ with standard base R formula handling
+#'   (`stats::model.frame()` and `stats::model.matrix()`). It requires no
+#'   external modeling packages and supports:
+#'   - standard base R basis functions (`splines::ns()`, `splines::bs()`,
+#'     `stats::poly()`, inline `factor()`),
+#'   - self-tuning penalized cubic splines `s(x)` (and smooth interactions such
+#'     as `tx * s(time)`) directly inside `formula`, and
+#'   - guaranteed non-crossing partial proportional odds via `non_po = ~ ...`,
+#'     which parameterizes adjacent threshold spacings on the log scale so
+#'     thresholds can never cross and predicted state probabilities can never
+#'     be negative (see "Penalized splines and non-proportional odds" below and
+#'     [the splines and non-proportional-odds article](https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html)).
+#'   For confidence intervals on `"mostr"` fits, use `inferences()` with
+#'   `method = "mvn"`, `"bootstrap"`, or `"fwb"` (analytical `method = "delta"`
+#'   is available only for `"orm"` and `"vglm"` fits).
 #' * `"orm"` fits by maximum likelihood with [rms::orm()]. This engine needs
 #'   the rms package.
 #' * `"vglm"` fits by maximum likelihood with [VGAM::vglm()]. Use it for a
@@ -97,8 +107,13 @@
 #'   engine is an error that names the engine it belongs to.
 #'   * `"mostr"`: native solver and regularization arguments: `maxit`, `eps`,
 #'     `gradtol`, `abstol`, `minstepsize`, `maxetastep`, `scale`, `initial`,
-#'     `penalty`, `penalty.matrix`, `var.penalty`, `normwt`, `na.action`, and
-#'     `linear.predictors`.
+#'     `penalty`, `penalty.matrix`, `var.penalty`, `normwt`, `na.action`,
+#'     `linear.predictors`, plus penalized spline / `non_po` controls
+#'     `non_po_sp` (optional fixed smoothing parameter for bare `non_po` terms),
+#'     `quasi_reml` (logical, default `TRUE`, applies patient-clustered
+#'     dispersion protection when selecting smoothing parameters),
+#'     `unconditional_vcov` (logical, default `TRUE`, adds smoothing-parameter
+#'     selection uncertainty to `vcov(fit)`), `max_outer`, and `reml_tol`.
 #'   * `"orm"`: arguments of [rms::orm()] and [rms::orm.fit()], such as
 #'     `penalty`, `maxit`, or `na.action`.
 #'   * `"vglm"`: arguments of [VGAM::vglm()], such as `family`, `constraints`,
@@ -128,6 +143,12 @@
 #'   `y.arg` for VGAM) are not accepted.
 #' @param engine The fitting engine: `"mostr"` (the default), `"orm"`,
 #'   `"vglm"`, or `"blrm"`. See the description above.
+#' @param non_po Optional one-sided formula specifying predictors whose effects
+#'   may vary across the thresholds between ordinal states (partial
+#'   proportional odds), available for `engine = "mostr"` only. For example,
+#'   `non_po = ~ tx`, `non_po = ~ tx + time`, or `non_po = ~ tx + s(time)`.
+#'   Every variable in `non_po` must also appear on the right-hand side of
+#'   `formula`. See "Penalized splines and non-proportional odds" below.
 #' @param id_var Name of the column in `data` that identifies patients, for
 #'   example `"id"`. It is required, because the rows of one patient belong
 #'   together: `mostm()` uses it to store each patient's starting row for
@@ -270,6 +291,58 @@
 #' row keeps its weight, so bootstrap refits resample rows together with their
 #' weights.
 #'
+#' ## Penalized splines and non-proportional odds (`engine = "mostr"`)
+#'
+#' With `engine = "mostr"`, you can include self-tuning penalized natural cubic
+#' splines `s(x, k = NULL, sp = NULL)` directly in `formula` without attaching
+#' any external package (`s()` is parsed as a formula special and is not
+#' exported, so it never masks `mgcv::s()` or `brms::s()`):
+#'
+#' * `x` must be numeric with at least 3 distinct values (binary and categorical
+#'   predictors belong directly in the formula without `s()`).
+#' * `k` sets the maximum basis size (default `min(10, n_unique)`): one
+#'   unpenalized linear term plus `k - 2` penalized curved modes that shrink
+#'   toward a straight line when the relationship is linear.
+#' * Smooth interactions such as `tx * s(time)` keep main effects of `tx` and
+#'   linear `time` unpenalized while shrinking the entire interaction deviation
+#'   (both linear and curved parts) toward zero when treatment does not vary
+#'   over time.
+#' * `sp = NULL` (the default) selects smoothing parameters automatically by
+#'   Laplace-REML with patient-clustered dispersion protection (`quasi_reml`);
+#'   pass a non-negative number to fix `sp`.
+#'
+#' To relax proportional odds without risking crossed thresholds or negative
+#' state probabilities, pass a one-sided formula to `non_po`. With \eqn{K}
+#' observed states (\eqn{M = K - 1} thresholds and \eqn{G = K - 2} adjacent
+#' spacings), the model anchors a middle threshold with the location linear
+#' predictor and models the \eqn{G} adjacent spacings on the log scale,
+#' \eqn{\Delta_{i,g} = \exp(u_{i,g}) > 0}, so the thresholds always remain
+#' strictly ordered. Each term in `non_po` is penalized toward zero (pure
+#' proportional odds):
+#'
+#' * Bare terms such as `non_po = ~ tx` or `non_po = ~ tx + time` use up to
+#'   `min(G, 10)` basis functions across state spacings (`I_G` when
+#'   \eqn{G \le 10}, recovering both smooth trends and sharp 1- or 2-threshold
+#'   steps, and a smooth low-rank basis when \eqn{G > 10}).
+#' * `s(tx, k = 5)` on a binary or categorical variable inside `non_po` sets
+#'   the maximum state-axis basis size to `min(G, k)` (`k = 1` gives an exact
+#'   1-df location-scale tilt).
+#' * `s(time)` on a continuous variable inside `non_po` fits a 2D
+#'   `(time x state)` surface with default `k = c(min(n_unique - 1, 5), min(G, 5))`.
+#'   Pass a single integer `s(time, k = 6)` to cap both axes, or a length-2
+#'   vector `s(time, k = c(8, 4))` to control `(k_var, k_state)` separately
+#'   (`s(time, k = c(1, 3))` is linear in `time` with up to 3 basis functions
+#'   across states).
+#' * Optional `sp` inside `s(...)` (or `non_po_sp` in `...`) fixes smoothing
+#'   parameters for confirmatory analyses; leaving them `NULL` uses automatic
+#'   quasi-REML selection.
+#'
+#' When `formula` contains no `s()` and `non_po` is `NULL`, `engine = "mostr"`
+#' runs its standard unpenalized proportional-odds solver with zero extra
+#' overhead. See
+#' [the splines and non-proportional-odds article](https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html)
+#' for worked examples.
+#'
 #' ## Standard errors
 #'
 #' For the `"mostr"`, `"orm"`, and `"vglm"` engines, the covariance matrix of
@@ -277,11 +350,14 @@
 #' when the transitions of one patient are correlated. It comes from a sandwich
 #' estimator that adds up the contributions of each patient, as identified by
 #' `id_var` (cluster-robust standard errors); `type` and `cadjust` set its
-#' small-sample corrections. These standard errors are used by
-#' `inferences(method = "delta")` with conditional variance and by
-#' `inferences(method = "mvn")`. Unconditional variance also accounts for which
-#' patients were sampled; see [inferences()]. For the `"blrm"` engine,
-#' uncertainty comes from the posterior draws.
+#' small-sample corrections. For `"mostr"` fits with `s()` or `non_po`,
+#' `vcov(fit)` combines the cluster-robust sandwich with the Bayesian smoothing
+#' covariance and adds smoothing-parameter selection uncertainty when
+#' `unconditional_vcov = TRUE`. These standard errors are used by
+#' `inferences(method = "mvn")` (and by `inferences(method = "delta")` on
+#' `"orm"` and `"vglm"` fits). Unconditional variance for `"orm"` and `"vglm"`
+#' fits also accounts for which patients were sampled; see [inferences()]. For
+#' the `"blrm"` engine, uncertainty comes from the posterior draws.
 #'
 #' `mostm()` stops when this covariance cannot be computed, for example when
 #' the fitting algorithm has not converged or some coefficients grow without
@@ -422,6 +498,7 @@ mostm <- function(
   data,
   ...,
   engine = c("mostr", "orm", "vglm", "blrm"),
+  non_po = NULL,
   id_var,
   time_var = "time",
   p_var = "yprev",
@@ -508,6 +585,7 @@ mostm <- function(
   }
   mostm_check_random_effects(formula, engine)
   mostm_check_strata(formula, engine)
+  mostm_check_smooth_and_nonpo(formula, non_po, engine)
 
   if (missing(id_var) || is.null(id_var)) {
     stop_missing_mostm_id_var()
@@ -605,9 +683,21 @@ mostm <- function(
       character()
     }
   )
+  use_mostr_nonpo <- engine == "mostr" &&
+    (!is.null(non_po) || formula_has_smooth_special(formula))
   fitted <- switch(
     engine,
-    mostr = mostm_fit_mostr(setup, ..., coefficients_only = coefficients_only),
+    mostr = if (use_mostr_nonpo) {
+      mostm_fit_mostr_nonpo(
+        setup,
+        non_po = non_po,
+        id_var = id_var,
+        ...,
+        coefficients_only = coefficients_only
+      )
+    } else {
+      mostm_fit_mostr(setup, ..., coefficients_only = coefficients_only)
+    },
     orm = mostm_fit_orm(setup, ...),
     vglm = mostm_fit_vglm(setup, ...),
     blrm = mostm_fit_blrm(setup, ...)
@@ -823,7 +913,12 @@ mostm_engine_args <- function(engine) {
       "var.penalty",
       "normwt",
       "na.action",
-      "linear.predictors"
+      "linear.predictors",
+      "non_po_sp",
+      "quasi_reml",
+      "unconditional_vcov",
+      "max_outer",
+      "reml_tol"
     ),
     orm = if (requireNamespace("rms", quietly = TRUE)) {
       c(names(formals(rms::orm)), names(formals(rms::orm.fit)))
@@ -1219,9 +1314,7 @@ mostm_check_strata <- function(formula, engine) {
   ppo_engines <- switch(
     engine,
     mostr = paste0(
-      "use `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = ",
-      "TRUE, parallel = FALSE ~ ", variable, ")` or `engine = \"blrm\"` with ",
-      "`ppo = ~", variable, "`."
+      "use `non_po = ~ ", variable, "`."
     ),
     orm = paste0(
       "use `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = ",

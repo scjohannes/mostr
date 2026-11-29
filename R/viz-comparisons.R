@@ -54,14 +54,14 @@
 #' )
 #'
 #' # Effect of treatment on the probability of being outside hospital and of
-#' # death on each day, with delta-method confidence bands
+#' # death on each day, with simulation confidence bands
 #' daily <- avg_comparisons(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
 #'   state_sets = list(home = c("1", "2"), dead = "8"),
 #'   times = 1:14
 #' )
-#' plot_comparisons(inferences(daily, method = "delta"))
+#' plot_comparisons(inferences(daily, method = "mvn", n_draws = 50, seed = 1))
 #'
 #' # Effect on the expected days in each group of states over days 1 to 14
 #' days <- avg_comparisons(
@@ -71,7 +71,7 @@
 #'   state_sets = list(home = c("1", "2"), hospital = as.character(3:7)),
 #'   times = 1:14
 #' )
-#' plot_comparisons(inferences(days, method = "delta"))
+#' plot_comparisons(inferences(days, method = "mvn", n_draws = 50, seed = 1))
 #'
 #' @importFrom ggplot2 geom_errorbar geom_hline geom_point
 #' @export

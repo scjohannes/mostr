@@ -147,9 +147,10 @@ grid_consistency_cells <- function() {
 }
 
 # Analytical (delta) inference supports first-order, full proportional-odds
-# fits. Unconditional variance also needs a fit without case weights.
+# `orm` and `vglm` fits (not `engine = "mostr"`). Unconditional variance also
+# needs a fit without case weights.
 grid_has_delta <- function(cell) {
-  cell$order == 1L && cell$odds == "full"
+  cell$engine %in% c("orm", "vglm") && cell$order == 1L && cell$odds == "full"
 }
 
 grid_has_unconditional <- function(cell) {

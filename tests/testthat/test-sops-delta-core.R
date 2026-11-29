@@ -35,6 +35,7 @@ delta_vglm_case <- local({
 delta_orm_case <- local({
   value <- NULL
   function() {
+    skip_if_not_installed("rms")
     if (is.null(value)) {
       data <- make_test_data(
         n_patients = 100,
@@ -44,6 +45,7 @@ delta_orm_case <- local({
       model <- suppressWarnings(mostm(
         y ~ time + tx + yprev,
         data = data,
+        engine = "orm",
         id_var = "id",
         absorb = 6
       ))

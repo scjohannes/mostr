@@ -51,6 +51,14 @@ get_effective_coefs <- function(model, beta = NULL) {
     return(get_effective_coefs_vglm(model, beta = beta))
   }
 
+  if (mostr_is_nonpo_fit(model)) {
+    mostr_abort(
+      "`get_effective_coefs()` applies to linear-threshold models (`mostr_fit` ",
+      "without `s()`/`non_po`, `orm`, and `vglm`). Penalized / non-PO ",
+      "`mostr_fit` models use a nonlinear log-spacing threshold parameterization; ",
+      "use `coef(model)` and `predict(model, type = \"lp\")`."
+    )
+  }
   if (inherits(model, c("mostr_fit", "orm"))) {
     return(get_effective_coefs_orm(model, beta = beta))
   }

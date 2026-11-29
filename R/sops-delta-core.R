@@ -60,6 +60,17 @@ delta_assert_bytes <- function(
   invisible(bytes)
 }
 
+stop_delta_mostr_unsupported <- function() {
+  mostr_abort(
+    "Analytical delta-method confidence intervals (`method = \"delta\"`) are ",
+    "not supported for `engine = \"mostr\"`. Use `method = \"mvn\"`, ",
+    "`method = \"bootstrap\"`, or `method = \"fwb\"`, or refit with ",
+    "`engine = \"orm\"` or `engine = \"vglm\"` for analytical confidence ",
+    "intervals.",
+    class = "mostr_delta_unsupported_engine"
+  )
+}
+
 sop_delta_backend_model <- function(model) {
   if (inherits(model, "robcov_vglm")) {
     if (is.null(model$vglm_fit) || !inherits(model$vglm_fit, "vglm")) {
@@ -163,7 +174,9 @@ get_effective_coef_map <- function(model) {
       paste0("eta", seq_len(M)),
       names(constraints)
     )
-  } else if (inherits(backend, c("mostr_fit", "orm"))) {
+  } else if (inherits(backend, "mostr_fit")) {
+    stop_delta_mostr_unsupported()
+  } else if (inherits(backend, "orm")) {
     M <- backend$non.slopes
     if (
       length(M) != 1L ||
@@ -203,7 +216,7 @@ get_effective_coef_map <- function(model) {
     )
   } else {
     mostr_abort(
-      "Analytical SOP inference supports only `mostr_fit`, `vglm`, `robcov_vglm`, and `orm` models."
+      "Analytical SOP inference supports only `vglm`, `robcov_vglm`, and `orm` models."
     )
   }
 
@@ -266,9 +279,12 @@ sop_delta_validate_plan <- function(plan, model, map, coef) {
   }
 
   backend <- sop_delta_backend_model(model)
-  if (!inherits(backend, c("mostr_fit", "vglm", "orm")) || inherits(backend, "blrm")) {
+  if (inherits(backend, "mostr_fit")) {
+    stop_delta_mostr_unsupported()
+  }
+  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, "blrm")) {
     mostr_abort(
-      "Analytical SOP inference supports only frequentist `mostr_fit`, `vglm`, and `orm` models."
+      "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
     )
   }
   if (!identical(class(backend)[1L], plan$model_class)) {

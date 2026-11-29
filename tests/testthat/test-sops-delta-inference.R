@@ -95,6 +95,7 @@ delta_public_orm_case <- local({
       model <- suppressWarnings(mostm(
         y ~ time + tx + yprev,
         data = data,
+        engine = "orm",
         id_var = "id",
         absorb = 6
       ))

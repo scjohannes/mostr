@@ -6,8 +6,9 @@
 #' analytical delta, simulation-based, or bootstrap methods. The default is
 #' multivariate-normal coefficient simulation. Objects produced from
 #' `rmsb::blrm()` models already contain posterior uncertainty, so non-delta
-#' calls return them unchanged. `method = "delta"` is frequentist-only and
-#' errors for `blrm` objects.
+#' calls return them unchanged. `method = "delta"` is supported only for
+#' frequentist `"orm"` and `"vglm"` fits and errors for `"mostr"` and `"blrm"`
+#' objects.
 #'
 #' @param x A result with one row per profile, from [sops()] (`markov_sops`),
 #'   [state_time()] (`markov_state_time`), or [comparisons()]
@@ -20,7 +21,9 @@
 #' @param method Character. Inference method:
 #'   \itemize{
 #'     \item `"mvn"`: Multivariate-normal coefficient draws.
-#'     \item `"delta"`: Deterministic analytical delta-method inference.
+#'     \item `"delta"`: Deterministic analytical delta-method inference (for
+#'       `"orm"` and `"vglm"` full proportional-odds fits only; use `"mvn"`,
+#'       `"bootstrap"`, or `"fwb"` for `engine = "mostr"`).
 #'     \item `"bootstrap"`: Ordinary patient-level refit bootstrap.
 #'     \item `"fwb"`: Fractional weighted refits using fixed exponential
 #'       patient weights.
@@ -215,7 +218,9 @@
 #' Patient-cluster robustness protects variance estimation against
 #' within-patient score correlation; it does not remove bias from a misspecified
 #' transition model, informative observation process, or Markov assumption.
-#' `blrm` models are not supported by the analytical method.
+#' `mostr_fit` (`engine = "mostr"`) and `blrm` models are not supported by the
+#' analytical delta method; use `method = "mvn"`, `"bootstrap"`, or `"fwb"` for
+#' `engine = "mostr"`.
 #'
 #' ## Simulation Method
 #'
@@ -245,7 +250,12 @@
 #' points) that [mostm()] stored on the fitted model.
 #' These are the rows used for fitting, after any `subset`, together with their
 #' fitting weights, so every refit uses the same data rules as the original
-#' fit. Models not fitted with [mostm()] cannot be
+#' fit. For `engine = "mostr"` models fitted with `s()` or `non_po`, bootstrap
+#' and FWB refits keep the fitted spline/state basis and hold REML smoothing
+#' parameters fixed at their full-sample estimates by default for speed and
+#' coefficient alignment across draws; set
+#' `options(mostr.bootstrap_refit_sp = TRUE)` to re-estimate smoothing
+#' parameters inside every resample. Models not fitted with [mostm()] cannot be
 #' used for refit bootstraps. The prediction rows are separate: supplying
 #' `newdata` to `sops()` or `avg_sops()` changes which patient profiles are
 #' predicted, not which data are refitted.
@@ -416,15 +426,6 @@
 #'   times = 1:14
 #' )
 #'
-#' # Delta method with unconditional variance (the default for averages):
-#' # accounts for the estimated coefficients and for which patients were
-#' # sampled
-#' inferences(days_home, method = "delta")
-#'
-#' # Conditional variance treats the patients' starting states and
-#' # treatments as given, so its interval is usually narrower
-#' inferences(days_home, method = "delta", vcov = "conditional")
-#'
 #' # 20 draws of the coefficients from their multivariate normal
 #' # distribution; use 1000 or more in an analysis
 #' inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
@@ -433,6 +434,26 @@
 #' # Fractional weighted bootstrap: refits the model 10 times with random
 #' # weights for the patients
 #' inferences(days_home, method = "fwb", n_draws = 10, seed = 1)
+#'
+#' # Analytical delta method (supported for engine = "orm" and "vglm")
+#' if (requireNamespace("VGAM", quietly = TRUE)) {
+#'   fit_vglm <- mostm(
+#'     ordered(y) ~ yprev + splines::ns(time, 3) + tx,
+#'     data = model_data,
+#'     id_var = "id",
+#'     absorb = "8",
+#'     engine = "vglm"
+#'   )
+#'   days_home_vglm <- avg_comparisons(
+#'     fit_vglm,
+#'     variables = list(tx = c(0, 1)),
+#'     estimand = "time_in_state",
+#'     state_sets = list(home = c("1", "2")),
+#'     times = 1:14
+#'   )
+#'   inferences(days_home_vglm, method = "delta")
+#'   inferences(days_home_vglm, method = "delta", vcov = "conditional")
+#' }
 #' }
 #'
 #' @seealso [get_draws()] to extract individual draws from any inference method
@@ -949,7 +970,11 @@ inferences_simulation <- function(
   }
 
   execution_plan <- NULL
-  if (inherits(model_chk, c("mostr_fit", "vglm", "orm")) && !inherits(model_chk, "blrm")) {
+  if (
+    inherits(model_chk, c("mostr_fit", "vglm", "orm")) &&
+      !inherits(model_chk, "blrm") &&
+      !mostr_is_nonpo_fit(model_chk)
+  ) {
     execution_plan <- tryCatch(
       compile_sop_execution_plan(
         model = model_chk,

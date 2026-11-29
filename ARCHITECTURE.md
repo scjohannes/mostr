@@ -283,7 +283,8 @@ flowchart TD
   blrm list loads rmsb and rstan, which would slow every orm or vglm fit and
   bootstrap refit.
 - `mostm_fit_mostr()` (`R/mostr-fit.R`) implements the native zero-`rms`
-  `"mostr"` engine, returning an S3 `"mostr_fit"` object built on pure base R
+  `"mostr"` engine for pure proportional-odds formulas without `s()` or
+  `non_po`, returning an S3 `"mostr_fit"` object built on pure base R
   `stats::model.frame()`, `stats::model.matrix()`, `stats::terms()` (preserving
   `predvars`, `xlevels`, `contrasts`, `assign`, `na.action`), native response
   recoding (`mostr_recode_y()`), native `robcov_mostr()`, and exported S3
@@ -301,6 +302,25 @@ flowchart TD
   `"mostr_fit"` refits in a single C++ call with exact in-place
   `splines::ns(x, df)` (`basis_type = 1L`) and `rms::rcs()` (`basis_type = 0L`)
   knot/basis recomputation.
+- When `engine = "mostr"` receives penalized smooth terms `s(...)` in `formula`
+  or a one-sided `non_po = ~ ...` formula, `mostm()` dispatches to
+  `mostm_fit_mostr_nonpo()` (`R/mostr-splines-nonpo.R`, `is_nonpo = TRUE`).
+  `s()` is parsed purely from the formula AST without exporting an `s()`
+  function, builds orthogonalized natural cubic spline bases (unpenalized
+  linear + unit-variance curved modes with exact integrated squared
+  second-derivative identity penalty `I`; smooth interactions penalize both
+  linear and curved deviations toward `0`), constructs state-axis bases $B_t$
+  ($I_G$, $\mathbf{1}_G$, cubic B-spline, or smoothest eigenfunctions) with
+  normalized ridge + 1st-difference penalties, and calls `cpp_mostr_nonpo_fit()`
+  (`src/mostr_nonpo.cpp`) for damped Newton + Laplace quasi-REML smoothing
+  selection and Wood (2016) unconditional covariance. Downstream SOPs, MVN, and
+  batched bootstrap/FWB dispatch through `compile_sop_nonpo_plan()`,
+  `cpp_run_sop_nonpo_batch()` (`src/sops_fast.cpp`), and
+  `cpp_mostr_nonpo_bootstrap_batch()` (`src/mostr_nonpo.cpp`), with exact
+  `options(mostr.fast_path = FALSE)` pure-R parity. Analytical
+  `method = "delta"` is refused for `engine = "mostr"`
+  (`stop_delta_mostr_unsupported()`, class `mostr_delta_unsupported_engine`)
+  while staying intact for `engine = "orm"` and `engine = "vglm"`.
 - `mostm_fit_orm()` delegates directly to pure `rms::orm()` (`Suggests`) with
   no hybrid interception. `mostm_fit_blrm()` calls `rmsb::blrm()` with
   `x = TRUE, y = TRUE` and rebuilds the fitting rows with

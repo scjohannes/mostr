@@ -46,7 +46,8 @@ cluster_alignment_na_data <- function() {
 
 test_that("delta inference refuses a cluster that does not group rows by patient", {
   skip_on_cran()
-  for (engine in grid_engines()) {
+  delta_engines <- Filter(function(e) grid_has_delta(grid_cell(e)), grid_engines())
+  for (engine in delta_engines) {
     fit <- cluster_alignment_fits(engine)
     fitted <- markov_model_data(fit)
     base <- avg_sops(fit, times = 1:4)

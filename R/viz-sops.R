@@ -79,10 +79,12 @@
 #' plot_sops(trajectories, geom = "bar")
 #'
 #' # Probabilities from the model, with all patients under control and then
-#' # all under treatment, and confidence bands from the delta method
+#' # all under treatment, and simulation confidence bands
 #' sops_by_arm <- inferences(
 #'   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
-#'   method = "delta"
+#'   method = "mvn",
+#'   n_draws = 50,
+#'   seed = 1
 #' )
 #' plot_sops(sops_by_arm)
 #'

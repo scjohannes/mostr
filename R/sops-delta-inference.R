@@ -62,6 +62,9 @@ stop_individual_conditional_only <- function(object) {
 }
 
 delta_resolve_vcov <- function(object, vcov) {
+  if (!is.null(attr(object, "model")) && inherits(attr(object, "model"), "mostr_fit")) {
+    stop_delta_mostr_unsupported()
+  }
   individual <- !is.null(delta_individual_subject(object))
   choice <- if (is.null(vcov)) {
     if (individual) "conditional" else "unconditional"
@@ -128,6 +131,10 @@ delta_validate_target <- function(object, target) {
 }
 
 delta_validate_sop_scope <- function(object, model, by) {
+  model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
+  if (inherits(model_plan, "mostr_fit")) {
+    stop_delta_mostr_unsupported()
+  }
   if (!is.null(by)) {
     mostr_abort(
       "Analytical delta inference with `by` is not yet supported."
@@ -139,10 +146,9 @@ delta_validate_sop_scope <- function(object, model, by) {
       "supported."
     )
   }
-  model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (!inherits(model_plan, c("mostr_fit", "orm", "vglm")) || inherits(model_plan, "blrm")) {
+  if (!inherits(model_plan, c("orm", "vglm")) || inherits(model_plan, "blrm")) {
     mostr_abort(
-      "Analytical delta inference currently supports frequentist `mostr_fit`, `orm`, ",
+      "Analytical delta inference currently supports frequentist `orm`, ",
       "`vglm`, and `robcov_vglm` models."
     )
   }

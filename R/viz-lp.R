@@ -311,6 +311,9 @@ markov_linear_predictor_matrix <- function(model, newdata) {
     return(plot_blrm_lp_median_matrix(model, newdata))
   }
   if (inherits(model, "mostr_fit")) {
+    if (mostr_is_nonpo_fit(model)) {
+      return(mostr_nonpo_predict_eta(model, newdata = newdata))
+    }
     gamma <- get_effective_coefs(model)
     x <- mostr_model_matrix(model, newdata, include_intercept = TRUE)
     x <- x[, colnames(gamma), drop = FALSE]

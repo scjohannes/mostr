@@ -24,15 +24,18 @@ build_weighted_case <- function(case) {
     engine = "vglm",
     weights = w
   )
-  orm_fit <- suppressWarnings(mostm(
-    y ~ time + tx + marker + yprev,
-    data = data,
-    first_followup_time = 1,
-    id_var = "id",
-    absorb = 3,
-    weights = w
-  ))
-  list(vglm = vglm_fit, orm = orm_fit)
+  orm_fit <- if (requireNamespace("rms", quietly = TRUE)) {
+    suppressWarnings(mostm(
+      y ~ time + tx + marker + yprev,
+      data = data,
+      engine = "orm",
+      first_followup_time = 1,
+      id_var = "id",
+      absorb = 3,
+      weights = w
+    ))
+  }
+  if (is.null(orm_fit)) list(vglm = vglm_fit) else list(vglm = vglm_fit, orm = orm_fit)
 }
 
 test_that("conditional variance still works for weighted fits", {

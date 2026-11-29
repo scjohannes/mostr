@@ -194,15 +194,15 @@
 #' patient_sops <- sops(fit, newdata = patients, times = 1:14)
 #' patient_sops[patient_sops$time == 14, ]
 #'
-#' # Each patient under control and under treatment, with confidence
-#' # intervals from the delta method
+#' # Each patient under control and under treatment, with multivariate normal
+#' # simulation confidence intervals
 #' sops_by_arm <- sops(
 #'   fit,
 #'   newdata = patients,
 #'   variables = list(tx = c(0, 1)),
 #'   times = 1:14
 #' )
-#' sops_by_arm <- inferences(sops_by_arm, method = "delta")
+#' sops_by_arm <- inferences(sops_by_arm, method = "mvn", n_draws = 50, seed = 1)
 #' sops_by_arm[sops_by_arm$time == 14 & sops_by_arm$state == "1", ]
 #'
 #' # SOPs of all fitted patients, averaged within each treatment arm; the same

@@ -281,9 +281,9 @@ fit <- mostm(
 )
 
 # Expected number of days in each state over days 1 to 14, averaged over
-# the fitted patients' own starting states and treatments, with confidence
-# intervals from the delta method
-inferences(avg_state_time(fit, times = 1:14), method = "delta")
+# the fitted patients' own starting states and treatments, with simulation
+# confidence intervals
+inferences(avg_state_time(fit, times = 1:14), method = "mvn", n_draws = 50, seed = 1)
 
 # Days outside hospital and days in hospital, with all patients under
 # control and then all under treatment
@@ -294,7 +294,7 @@ days_by_arm <- avg_state_time(
   times = 1:14,
   time_unit = "days"
 )
-inferences(days_by_arm, method = "delta")
+inferences(days_by_arm, method = "mvn", n_draws = 50, seed = 1)
 
 }
 \seealso{

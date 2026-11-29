@@ -117,8 +117,12 @@ test_that("mostr engine supports splines::bs(), stats::poly(), inline factor(), 
   expect_s3_class(fit_bases, "mostr_fit")
   s_bases <- avg_sops(fit_bases, variables = list(tx = c(0, 1)), times = 1:6)
   expect_true(all(is.finite(s_bases$estimate)))
-  d_bases <- inferences(s_bases, method = "delta")
-  expect_true(all(is.finite(d_bases$std.error) & d_bases$std.error >= 0))
+  expect_error(
+    inferences(s_bases, method = "delta"),
+    class = "mostr_delta_unsupported_engine"
+  )
+  m_bases <- inferences(s_bases, method = "mvn", n_draws = 12L, seed = 602L)
+  expect_true(all(is.finite(m_bases$std.error) & m_bases$std.error >= 0))
 
   # subset + zero weights + normwt + scale + penalty (scalar & matrix, simple & sandwich)
   md_w <- md
@@ -179,7 +183,7 @@ test_that("mostr engine supports splines::bs(), stats::poly(), inline factor(), 
   )
 })
 
-test_that("full mostr workflow (SOPs, comparisons, delta/mvn/fwb/bootstrap, plots) runs without rms", {
+test_that("full mostr workflow (SOPs, comparisons, mvn/fwb/bootstrap, plots) runs without rms and refuses delta", {
   skip_on_cran() # The pass depends on the seed.
 
   md <- make_mostr_engine_data(n_patients = 140L, times = 1:6, seed = 603L)
@@ -208,23 +212,41 @@ test_that("full mostr workflow (SOPs, comparisons, delta/mvn/fwb/bootstrap, plot
     times = 1:6
   )
 
-  d_uncond <- inferences(s_avg, method = "delta", vcov = "unconditional")
-  d_cond <- inferences(s_avg, method = "delta", vcov = "conditional")
+  expect_error(
+    inferences(s_avg, method = "delta", vcov = "unconditional"),
+    class = "mostr_delta_unsupported_engine"
+  )
+  expect_error(
+    inferences(s_avg, method = "delta", vcov = "conditional"),
+    class = "mostr_delta_unsupported_engine"
+  )
+  expect_error(
+    inferences(s_ind, method = "delta"),
+    class = "mostr_delta_unsupported_engine"
+  )
+  expect_error(
+    inferences(st_avg, method = "delta"),
+    class = "mostr_delta_unsupported_engine"
+  )
+  expect_error(
+    inferences(cmp_tis, method = "delta"),
+    class = "mostr_delta_unsupported_engine"
+  )
+  s_mvn <- inferences(s_avg, method = "mvn", n_draws = 15L, seed = 11L)
   m_mvn <- inferences(cmp_tb, method = "mvn", n_draws = 15L, seed = 11L)
   m_fwb <- inferences(cmp_tis, method = "fwb", n_draws = 6L, seed = 11L)
   m_boot <- inferences(s_avg, method = "bootstrap", n_draws = 6L, seed = 11L)
   bc <- withr::with_seed(11L, bootstrap_model_coefs(fit, n_draws = 6L, workers = 1L))
 
-  expect_true(all(is.finite(d_uncond$std.error)))
-  expect_true(all(is.finite(d_cond$std.error)))
+  expect_true(all(is.finite(s_mvn$std.error)))
   expect_true(all(is.finite(m_mvn$std.error)))
   expect_true(all(is.finite(m_fwb$std.error)))
   expect_true(all(is.finite(m_boot$std.error)))
   expect_identical(nrow(bc), 6L)
 
-  expect_s3_class(plot_sops(d_uncond), "ggplot")
+  expect_s3_class(plot_sops(s_mvn), "ggplot")
   expect_s3_class(plot_comparisons(m_fwb), "ggplot")
-  expect_s3_class(plot_time(inferences(st_avg, method = "delta")), "ggplot")
+  expect_s3_class(plot_time(inferences(st_avg, method = "mvn", n_draws = 12L, seed = 11L)), "ggplot")
   expect_s3_class(plot_transitions(fit, times = 1:3), "ggplot")
   expect_s3_class(plot_correlation(fit, times = 1:4), "ggplot")
   expect_s3_class(plot_variogram(fit, times = 1:4), "ggplot")

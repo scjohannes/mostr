@@ -190,6 +190,7 @@ delta_reference_fits <- local({
       orm_fit <- suppressWarnings(mostm(
         y ~ time + tx + yprev,
         data = data,
+        engine = "orm",
         id_var = "id",
         absorb = 6
       ))
@@ -331,6 +332,7 @@ test_that("factor-time delta plans match the independent reference", {
     orm = suppressWarnings(mostm(
       y ~ time + tx + yprev,
       data = data,
+      engine = "orm",
       id_var = "id",
       first_followup_time = "1"
     )),

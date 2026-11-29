@@ -184,7 +184,10 @@ bootstrap_model_coefs <- function(
   # support drops or a draw does not converge.
   n_threads <- mostr_resolve_threads(workers = workers)
   worker_parallel <- !is.null(workers) && workers > 1
-  mostr_ctx <- if (mostr_can_fast_bootstrap(model)) {
+  is_nonpo_fast <- mostr_can_fast_nonpo_bootstrap(model)
+  mostr_ctx <- if (is_nonpo_fast) {
+    mostr_nonpo_build_bootstrap_context(model, data, id_var)
+  } else if (mostr_can_fast_bootstrap(model)) {
     mostr_build_bootstrap_context(model, data, id_var)
   } else {
     NULL
@@ -250,12 +253,25 @@ bootstrap_model_coefs <- function(
       id_var = id_var,
       n_boot = n_draws
     )
-    batch <- mostr_bootstrap_refit_batch(
-      ctx = mostr_ctx,
-      method = "bootstrap",
-      pat_weights = boot_mat$pat_mult,
-      n_threads = n_threads
-    )
+    batch <- if (is_nonpo_fast) {
+      res_npo <- mostr_nonpo_bootstrap_refit_batch(
+        ctx = mostr_ctx,
+        method = "bootstrap",
+        pat_matrix = boot_mat$pat_mult,
+        n_threads = n_threads
+      )
+      list(
+        coef_mat = res_npo$theta_mat,
+        fallback = (res_npo$status != 0L) | !res_npo$converged
+      )
+    } else {
+      mostr_bootstrap_refit_batch(
+        ctx = mostr_ctx,
+        method = "bootstrap",
+        pat_weights = boot_mat$pat_mult,
+        n_threads = n_threads
+      )
+    }
 
     # Draws lacking the reference level of a factor previous-state column must
     # run through `analysis_fn` to set the affected coefficients to NA and emit
@@ -418,6 +434,56 @@ bootstrap_coef_positions <- function(fit, column) {
       positions[["(Intercept)"]],
       unlist(positions[model_columns], use.names = FALSE)
     ))
+  }
+
+  if (mostr_is_nonpo_fit(fit)) {
+    spec <- fit$nonpo_spec
+    pos <- c(1L, if (spec$G > 0L) 1L + spec$p_loc + seq_len(spec$G))
+    tf_loc <- attr(spec$loc_spec$terms, "factors")
+    if (is.matrix(tf_loc) && nrow(tf_loc) > 0L) {
+      inv_loc <- vapply(
+        rownames(tf_loc),
+        function(v) {
+          if (v %in% names(spec$loc_spec$smooth_specs)) {
+            column %in% all.vars(spec$loc_spec$smooth_specs[[v]]$x_expr)
+          } else {
+            column %in% all.vars(str2lang(v))
+          }
+        },
+        logical(1)
+      )
+      loc_tm <- which(colSums(tf_loc[inv_loc, , drop = FALSE]) > 0L)
+      if (length(loc_tm) > 0L) {
+        pos <- c(pos, 1L + which(spec$loc_spec$col_assign %in% loc_tm))
+      }
+    }
+    if (!is.null(spec$npo_spec)) {
+      tf_npo <- attr(spec$npo_spec$terms, "factors")
+      if (is.matrix(tf_npo) && nrow(tf_npo) > 0L) {
+        inv_npo <- vapply(
+          rownames(tf_npo),
+          function(v) {
+            if (v %in% names(spec$npo_spec$s_specs)) {
+              column %in% all.vars(spec$npo_spec$s_specs[[v]]$x_expr)
+            } else {
+              column %in% all.vars(str2lang(v))
+            }
+          },
+          logical(1)
+        )
+        npo_tm <- which(colSums(tf_npo[inv_npo, , drop = FALSE]) > 0L)
+        for (ti in npo_tm) {
+          if (ti <= length(spec$npo_term_specs)) {
+            ts <- spec$npo_term_specs[[ti]]
+            pos <- c(
+              pos,
+              1L + spec$p_loc + spec$G + ts$gamma_offset + seq_len(ts$n_params)
+            )
+          }
+        }
+      }
+    }
+    return(sort(unique(as.integer(pos))))
   }
 
   if (inherits(fit, "mostr_fit")) {

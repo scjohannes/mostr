@@ -1,0 +1,234 @@
+---
+title: "Penalized Splines and Non-Proportional Odds with the mostr Engine"
+---
+
+```{r, include = FALSE}
+source("../_setup.R", local = TRUE)
+```
+
+In longitudinal ordinal transition models, two modeling questions come up in
+almost every study:
+
+1. **Smooth nonlinear effects over time or covariates.** How flexible should
+   the time curve be? Placing too few knots misses real curvature; placing too
+   many unpenalized knots overfits sparse visits or extrapolates wildly.
+2. **Non-proportional odds across outcome states.** Does a covariate shift the
+   odds of every state threshold by the same amount, or does its effect differ
+   between mild and severe transitions (for example, hospital discharge versus
+   death)? And when you relax proportional odds, how do you prevent predicted
+   thresholds from crossing and producing negative state probabilities?
+
+The default `"mostr"` engine of `mostm()` handles both directly, with no
+external modeling packages required:
+
+* `s(x)` inside `formula` fits a **self-tuning penalized natural cubic spline**
+  whose wiggliness is chosen automatically by Laplace-REML (with
+  patient-clustered dispersion protection).
+* `non_po = ~ ...` relaxes proportional odds using a **middle-anchor,
+  positive log-spacing parameterization** so thresholds remain strictly ordered
+  and state probabilities are guaranteed non-negative everywhere — including
+  under extreme covariate combinations and every simulation draw.
+
+`s()` is parsed purely as a formula special inside `mostm()`; `mostr` does not
+export an `s()` function, so it never masks `mgcv::s()` or `brms::s()`.
+
+## How positive log-spacings prevent crossed thresholds
+
+An ordinal outcome with $K$ states has $M = K - 1$ cumulative thresholds
+$\eta_{i,1} \ge \eta_{i,2} \ge \dots \ge \eta_{i,M}$, where
+$\Pr(Y_i \ge m + 1 \mid \mathbf{x}_i) = \mathrm{logit}^{-1}(\eta_{i,m})$.
+Traditional partial proportional-odds models allow each threshold $\eta_{i,m}$
+to move linearly with covariates, so two thresholds can cross for some
+covariate profiles or simulation draws, yielding $\Pr(Y_i = j) < 0$.
+
+Instead, `engine = "mostr"` anchors one middle threshold $k_{\text{mid}}$ with
+the location predictor,
+$$\eta_{i, k_{\text{mid}}} = \alpha_{\text{mid}} + \mathbf{x}_{i,\text{loc}}^\top \boldsymbol{\beta},$$
+and models the $G = K - 2$ adjacent spacings between thresholds on the log
+scale:
+$$u_{i,g} = \delta_g + \sum_t \mathbf{z}_{t,i}^\top \mathbf{W}_t \mathbf{b}_{t,g}, \qquad \Delta_{i,g} = \exp(u_{i,g}) > 0 \quad (g = 1, \dots, G).$$
+Reconstructing the thresholds outward from $k_{\text{mid}}$,
+$$\eta_{i,m} = \eta_{i,m+1} + \Delta_{i,m} \;\; (m < k_{\text{mid}}), \qquad \eta_{i,m} = \eta_{i,m-1} - \Delta_{i,m-1} \;\; (m > k_{\text{mid}}),$$
+guarantees $\eta_{i,1} > \eta_{i,2} > \dots > \eta_{i,M}$ for every possible
+covariate vector and every coefficient draw. When $\mathbf{W}_t = \mathbf{0}$,
+every spacing $\Delta_{i,g} = \exp(\delta_g)$ is constant across covariates and
+the model collapses smoothly to exact proportional odds.
+
+Each non-proportional-odds term is penalized toward $\mathbf{0}$ (pure
+proportional odds) using automatic quasi-REML smoothing selection, so you pay
+extra effective degrees of freedom only when the data actually support
+non-proportional odds.
+
+## Example 1: ACTT-2 (true proportional odds — automatic shrinkage)
+
+We simulate 300 patients over 14 days from the ACTT-2 preset (8 states, where
+state 8 is absorbing death and the true data-generating process satisfies
+proportional odds). We include both a penalized spline `s(time)` and
+`non_po = ~ tx + s(time)`:
+
+```{r actt2-fit}
+library(mostr)
+
+actt2_traj <- sim_markov("actt2", n_patients = 300, times = 1:14, seed = 101)
+actt2_data <- prepare_markov_data(actt2_traj, absorb = 8)
+
+fit_actt2 <- mostm(
+  ordered(y) ~ yprev + s(time) + tx,
+  non_po = ~ tx + s(time),
+  data = actt2_data,
+  id_var = "id",
+  absorb = "8"
+)
+fit_actt2
+```
+
+Notice the `Smooth and non-PO terms` table printed by `fit_actt2`:
+
+* `s(time)` in `formula` uses several effective degrees of freedom to capture
+  the curved baseline trajectory over time.
+* Both `tx` and `s(time)` in `non_po` shrink close to zero effective degrees of
+  freedom because ACTT-2 satisfies proportional odds, and the quasi-REML
+  clustering dispersion $\hat{\phi}$ stays close to 1.
+
+From this fit, every downstream `mostr` workflow — `avg_sops()`,
+`avg_state_time()`, `avg_comparisons()`, `inferences(method = "mvn" | "fwb" | "bootstrap")`,
+and `plot_*()` — works identically:
+
+```{r actt2-sops, fig.alt = "State occupancy probability curves over days 1 to 14 by treatment arm from the ACTT-2 penalized non-PO mostr fit."}
+sops_actt2 <- avg_sops(fit_actt2, variables = list(tx = c(0, 1)), times = 1:14)
+sops_actt2_ci <- inferences(sops_actt2, method = "mvn", n_draws = 200, seed = 1)
+plot_sops(sops_actt2_ci)
+```
+
+## Example 2: VIOLET (true time non-proportional odds — automatic recovery)
+
+The VIOLET preset (4 states, state 4 absorbing death) has a true nonlinear,
+non-proportional effect of time across thresholds (a sharp change around day 2).
+Fitting `s(time)` in both `formula` and `non_po = ~ tx + s(time)` detects and
+recovers that time-varying non-proportionality automatically while shrinking
+the proportional `tx` non-PO term toward zero:
+
+```{r violet-fit}
+violet_traj <- sim_markov("violet", n_patients = 800, times = 1:14, seed = 202)
+violet_data <- prepare_markov_data(violet_traj, absorb = 4)
+
+fit_violet_po <- mostm(
+  ordered(y) ~ yprev + s(time) + tx,
+  data = violet_data,
+  id_var = "id",
+  absorb = "4"
+)
+
+fit_violet_npo <- mostm(
+  ordered(y) ~ yprev + s(time) + tx,
+  non_po = ~ tx + s(time),
+  data = violet_data,
+  id_var = "id",
+  absorb = "4"
+)
+
+fit_violet_npo
+c(
+  logLik_PO = as.numeric(logLik(fit_violet_po)),
+  logLik_nonPO = as.numeric(logLik(fit_violet_npo))
+)
+```
+
+## Controlling basis dimension with `k` and fixed `sp`
+
+Inside `formula`, `s(x, k = NULL, sp = NULL)` defaults to
+`k = min(10, n_unique)` (one unpenalized linear column plus up to 8 penalized
+curved modes). Interactions such as `tx * s(time)` keep main `tx` and linear
+`time` unpenalized while shrinking the entire interaction deviation (both
+linear and curved) toward zero when the treatment effect is constant over time.
+
+Inside `non_po = ~ ...`, let $G = K - 2$ be the number of threshold spacings:
+
+* **Bare terms** (`~ tx`, `~ time`): default `k_state = min(G, 10)`.
+* **Categorical override** (`~ s(tx, k = 5)`): caps the state-axis basis at
+  `min(G, k)`. Setting `k = 1` gives an exact 1-df location–scale tilt across
+  all spacings.
+* **Continuous 2D surface** (`~ s(time)`): defaults to
+  `k = c(min(n_unique - 1, 5), min(G, 5))` (a 2D time-by-state tensor grid with
+  separate smoothing parameters for time curvature and state variation).
+  - `s(time, k = 6)` caps both axes at 6.
+  - `s(time, k = c(8, 4))` sets `k_var = 8` along time and `k_state = 4` along
+    states.
+  - `s(time, k = c(1, 3))` restricts the time axis to linear (`k_var = 1`) with
+    up to 3 basis functions across states.
+* **Fixed smoothing parameters**: pass `sp` inside `s(...)` (or `non_po_sp` in
+  `mostm()`) for confirmatory fits with fixed regularization.
+
+## Sharp threshold steps and scaling from $K = 6$ to $K = 60$ states
+
+When $G \le 10$ (for example, $K = 6, G = 4$), `B_t = I_G` parameterizes every
+adjacent spacing directly with a ridge plus first-difference penalty. That
+means `non_po` recovers **both** smooth trends across states **and** sharp
+1-threshold steps (where only one transition threshold responds differently to
+treatment) without smoothing away the step.
+
+When an ordinal outcome has many levels (for example, a 60-point functional
+scale with $K = 60, G = 58$), capping the state axis automatically at
+`k_state = min(G, 10)` (or `k_state = min(G, 5)` in 2D `s(time)`) compresses
+the 58 spacings onto a smooth low-rank cubic B-spline basis $B_t$ of size
+$58 \times k_{\text{state}}$, keeping parameter counts and fitting time small:
+
+```{r step-and-large-k, fig.alt = "Threshold-specific treatment log-odds contrasts from the synthetic 1-threshold step fit, showing a sharp separation between lower and upper thresholds."}
+# Synthetic 6-state dataset with a sharp 1-threshold treatment step at gap 2
+set.seed(303)
+n_id <- 400
+t_grid <- 1:5
+d_step <- expand.grid(id = seq_len(n_id), time = t_grid)
+d_step <- d_step[order(d_step$id, d_step$time), ]
+d_step$tx <- as.integer(d_step$id > n_id / 2)
+d_step$yprev <- factor(sample(1:5, nrow(d_step), replace = TRUE), levels = 1:5)
+eta_mid <- -0.3 + 0.5 * as.numeric(d_step$yprev) - 0.6 * d_step$tx
+delta0 <- c(0.0, 0.0, 0.0, 0.0)
+u_mat <- matrix(delta0, nrow = nrow(d_step), ncol = 4, byrow = TRUE)
+u_mat[, 2] <- u_mat[, 2] + 1.2 * d_step$tx
+Delta <- exp(u_mat)
+eta <- matrix(0, nrow = nrow(d_step), ncol = 5)
+eta[, 3] <- eta_mid
+eta[, 2] <- eta[, 3] + Delta[, 2]
+eta[, 1] <- eta[, 2] + Delta[, 1]
+eta[, 4] <- eta[, 3] - Delta[, 3]
+eta[, 5] <- eta[, 4] - Delta[, 4]
+cp <- plogis(eta)
+probs <- cbind(1 - cp[, 1], cp[, 1:4] - cp[, 2:5], cp[, 5])
+u_draw <- runif(nrow(d_step))
+d_step$y <- ordered(
+  max.col(t(apply(probs, 1, cumsum)) >= u_draw, ties.method = "first"),
+  levels = 1:6
+)
+
+fit_step <- mostm(
+  y ~ yprev + time + tx,
+  non_po = ~ tx,
+  data = d_step,
+  id_var = "id",
+  absorb = "6"
+)
+# Gap 2 absorbs the sharp treatment shift while other gaps stay near 0
+round(coef(fit_step)[grep("^non_po:tx:", names(coef(fit_step)))], 2)
+plot_lp_difference(
+  fit_step,
+  newdata = d_step[1, ],
+  variables = list(tx = c(0, 1)),
+  times = 1:5
+)
+```
+
+For $K = 60$ states ($G = 58$), the exact same `non_po = ~ tx` call uses only
+10 state-axis parameters instead of 58, and `s(tx, k = 1)` reduces it further
+to a single location–scale parameter.
+
+## Confidence intervals for `"mostr"` fits
+
+For `engine = "mostr"`, `inferences()` supports `method = "mvn"` (default,
+using the cluster-robust Wood unconditional covariance stored on the fit),
+`method = "fwb"` (fractional weighted bootstrap), and `method = "bootstrap"`
+(patient-level refit bootstrap). Analytical `method = "delta"` is available
+only for `engine = "orm"` and `engine = "vglm"`. By default, bootstrap and FWB
+refits hold the full-sample REML smoothing parameters fixed for speed; set
+`options(mostr.bootstrap_refit_sp = TRUE)` to re-select smoothing parameters
+within every resample.

@@ -24,10 +24,26 @@ mostr_can_fast_bootstrap <- function(model) {
     return(FALSE)
   }
   inherits(model, "mostr_fit") &&
+    !mostr_is_nonpo_fit(model) &&
     identical(model$family, "logistic") &&
     !is.null(model$x) &&
     !is.null(model$y) &&
     !is.null(model$terms)
+}
+
+mostr_can_fast_nonpo_bootstrap <- function(model) {
+  if (!mostr_use_fast_path()) {
+    return(FALSE)
+  }
+  if (!isTRUE(getOption("mostr.fast_bootstrap", TRUE))) {
+    return(FALSE)
+  }
+  mostr_is_nonpo_fit(model) &&
+    identical(model$family, "logistic") &&
+    !is.null(model$x) &&
+    !is.null(model$z_npo) &&
+    !is.null(model$y) &&
+    !is.null(model$nonpo_spec)
 }
 
 # Extract base function name (stripping `pkg::` or `pkg:::`) from a call head.

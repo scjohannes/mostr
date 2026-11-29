@@ -3,27 +3,34 @@
 # means, so the user-facing SOP functions warn about them.
 
 # Made once per test run for each `time_as_factor`.
-make_daily_visit_case <- function(time_as_factor = FALSE) {
-  skip_if_not_installed("rms")
+make_daily_visit_case <- function(time_as_factor = FALSE, engine = "mostr") {
+  if (identical(engine, "orm")) skip_if_not_installed("rms")
+  if (identical(engine, "vglm")) skip_if_not_installed("VGAM")
   grid_fixture(
-    paste("daily visit case, factor time", time_as_factor),
-    function() build_daily_visit_case(time_as_factor)
+    paste("daily visit case, factor time", time_as_factor, "engine", engine),
+    function() build_daily_visit_case(time_as_factor, engine = engine)
   )
 }
 
-build_daily_visit_case <- function(time_as_factor) {
+build_daily_visit_case <- function(time_as_factor, engine = "mostr") {
   data <- make_test_data(n_patients = 80, times = 1:8, seed = 2612)
   if (time_as_factor) {
     data$time <- factor(data$time, levels = as.character(1:8))
   }
+  fml <- if (identical(engine, "vglm")) {
+    ordered(y) ~ time + tx + yprev
+  } else {
+    y ~ time + tx + yprev
+  }
   list(
     data = data,
     model = mostm(
-      y ~ time + tx + yprev,
+      fml,
       data = data,
       id_var = "id",
       absorb = "6",
-      first_followup_time = if (time_as_factor) "1"
+      first_followup_time = if (time_as_factor) "1",
+      engine = engine
     )
   )
 }
@@ -364,7 +371,7 @@ test_that("SOP functions warn when `times` skips fitted visits, and only then", 
 
 test_that("summaries warn about skipped visits once and not again during inference", {
   skip_on_cran()
-  case <- make_daily_visit_case()
+  case <- make_daily_visit_case(engine = "vglm")
   model <- case$model
   variables <- list(tx = c(0, 1))
   delta <- function(x) inferences(x, method = "delta")

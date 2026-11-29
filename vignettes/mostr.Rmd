@@ -159,67 +159,66 @@ instead of differences.
 ## Confidence intervals
 
 `inferences()` adds standard errors and confidence intervals to any of these
-results. `method = "delta"` calculates them from formulas (the delta method),
-without random draws, so it is fast and gives the same answer every time.
+results. By default, `method = "mvn"` draws model coefficients from their
+patient-clustered multivariate normal distribution and recomputes the summary
+for each draw (using a compiled C++ path for speed). Passing
+`conf_type = "wald"` also reports a test against the null hypothesis:
 
 ```{r intervals}
-days_outside_ci <- inferences(days_outside, method = "delta")
+days_outside_ci <- inferences(
+  days_outside,
+  method = "mvn",
+  n_draws = 200,
+  seed = 1,
+  conf_type = "wald"
+)
 days_outside_ci[, c("estimate", "std.error", "conf.low", "conf.high", "p.value")]
 ```
 
 `conf.low` and `conf.high` are the limits of the 95% confidence interval. For
-comparisons, `inferences()` also tests whether the difference is 0 and
+comparisons, `conf_type = "wald"` also tests whether the difference is 0 and
 reports the p-value.
-
-The `vcov` argument of `inferences()` chooses which uncertainty the interval
-describes:
-
-- **Unconditional variance**, `vcov = "unconditional"`, is the default for
-  averages. It accounts for the uncertainty in the estimated model
-  coefficients and also for which patients happened to be sampled, and for
-  their role in estimating the coefficients. The interval describes the
-  average in the population that the patients come from.
-- **Conditional variance**, `vcov = "conditional"`, accounts for the
-  uncertainty in the coefficients but treats the patients' starting states
-  and covariates as given. The interval describes the average for these
-  particular patients.
-
-The point estimate is the same either way. Here the two intervals are almost
-identical; they differ more for SOPs early in follow-up, which depend
-strongly on the patients' starting states.
-
-```{r conditional}
-inferences(days_outside, method = "delta", vcov = "conditional")[
-  , c("estimate", "std.error", "conf.low", "conf.high")
-]
-```
 
 The same call adds intervals to the probabilities, and `plot_sops()` draws
 them. Each panel is one state; the line type shows the treatment.
 
 ```{r plot-sops, fig.height = 5.5, fig.alt = "Eight panels, one per state, each showing the probability of that state on days 1 to 28 with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1 rises over follow-up and is higher under treatment, while the probabilities of the hospital states fall faster under treatment."}
-probabilities_ci <- inferences(probabilities, method = "delta")
+probabilities_ci <- inferences(
+  probabilities,
+  method = "mvn",
+  n_draws = 200,
+  seed = 1
+)
 
 plot_sops(probabilities_ci, facet_var = "state", linetype_var = "tx") +
   ggplot2::labs(x = "Day", y = "State occupancy probability")
 ```
 
-The delta method is available for first-order, proportional-odds models
-fitted with `engine = "mostr"`, `"orm"`, or `"vglm"`. For other models, `inferences()`
-offers simulation (`method = "mvn"`, the default) and two kinds of bootstrap
-(`method = "bootstrap"` and `method = "fwb"`).
+For `engine = "mostr"`, `inferences()` offers multivariate normal simulation
+(`method = "mvn"`, the default) and two kinds of patient-level bootstrap
+(`method = "bootstrap"` and `method = "fwb"`). Analytical delta-method
+intervals (`method = "delta"`, with `vcov = "unconditional"` or
+`vcov = "conditional"`) are available for first-order, full proportional-odds
+models fitted with `engine = "orm"` or `engine = "vglm"`:
 
-These methods recompute the result many times, once per draw. By default,
-the interval runs from the 2.5% to the 97.5% quantile of those values (a
-percentile interval), and no p-value is reported, as in the marginaleffects
-package. A p-value from a test cannot always be made to agree with a
-percentile interval: the test could reject the null while the interval
+- **Unconditional variance** (`vcov = "unconditional"`) accounts for both the
+  estimated model coefficients and which patients happened to be sampled (and
+  their role in estimating the coefficients).
+- **Conditional variance** (`vcov = "conditional"`) accounts for the
+  uncertainty in the coefficients while treating the patients' starting states
+  and covariates as given.
+
+Draw-based methods (`"mvn"`, `"bootstrap"`, `"fwb"`) recompute the result once
+per draw. By default, the interval runs from the 2.5% to the 97.5% quantile of
+those values (a percentile interval), and no p-value is reported, as in the
+marginaleffects package. A p-value from a test cannot always be made to agree
+with a percentile interval: the test could reject the null while the interval
 contains it. If you need a p-value, use `conf_type = "wald"`. The interval is
-then the estimate plus or minus 1.96 standard errors, where the standard
-error is the standard deviation of the draws, and the test of the null uses
-the same standard error, so p < 0.05 exactly when the 95% interval excludes
-the null. With `return_draws = TRUE`, `get_draws()` returns the draws, so you
-can also compute the percentile interval or any other summary yourself.
+then the estimate plus or minus 1.96 standard errors, where the standard error
+is the standard deviation of the draws, and the test of the null uses the same
+standard error, so p < 0.05 exactly when the 95% interval excludes the null.
+With `return_draws = TRUE`, `get_draws()` returns the draws, so you can also
+compute the percentile interval or any other summary yourself.
 
 ## Where to go next
 
@@ -230,10 +229,12 @@ can also compute the percentile interval or any other summary yourself.
 correlations between days with `plot_transitions()`, `plot_correlation()`,
 and `plot_variogram()`.
 
-**What if a covariate's effect differs between states?**
-[The partial proportional-odds article](https://scjohannes.github.io/mostr/articles/partial-po-vglm-sops.html) fits a partial proportional-odds model, in
-which, for example, the effect of time on the odds of death differs from its
-effect on the odds of being in hospital.
+**What if a covariate's effect is nonlinear or differs between states?**
+[The penalized splines and non-proportional odds article](https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html)
+shows how to use `s()` and `non_po = ~ ...` directly with the default `"mostr"`
+engine (guaranteed non-crossing thresholds and automatic smoothing selection).
+[The partial proportional-odds article](https://scjohannes.github.io/mostr/articles/partial-po-vglm-sops.html)
+fits a partial proportional-odds model with `engine = "vglm"`.
 
 **What if today's state depends on more than yesterday's?**
 [The second-order article](https://scjohannes.github.io/mostr/articles/second-order-orm-sops.html) adds the state two days back.

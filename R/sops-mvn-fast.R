@@ -331,20 +331,39 @@ inferences_simulation_fast <- function(
     ))
     prof_counts <- rep.int(as.integer(base_counts), times = n_cf)
 
-    plan <- compile_sop_factorized_plan(
-      model = model_chk,
-      newdata_u = newdata_u_cf,
-      times = times,
-      settings = settings,
-      profile_counts = prof_counts,
-      rows_prepared = TRUE
-    )
-    if (is.null(plan) || factorized_plan_bytes(plan) > max_plan_bytes) {
+    is_nonpo <- mostr_is_nonpo_fit(model_chk)
+    plan <- if (is_nonpo) {
+      compile_sop_nonpo_plan(
+        model = model_chk,
+        newdata_u = newdata_u_cf,
+        times = times,
+        settings = settings,
+        profile_counts = prof_counts,
+        rows_prepared = TRUE
+      )
+    } else {
+      compile_sop_factorized_plan(
+        model = model_chk,
+        newdata_u = newdata_u_cf,
+        times = times,
+        settings = settings,
+        profile_counts = prof_counts,
+        rows_prepared = TRUE
+      )
+    }
+    if (is.null(plan)) {
+      return(NULL)
+    }
+    if (!is_nonpo && factorized_plan_bytes(plan) > max_plan_bytes) {
       return(NULL)
     }
 
-    coefs <- beta_draws_to_factorized_coefs(beta_draws, plan, model_chk)
-    if (is.null(coefs)) {
+    coefs <- if (!is_nonpo) {
+      beta_draws_to_factorized_coefs(beta_draws, plan, model_chk)
+    } else {
+      NULL
+    }
+    if (!is_nonpo && is.null(coefs)) {
       return(NULL)
     }
 
@@ -370,51 +389,68 @@ inferences_simulation_fast <- function(
       col_perm <- as.integer(meta_df$estimate[idx_meta])
     }
 
-    res <- cpp_run_sop_factorized_batch(
-      X_init_po = plan$X_init_po,
-      X_init_npo = plan$X_init_npo,
-      X_pat_po = plan$X_pat_po,
-      X_pat_npo = plan$X_pat_npo,
-      X_stat_po = plan$X_stat_po,
-      X_stat_npo = plan$X_stat_npo,
-      X_time = plan$X_time,
-      X_prev = plan$X_prev,
-      bvis_coef_idx = plan$bvis_coef_idx,
-      bvis_stat_idx = plan$bvis_stat_idx,
-      bvis_time_idx = plan$bvis_time_idx,
-      bprev_coef_idx = plan$bprev_coef_idx,
-      bprev_stat_idx = plan$bprev_stat_idx,
-      bprev_prev_idx = plan$bprev_prev_idx,
-      X_vis_po = plan$X_vis_po,
-      X_vis_npo = plan$X_vis_npo,
-      X_bp_po = plan$X_bp_po,
-      X_bp_npo = plan$X_bp_npo,
-      pat_po_coef_idx = plan$pat_po_coef_idx,
-      pat_npo_coef_idx = plan$pat_npo_coef_idx,
-      stat_po_coef_idx = plan$stat_po_coef_idx,
-      stat_npo_coef_idx = plan$stat_npo_coef_idx,
-      vis_po_coef_idx = plan$vis_po_coef_idx,
-      vis_npo_coef_idx = plan$vis_npo_coef_idx,
-      bp_po_coef_idx = plan$bp_po_coef_idx,
-      bp_npo_coef_idx = plan$bp_npo_coef_idx,
-      cutpoints = coefs$cutpoints,
-      po_coefs = coefs$po_coefs,
-      npo_coefs = coefs$npo_coefs,
-      skip_draws = rep(FALSE, D),
-      non_absorb = plan$non_absorb_idx,
-      absorb = plan$absorb_idx,
-      n_times = plan$T,
-      profile_counts = plan$profile_counts,
-      output_mode = 0L,
-      n_groups = as.integer(G),
-      row_group = row_group,
-      row_weights = row_weights,
-      n_cf = 0L,
-      tb_rt = list(),
-      rcs_stat_updates = list(),
-      rcs_time_updates = list(),
-      n_threads = n_threads
-    )
+    res <- if (is_nonpo) {
+      r_npo <- run_sop_nonpo_batch(
+        plan = plan,
+        theta_draws = t(beta_draws),
+        output_mode = 0L,
+        n_groups = as.integer(G),
+        row_group = row_group,
+        row_weights = row_weights,
+        n_cf = 0L,
+        tb_rt = list(),
+        skip_draws = rep(FALSE, D),
+        n_threads = n_threads
+      )
+      r_npo$cross_visit <- integer(D)
+      r_npo
+    } else {
+      cpp_run_sop_factorized_batch(
+        X_init_po = plan$X_init_po,
+        X_init_npo = plan$X_init_npo,
+        X_pat_po = plan$X_pat_po,
+        X_pat_npo = plan$X_pat_npo,
+        X_stat_po = plan$X_stat_po,
+        X_stat_npo = plan$X_stat_npo,
+        X_time = plan$X_time,
+        X_prev = plan$X_prev,
+        bvis_coef_idx = plan$bvis_coef_idx,
+        bvis_stat_idx = plan$bvis_stat_idx,
+        bvis_time_idx = plan$bvis_time_idx,
+        bprev_coef_idx = plan$bprev_coef_idx,
+        bprev_stat_idx = plan$bprev_stat_idx,
+        bprev_prev_idx = plan$bprev_prev_idx,
+        X_vis_po = plan$X_vis_po,
+        X_vis_npo = plan$X_vis_npo,
+        X_bp_po = plan$X_bp_po,
+        X_bp_npo = plan$X_bp_npo,
+        pat_po_coef_idx = plan$pat_po_coef_idx,
+        pat_npo_coef_idx = plan$pat_npo_coef_idx,
+        stat_po_coef_idx = plan$stat_po_coef_idx,
+        stat_npo_coef_idx = plan$stat_npo_coef_idx,
+        vis_po_coef_idx = plan$vis_po_coef_idx,
+        vis_npo_coef_idx = plan$vis_npo_coef_idx,
+        bp_po_coef_idx = plan$bp_po_coef_idx,
+        bp_npo_coef_idx = plan$bp_npo_coef_idx,
+        cutpoints = coefs$cutpoints,
+        po_coefs = coefs$po_coefs,
+        npo_coefs = coefs$npo_coefs,
+        skip_draws = rep(FALSE, D),
+        non_absorb = plan$non_absorb_idx,
+        absorb = plan$absorb_idx,
+        n_times = plan$T,
+        profile_counts = plan$profile_counts,
+        output_mode = 0L,
+        n_groups = as.integer(G),
+        row_group = row_group,
+        row_weights = row_weights,
+        n_cf = 0L,
+        tb_rt = list(),
+        rcs_stat_updates = list(),
+        rcs_time_updates = list(),
+        n_threads = n_threads
+      )
+    }
 
     # Preserve exact crossed-threshold and failure diagnostics from the
     # reference simulation path whenever any draw crosses or fails.
@@ -481,15 +517,27 @@ inferences_simulation_fast <- function(
   newdata_u_prep <- prepare_prediction_rows(model_chk, newdata_u, settings)
   validate_fast_previous_state_support(model_chk, settings)
 
-  plan <- compile_sop_factorized_plan(
-    model = model_chk,
-    newdata_u = newdata_u_prep,
-    times = times,
-    settings = settings,
-    profile_counts = prof_counts,
-    rows_prepared = TRUE
-  )
-  if (is.null(plan) || factorized_plan_bytes(plan) > max_plan_bytes) {
+  is_nonpo <- mostr_is_nonpo_fit(model_chk)
+  plan <- if (is_nonpo) {
+    compile_sop_nonpo_plan(
+      model = model_chk,
+      newdata_u = newdata_u_prep,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  } else {
+    compile_sop_factorized_plan(
+      model = model_chk,
+      newdata_u = newdata_u_prep,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  }
+  if (is.null(plan) || (!is_nonpo && factorized_plan_bytes(plan) > max_plan_bytes)) {
     return(NULL)
   }
 
@@ -503,8 +551,12 @@ inferences_simulation_fast <- function(
     return(NULL)
   }
 
-  coefs <- beta_draws_to_factorized_coefs(beta_draws, plan, model_chk)
-  if (is.null(coefs)) {
+  coefs <- if (!is_nonpo) {
+    beta_draws_to_factorized_coefs(beta_draws, plan, model_chk)
+  } else {
+    NULL
+  }
+  if (!is_nonpo && is.null(coefs)) {
     return(NULL)
   }
 
@@ -528,51 +580,68 @@ inferences_simulation_fast <- function(
     u_idx + plan$U * ((t_idx - 1L) + plan$T * (k_idx - 1L))
   )
 
-  res <- cpp_run_sop_factorized_batch(
-    X_init_po = plan$X_init_po,
-    X_init_npo = plan$X_init_npo,
-    X_pat_po = plan$X_pat_po,
-    X_pat_npo = plan$X_pat_npo,
-    X_stat_po = plan$X_stat_po,
-    X_stat_npo = plan$X_stat_npo,
-    X_time = plan$X_time,
-    X_prev = plan$X_prev,
-    bvis_coef_idx = plan$bvis_coef_idx,
-    bvis_stat_idx = plan$bvis_stat_idx,
-    bvis_time_idx = plan$bvis_time_idx,
-    bprev_coef_idx = plan$bprev_coef_idx,
-    bprev_stat_idx = plan$bprev_stat_idx,
-    bprev_prev_idx = plan$bprev_prev_idx,
-    X_vis_po = plan$X_vis_po,
-    X_vis_npo = plan$X_vis_npo,
-    X_bp_po = plan$X_bp_po,
-    X_bp_npo = plan$X_bp_npo,
-    pat_po_coef_idx = plan$pat_po_coef_idx,
-    pat_npo_coef_idx = plan$pat_npo_coef_idx,
-    stat_po_coef_idx = plan$stat_po_coef_idx,
-    stat_npo_coef_idx = plan$stat_npo_coef_idx,
-    vis_po_coef_idx = plan$vis_po_coef_idx,
-    vis_npo_coef_idx = plan$vis_npo_coef_idx,
-    bp_po_coef_idx = plan$bp_po_coef_idx,
-    bp_npo_coef_idx = plan$bp_npo_coef_idx,
-    cutpoints = coefs$cutpoints,
-    po_coefs = coefs$po_coefs,
-    npo_coefs = coefs$npo_coefs,
-    skip_draws = rep(FALSE, D),
-    non_absorb = plan$non_absorb_idx,
-    absorb = plan$absorb_idx,
-    n_times = plan$T,
-    profile_counts = plan$profile_counts,
-    output_mode = 1L,
-    n_groups = 1L,
-    row_group = integer(),
-    row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-    n_cf = 0L,
-    tb_rt = list(),
-    rcs_stat_updates = list(),
-    rcs_time_updates = list(),
-    n_threads = n_threads
-  )
+  res <- if (is_nonpo) {
+    r_npo <- run_sop_nonpo_batch(
+      plan = plan,
+      theta_draws = t(beta_draws),
+      output_mode = 1L,
+      n_groups = 1L,
+      row_group = integer(),
+      row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      n_cf = 0L,
+      tb_rt = list(),
+      skip_draws = rep(FALSE, D),
+      n_threads = n_threads
+    )
+    r_npo$cross_visit <- integer(D)
+    r_npo
+  } else {
+    cpp_run_sop_factorized_batch(
+      X_init_po = plan$X_init_po,
+      X_init_npo = plan$X_init_npo,
+      X_pat_po = plan$X_pat_po,
+      X_pat_npo = plan$X_pat_npo,
+      X_stat_po = plan$X_stat_po,
+      X_stat_npo = plan$X_stat_npo,
+      X_time = plan$X_time,
+      X_prev = plan$X_prev,
+      bvis_coef_idx = plan$bvis_coef_idx,
+      bvis_stat_idx = plan$bvis_stat_idx,
+      bvis_time_idx = plan$bvis_time_idx,
+      bprev_coef_idx = plan$bprev_coef_idx,
+      bprev_stat_idx = plan$bprev_stat_idx,
+      bprev_prev_idx = plan$bprev_prev_idx,
+      X_vis_po = plan$X_vis_po,
+      X_vis_npo = plan$X_vis_npo,
+      X_bp_po = plan$X_bp_po,
+      X_bp_npo = plan$X_bp_npo,
+      pat_po_coef_idx = plan$pat_po_coef_idx,
+      pat_npo_coef_idx = plan$pat_npo_coef_idx,
+      stat_po_coef_idx = plan$stat_po_coef_idx,
+      stat_npo_coef_idx = plan$stat_npo_coef_idx,
+      vis_po_coef_idx = plan$vis_po_coef_idx,
+      vis_npo_coef_idx = plan$vis_npo_coef_idx,
+      bp_po_coef_idx = plan$bp_po_coef_idx,
+      bp_npo_coef_idx = plan$bp_npo_coef_idx,
+      cutpoints = coefs$cutpoints,
+      po_coefs = coefs$po_coefs,
+      npo_coefs = coefs$npo_coefs,
+      skip_draws = rep(FALSE, D),
+      non_absorb = plan$non_absorb_idx,
+      absorb = plan$absorb_idx,
+      n_times = plan$T,
+      profile_counts = plan$profile_counts,
+      output_mode = 1L,
+      n_groups = 1L,
+      row_group = integer(),
+      row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      n_cf = 0L,
+      tb_rt = list(),
+      rcs_stat_updates = list(),
+      rcs_time_updates = list(),
+      n_threads = n_threads
+    )
+  }
 
   if (any(res$cross_visit > 0L) || any(res$error_code != 0L)) {
     return(NULL)
@@ -725,71 +794,104 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
   row_weights <- matrix(w_base, nrow = U_base, ncol = 1L)
   prof_counts <- rep.int(as.integer(base_counts), times = n_cf)
 
-  plan <- compile_sop_factorized_plan(
-    model = model_fast,
-    newdata_u = newdata_u_cf,
-    times = resolved_times,
-    settings = settings,
-    profile_counts = prof_counts,
-    rows_prepared = TRUE
-  )
-  if (is.null(plan) || factorized_plan_bytes(plan) > execution_plan_max_bytes()) {
+  is_nonpo <- mostr_is_nonpo_fit(model_fast)
+  plan <- if (is_nonpo) {
+    compile_sop_nonpo_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf,
+      times = resolved_times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  } else {
+    compile_sop_factorized_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf,
+      times = resolved_times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  }
+  if (is.null(plan) || (!is_nonpo && factorized_plan_bytes(plan) > execution_plan_max_bytes())) {
     return(NULL)
   }
 
-  coefs <- beta_draws_to_factorized_coefs(beta_draws, plan, model_fast)
-  if (is.null(coefs)) {
+  coefs <- if (!is_nonpo) {
+    beta_draws_to_factorized_coefs(beta_draws, plan, model_fast)
+  } else {
+    NULL
+  }
+  if (!is_nonpo && is.null(coefs)) {
     return(NULL)
   }
 
   D <- nrow(beta_draws)
   n_threads <- mostr_resolve_threads(workers = workers, use_option = FALSE)
 
-  res <- cpp_run_sop_factorized_batch(
-    X_init_po = plan$X_init_po,
-    X_init_npo = plan$X_init_npo,
-    X_pat_po = plan$X_pat_po,
-    X_pat_npo = plan$X_pat_npo,
-    X_stat_po = plan$X_stat_po,
-    X_stat_npo = plan$X_stat_npo,
-    X_time = plan$X_time,
-    X_prev = plan$X_prev,
-    bvis_coef_idx = plan$bvis_coef_idx,
-    bvis_stat_idx = plan$bvis_stat_idx,
-    bvis_time_idx = plan$bvis_time_idx,
-    bprev_coef_idx = plan$bprev_coef_idx,
-    bprev_stat_idx = plan$bprev_stat_idx,
-    bprev_prev_idx = plan$bprev_prev_idx,
-    X_vis_po = plan$X_vis_po,
-    X_vis_npo = plan$X_vis_npo,
-    X_bp_po = plan$X_bp_po,
-    X_bp_npo = plan$X_bp_npo,
-    pat_po_coef_idx = plan$pat_po_coef_idx,
-    pat_npo_coef_idx = plan$pat_npo_coef_idx,
-    stat_po_coef_idx = plan$stat_po_coef_idx,
-    stat_npo_coef_idx = plan$stat_npo_coef_idx,
-    vis_po_coef_idx = plan$vis_po_coef_idx,
-    vis_npo_coef_idx = plan$vis_npo_coef_idx,
-    bp_po_coef_idx = plan$bp_po_coef_idx,
-    bp_npo_coef_idx = plan$bp_npo_coef_idx,
-    cutpoints = coefs$cutpoints,
-    po_coefs = coefs$po_coefs,
-    npo_coefs = coefs$npo_coefs,
-    skip_draws = rep(FALSE, D),
-    non_absorb = plan$non_absorb_idx,
-    absorb = plan$absorb_idx,
-    n_times = plan$T,
-    profile_counts = plan$profile_counts,
-    output_mode = 2L,
-    n_groups = as.integer(n_by),
-    row_group = by_setup$u_to_by,
-    row_weights = row_weights,
-    n_cf = as.integer(n_cf),
-    tb_rt = tb_rt,
-    rcs_stat_updates = list(),
-    rcs_time_updates = list(),
-    n_threads = n_threads
-  )
+  res <- if (is_nonpo) {
+    r_npo <- run_sop_nonpo_batch(
+      plan = plan,
+      theta_draws = t(beta_draws),
+      output_mode = 2L,
+      n_groups = as.integer(n_by),
+      row_group = by_setup$u_to_by,
+      row_weights = row_weights,
+      n_cf = as.integer(n_cf),
+      tb_rt = tb_rt,
+      skip_draws = rep(FALSE, D),
+      n_threads = n_threads
+    )
+    r_npo$cross_visit <- integer(D)
+    r_npo
+  } else {
+    cpp_run_sop_factorized_batch(
+      X_init_po = plan$X_init_po,
+      X_init_npo = plan$X_init_npo,
+      X_pat_po = plan$X_pat_po,
+      X_pat_npo = plan$X_pat_npo,
+      X_stat_po = plan$X_stat_po,
+      X_stat_npo = plan$X_stat_npo,
+      X_time = plan$X_time,
+      X_prev = plan$X_prev,
+      bvis_coef_idx = plan$bvis_coef_idx,
+      bvis_stat_idx = plan$bvis_stat_idx,
+      bvis_time_idx = plan$bvis_time_idx,
+      bprev_coef_idx = plan$bprev_coef_idx,
+      bprev_stat_idx = plan$bprev_stat_idx,
+      bprev_prev_idx = plan$bprev_prev_idx,
+      X_vis_po = plan$X_vis_po,
+      X_vis_npo = plan$X_vis_npo,
+      X_bp_po = plan$X_bp_po,
+      X_bp_npo = plan$X_bp_npo,
+      pat_po_coef_idx = plan$pat_po_coef_idx,
+      pat_npo_coef_idx = plan$pat_npo_coef_idx,
+      stat_po_coef_idx = plan$stat_po_coef_idx,
+      stat_npo_coef_idx = plan$stat_npo_coef_idx,
+      vis_po_coef_idx = plan$vis_po_coef_idx,
+      vis_npo_coef_idx = plan$vis_npo_coef_idx,
+      bp_po_coef_idx = plan$bp_po_coef_idx,
+      bp_npo_coef_idx = plan$bp_npo_coef_idx,
+      cutpoints = coefs$cutpoints,
+      po_coefs = coefs$po_coefs,
+      npo_coefs = coefs$npo_coefs,
+      skip_draws = rep(FALSE, D),
+      non_absorb = plan$non_absorb_idx,
+      absorb = plan$absorb_idx,
+      n_times = plan$T,
+      profile_counts = plan$profile_counts,
+      output_mode = 2L,
+      n_groups = as.integer(n_by),
+      row_group = by_setup$u_to_by,
+      row_weights = row_weights,
+      n_cf = as.integer(n_cf),
+      tb_rt = tb_rt,
+      rcs_stat_updates = list(),
+      rcs_time_updates = list(),
+      n_threads = n_threads
+    )
+  }
 
   if (any(res$cross_visit > 0L) || any(res$error_code != 0L)) {
     return(NULL)
@@ -966,15 +1068,27 @@ comparison_simulation_draws_fast <- function(
   validate_fast_previous_state_support(model_fast, settings)
   prof_counts <- rep.int(as.integer(base_counts), times = n_cf)
 
-  plan <- compile_sop_factorized_plan(
-    model = model_fast,
-    newdata_u = newdata_u_cf_prep,
-    times = setup$times,
-    settings = settings,
-    profile_counts = prof_counts,
-    rows_prepared = TRUE
-  )
-  if (is.null(plan) || factorized_plan_bytes(plan) > max_plan_bytes) {
+  is_nonpo <- mostr_is_nonpo_fit(model_fast)
+  plan <- if (is_nonpo) {
+    compile_sop_nonpo_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf_prep,
+      times = setup$times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  } else {
+    compile_sop_factorized_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf_prep,
+      times = setup$times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  }
+  if (is.null(plan) || (!is_nonpo && factorized_plan_bytes(plan) > max_plan_bytes)) {
     return(NULL)
   }
 
@@ -988,8 +1102,12 @@ comparison_simulation_draws_fast <- function(
     return(NULL)
   }
 
-  coefs <- beta_draws_to_factorized_coefs(beta_draws, plan, model_fast)
-  if (is.null(coefs)) {
+  coefs <- if (!is_nonpo) {
+    beta_draws_to_factorized_coefs(beta_draws, plan, model_fast)
+  } else {
+    NULL
+  }
+  if (!is_nonpo && is.null(coefs)) {
     return(NULL)
   }
 
@@ -1007,12 +1125,22 @@ comparison_simulation_draws_fast <- function(
   if (can_dedup_base) {
     # Map every row of `object` to its corresponding row in `u_template` using
     # `rowid` / `rowidcf` (mapped to `1..U_base` via `base_map`) + key cols.
-    u_arr0 <- array(
+    u_vals0 <- if (is_nonpo) {
+      as.double(run_sop_nonpo_batch(
+        plan = plan,
+        theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+        output_mode = 1L,
+        n_threads = 1L
+      )$values)
+    } else {
       as.double(run_sop_factorized_point(
         plan = plan,
         Gamma = get_effective_coefs(model_fast),
         output_mode = 1L
-      )),
+      ))
+    }
+    u_arr0 <- array(
+      u_vals0,
       dim = c(plan$U, plan$T, plan$K),
       dimnames = list(NULL, plan$times, as_state_labels(settings$y_levels))
     )
@@ -1066,51 +1194,68 @@ comparison_simulation_draws_fast <- function(
     }
   }
 
-  res <- cpp_run_sop_factorized_batch(
-    X_init_po = plan$X_init_po,
-    X_init_npo = plan$X_init_npo,
-    X_pat_po = plan$X_pat_po,
-    X_pat_npo = plan$X_pat_npo,
-    X_stat_po = plan$X_stat_po,
-    X_stat_npo = plan$X_stat_npo,
-    X_time = plan$X_time,
-    X_prev = plan$X_prev,
-    bvis_coef_idx = plan$bvis_coef_idx,
-    bvis_stat_idx = plan$bvis_stat_idx,
-    bvis_time_idx = plan$bvis_time_idx,
-    bprev_coef_idx = plan$bprev_coef_idx,
-    bprev_stat_idx = plan$bprev_stat_idx,
-    bprev_prev_idx = plan$bprev_prev_idx,
-    X_vis_po = plan$X_vis_po,
-    X_vis_npo = plan$X_vis_npo,
-    X_bp_po = plan$X_bp_po,
-    X_bp_npo = plan$X_bp_npo,
-    pat_po_coef_idx = plan$pat_po_coef_idx,
-    pat_npo_coef_idx = plan$pat_npo_coef_idx,
-    stat_po_coef_idx = plan$stat_po_coef_idx,
-    stat_npo_coef_idx = plan$stat_npo_coef_idx,
-    vis_po_coef_idx = plan$vis_po_coef_idx,
-    vis_npo_coef_idx = plan$vis_npo_coef_idx,
-    bp_po_coef_idx = plan$bp_po_coef_idx,
-    bp_npo_coef_idx = plan$bp_npo_coef_idx,
-    cutpoints = coefs$cutpoints,
-    po_coefs = coefs$po_coefs,
-    npo_coefs = coefs$npo_coefs,
-    skip_draws = rep(FALSE, D),
-    non_absorb = plan$non_absorb_idx,
-    absorb = plan$absorb_idx,
-    n_times = plan$T,
-    profile_counts = plan$profile_counts,
-    output_mode = 1L,
-    n_groups = 1L,
-    row_group = integer(),
-    row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-    n_cf = 0L,
-    tb_rt = list(),
-    rcs_stat_updates = list(),
-    rcs_time_updates = list(),
-    n_threads = n_threads
-  )
+  res <- if (is_nonpo) {
+    r_npo <- run_sop_nonpo_batch(
+      plan = plan,
+      theta_draws = t(beta_draws),
+      output_mode = 1L,
+      n_groups = 1L,
+      row_group = integer(),
+      row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      n_cf = 0L,
+      tb_rt = list(),
+      skip_draws = rep(FALSE, D),
+      n_threads = n_threads
+    )
+    r_npo$cross_visit <- integer(D)
+    r_npo
+  } else {
+    cpp_run_sop_factorized_batch(
+      X_init_po = plan$X_init_po,
+      X_init_npo = plan$X_init_npo,
+      X_pat_po = plan$X_pat_po,
+      X_pat_npo = plan$X_pat_npo,
+      X_stat_po = plan$X_stat_po,
+      X_stat_npo = plan$X_stat_npo,
+      X_time = plan$X_time,
+      X_prev = plan$X_prev,
+      bvis_coef_idx = plan$bvis_coef_idx,
+      bvis_stat_idx = plan$bvis_stat_idx,
+      bvis_time_idx = plan$bvis_time_idx,
+      bprev_coef_idx = plan$bprev_coef_idx,
+      bprev_stat_idx = plan$bprev_stat_idx,
+      bprev_prev_idx = plan$bprev_prev_idx,
+      X_vis_po = plan$X_vis_po,
+      X_vis_npo = plan$X_vis_npo,
+      X_bp_po = plan$X_bp_po,
+      X_bp_npo = plan$X_bp_npo,
+      pat_po_coef_idx = plan$pat_po_coef_idx,
+      pat_npo_coef_idx = plan$pat_npo_coef_idx,
+      stat_po_coef_idx = plan$stat_po_coef_idx,
+      stat_npo_coef_idx = plan$stat_npo_coef_idx,
+      vis_po_coef_idx = plan$vis_po_coef_idx,
+      vis_npo_coef_idx = plan$vis_npo_coef_idx,
+      bp_po_coef_idx = plan$bp_po_coef_idx,
+      bp_npo_coef_idx = plan$bp_npo_coef_idx,
+      cutpoints = coefs$cutpoints,
+      po_coefs = coefs$po_coefs,
+      npo_coefs = coefs$npo_coefs,
+      skip_draws = rep(FALSE, D),
+      non_absorb = plan$non_absorb_idx,
+      absorb = plan$absorb_idx,
+      n_times = plan$T,
+      profile_counts = plan$profile_counts,
+      output_mode = 1L,
+      n_groups = 1L,
+      row_group = integer(),
+      row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      n_cf = 0L,
+      tb_rt = list(),
+      rcs_stat_updates = list(),
+      rcs_time_updates = list(),
+      n_threads = n_threads
+    )
+  }
 
   if (any(res$cross_visit > 0L) || any(res$error_code != 0L)) {
     return(NULL)

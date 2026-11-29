@@ -968,6 +968,9 @@ mostr_model_matrix <- function(model, newdata, include_intercept = TRUE) {
 }
 
 predict_mostr_response_markov <- function(object, newdata) {
+  if (mostr_is_nonpo_fit(object)) {
+    return(mostr_nonpo_predict_probs(object, newdata = newdata))
+  }
   Gamma <- get_effective_coefs(object)
   X <- mostr_model_matrix(object, newdata, include_intercept = TRUE)
   X <- X[, colnames(Gamma), drop = FALSE]
@@ -1101,6 +1104,63 @@ robcov_mostr <- function(
     )
   }
 
+  if (mostr_is_nonpo_fit(fit)) {
+    n_clusters <- NULL
+    if (!is.null(cluster)) {
+      cluster <- align_cluster_orm(fit, cluster, n)
+      if (anyNA(cluster)) {
+        mostr_abort(
+          "'cluster' contains missing values after alignment with the fitted data."
+        )
+      }
+      represented_cluster <- cluster[represented]
+      n_clusters <- length(unique(represented_cluster))
+      if (n_clusters < 2L) {
+        mostr_abort(
+          "Cluster-robust covariance requires at least two clusters represented ",
+          "by positive-weight rows."
+        )
+      }
+    }
+    if (is.null(cadjust)) {
+      cadjust <- !is.null(cluster)
+    }
+    if (!is.logical(cadjust) || length(cadjust) != 1L || is.na(cadjust)) {
+      mostr_abort("`cadjust` must be TRUE or FALSE.")
+    }
+    assembled <- mostr_nonpo_assemble_vcov(
+      fit = fit,
+      type = type,
+      cadjust = cadjust,
+      n_clusters = n_clusters,
+      n_represented = n_represented,
+      unconditional_vcov = isTRUE(fit$nonpo_fit_info$unconditional_vcov)
+    )
+    result <- fit
+    result$var <- assembled$vcov
+    result$clusterInfo <- list(
+      name = if (is.null(cluster)) NULL else "cluster",
+      n = n_clusters %||% n_represented
+    )
+    attr(result, "markov_robust_covariance") <- list(
+      implementation = "mostr::robcov_mostr",
+      backend = "mostr",
+      cluster = cluster,
+      type = type,
+      cadjust = cadjust,
+      adjustment_factor = assembled$adjustment_factor,
+      n_rows = n,
+      n_represented_rows = n_represented,
+      n_parameters = p,
+      n_clusters = n_clusters,
+      bread_convention = "wood_hybrid_unconditional",
+      weighted = weighted,
+      penalty_gradient_removed = TRUE,
+      covariance_identity = assembled$vcov
+    )
+    return(result)
+  }
+
   if (!is.null(cluster)) {
     cluster <- align_cluster_orm(fit, cluster, n)
     if (anyNA(cluster)) {
@@ -1225,8 +1285,10 @@ robcov_mostr <- function(
 
 #' Methods for native `mostr_fit` models
 #'
-#' Standard R extractor, prediction, and summary methods for proportional-odds
-#' models fitted by [mostm()] with `engine = "mostr"`.
+#' Standard R extractor, prediction, and summary methods for cumulative-logit
+#' models fitted by [mostm()] with `engine = "mostr"`, including pure
+#' proportional-odds models and models with penalized `s()` smooths or
+#' `non_po` log-spacing terms.
 #'
 #' @param object,x,formula A `mostr_fit` object returned by
 #'   `mostm(..., engine = "mostr")`.
@@ -1245,19 +1307,24 @@ robcov_mostr <- function(
 #'   methods).
 #'
 #' @return
-#' * `coef()`: named numeric vector of threshold intercepts and slope
-#'   coefficients.
+#' * `coef()`: named numeric vector of fitted parameters (threshold intercepts
+#'   and slopes for pure proportional-odds fits; anchor intercept, location
+#'   slopes, baseline log-spacings, and non-PO spacing coefficients when `s()`
+#'   or `non_po` is used).
 #' * `vcov()`: covariance matrix of the coefficients (patient-clustered robust
-#'   covariance when stored on the fit, otherwise the model-based inverse
+#'   covariance when stored on the fit, including smoothing-parameter
+#'   uncertainty for REML penalized fits, otherwise the model-based inverse
 #'   information).
 #' * `logLik()`: an object of class `"logLik"` with attributes `df` and `nobs`.
 #' * `nobs()`: integer number of fitted rows.
 #' * `terms()`, `formula()`: the model `terms` or `formula`.
-#' * `model.frame()`, `model.matrix()`: the model frame or design matrix.
+#' * `model.frame()`, `model.matrix()`: the model frame or location design matrix.
 #' * `predict()`: numeric matrix of cumulative log-odds, cumulative
 #'   probabilities, or state probabilities.
 #' * `summary()`: an object of class `"summary.mostr_fit"` with a coefficient
-#'   table (`Estimate`, `Std. Error`, `z value`, `Pr(>|z|)`).
+#'   table (`Estimate`, `Std. Error`, `z value`, `Pr(>|z|)`) and, when `s()` or
+#'   `non_po` terms are present, a per-term effective-degrees-of-freedom and
+#'   smoothing-parameter table.
 #' * `print()`: returns `x` invisibly.
 #'
 #' @name mostr_fit-methods
@@ -1334,6 +1401,9 @@ model.matrix.mostr_fit <- function(object, newdata = NULL, ...) {
   if (is.null(newdata)) {
     return(cbind("(Intercept)" = 1, object$x))
   }
+  if (mostr_is_nonpo_fit(object)) {
+    return(cbind("(Intercept)" = 1, mostr_nonpo_eval_design(object, newdata)$X_loc))
+  }
   mostr_model_matrix(object, newdata = newdata, include_intercept = TRUE)
 }
 
@@ -1346,6 +1416,19 @@ predict.mostr_fit <- function(
   ...
 ) {
   type <- match.arg(type)
+  if (mostr_is_nonpo_fit(object)) {
+    eta <- mostr_nonpo_predict_eta(object, newdata = newdata)
+    if (type == "lp") {
+      return(eta)
+    }
+    if (type == "fitted") {
+      return(stats::plogis(eta))
+    }
+    probs <- lp_to_probs(eta, ncol(eta))
+    colnames(probs) <- as_state_labels(object$yunique)
+    rownames(probs) <- rownames(eta)
+    return(probs)
+  }
   X <- if (is.null(newdata)) {
     cbind("(Intercept)" = 1, object$x)
   } else {
@@ -1370,6 +1453,28 @@ predict.mostr_fit <- function(
   probs
 }
 
+mostr_print_smooth_table <- function(tbl, phi = NULL, digits = 3L) {
+  if (!is.data.frame(tbl) || nrow(tbl) == 0L) {
+    return(invisible(NULL))
+  }
+  cat("Smooth and non-PO terms:\n")
+  disp <- data.frame(
+    Part = tbl$part,
+    Term = tbl$term,
+    `edf / max_k` = sprintf("%.2f / %d", tbl$edf, tbl$max_k),
+    sp = tbl$sp,
+    Method = tbl$method,
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  )
+  print(disp, row.names = FALSE, right = FALSE)
+  if (!is.null(phi) && is.finite(phi)) {
+    cat(sprintf("Quasi-REML clustering dispersion (phi): %.3f\n", phi))
+  }
+  cat("\n")
+  invisible(NULL)
+}
+
 #' @rdname mostr_fit-methods
 #' @export
 print.mostr_fit <- function(
@@ -1386,9 +1491,25 @@ print.mostr_fit <- function(
     " | States:", length(x$yunique),
     if (!is.null(x$clusterInfo$n)) paste0(" | Clusters: ", x$clusterInfo$n) else "",
     " | Log-likelihood:", format(x$loglik, digits = digits),
-    " | Iterations:", x$iter,
-    "\n\n"
+    if (mostr_is_nonpo_fit(x)) {
+      paste0(
+        " | Effective df: ",
+        format(x$df, digits = digits),
+        " | Iterations: ",
+        x$iter,
+        " (outer: ",
+        x$iter_outer %||% 0L,
+        ")"
+      )
+    } else {
+      paste0(" | Iterations: ", x$iter)
+    },
+    "\n\n",
+    sep = ""
   )
+  if (mostr_is_nonpo_fit(x)) {
+    mostr_print_smooth_table(x$smooth_summary, phi = x$phi, digits = digits)
+  }
   cat("Coefficients:\n")
   print.default(format(stats::coef(x), digits = digits), print.gap = 2L, quote = FALSE)
   cat("\n")
@@ -1416,6 +1537,12 @@ summary.mostr_fit <- function(object, ...) {
     list(
       call = object$call,
       formula = object$formula,
+      non_po = object$non_po,
+      is_nonpo = mostr_is_nonpo_fit(object),
+      smooth_summary = object$smooth_summary,
+      phi = object$phi,
+      unconditional_vcov = isTRUE(object$nonpo_fit_info$unconditional_vcov),
+      iter_outer = object$iter_outer,
       coefficients = coef_table,
       nobs = object$nobs,
       n_states = length(object$yunique),
@@ -1452,12 +1579,36 @@ print.summary.mostr_fit <- function(
     " | States:", x$n_states,
     if (!is.null(x$n_clusters)) paste0(" | Clusters: ", x$n_clusters) else "",
     " | Log-likelihood:", format(x$loglik, digits = digits),
-    " | Iterations:", x$iter,
-    "\n"
+    if (isTRUE(x$is_nonpo)) {
+      paste0(
+        " | Effective df: ",
+        format(x$df, digits = digits),
+        " | Iterations: ",
+        x$iter,
+        " (outer: ",
+        x$iter_outer %||% 0L,
+        ")"
+      )
+    } else {
+      paste0(" | Iterations: ", x$iter)
+    },
+    "\n",
+    sep = ""
   )
   if (isTRUE(x$robust)) {
+    se_label <- if (isTRUE(x$is_nonpo)) {
+      if (isTRUE(x$unconditional_vcov)) {
+        "cluster-robust Wood-unconditional"
+      } else {
+        "cluster-robust Wood-hybrid"
+      }
+    } else {
+      "cluster-robust"
+    }
     cat(
-      "Standard errors: cluster-robust (",
+      "Standard errors: ",
+      se_label,
+      " (",
       x$robust_type %||% "HC0",
       if (isTRUE(x$robust_cadjust)) ", cadjust = TRUE" else ", cadjust = FALSE",
       ")\n",
@@ -1465,6 +1616,10 @@ print.summary.mostr_fit <- function(
     )
   } else {
     cat("Standard errors: model-based\n")
+  }
+  if (isTRUE(x$is_nonpo)) {
+    cat("\n")
+    mostr_print_smooth_table(x$smooth_summary, phi = x$phi, digits = digits)
   }
   cat("\nCoefficients:\n")
   stats::printCoefmat(

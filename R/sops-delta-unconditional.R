@@ -3,16 +3,19 @@
 delta_validate_full_po_model <- function(model) {
   fit <- sop_delta_backend_model(model)
 
+  if (inherits(fit, "mostr_fit")) {
+    stop_delta_mostr_unsupported()
+  }
   if (inherits(fit, "blrm")) {
     mostr_abort(
       "Analytical unconditional inference supports only frequentist full ",
       "proportional-odds orm and vglm models; blrm models are not supported."
     )
   }
-  if (!inherits(fit, c("mostr_fit", "orm", "vglm"))) {
+  if (!inherits(fit, c("orm", "vglm"))) {
     mostr_abort(
       "Analytical unconditional inference supports only full proportional-odds ",
-      "mostr_fit, orm, and vglm models."
+      "orm and vglm models."
     )
   }
 
@@ -168,7 +171,10 @@ delta_fitting_row_count <- function(model) {
   if (inherits(fit, "vglm")) {
     return(as.integer(stats::nobs(fit, type = "lm")))
   }
-  if (inherits(fit, c("mostr_fit", "orm"))) {
+  if (inherits(fit, "mostr_fit")) {
+    stop_delta_mostr_unsupported()
+  }
+  if (inherits(fit, "orm")) {
     if (!is.null(fit$x)) {
       return(nrow(fit$x))
     }
@@ -187,7 +193,7 @@ delta_fitting_row_count <- function(model) {
 
   mostr_abort(
     "Analytical unconditional inference supports only full proportional-odds ",
-    "mostr_fit, orm, and vglm models."
+    "orm and vglm models."
   )
 }
 
@@ -589,40 +595,6 @@ get_delta_cluster_vcov <- function(model, cluster = NULL, vcov = NULL) {
       robust,
       if (use_stored) "stored_robcov_vglm" else "computed_robcov_vglm"
     )
-  } else if (inherits(fit, "mostr_fit")) {
-    stored_metadata <- orm_robust_metadata(model)
-    use_stored <- is.null(cluster) &&
-      mostr_stored_covariance_valid(model, cluster_info$cluster)
-    robust <- if (use_stored) {
-      model
-    } else {
-      robcov_mostr(
-        fit,
-        cluster = cluster_info$cluster,
-        type = stored_metadata$type %||% "HC0",
-        cadjust = stored_metadata$cadjust %||% TRUE
-      )
-    }
-    covariance <- delta_validate_named_matrix(
-      robust$var,
-      names(beta),
-      "patient-cluster robust covariance",
-      positive_semidefinite = TRUE
-    )
-    metadata <- list(
-      source = if (use_stored) {
-        "stored_markov_robcov_mostr"
-      } else {
-        "computed_markov_robcov_mostr"
-      },
-      covariance = "patient_cluster_robust",
-      backend = "mostr",
-      type = orm_robust_metadata(robust)$type,
-      cadjust = orm_robust_metadata(robust)$cadjust,
-      adjustment_factor = orm_robust_metadata(robust)$adjustment_factor,
-      bread_type = orm_robust_metadata(robust)$bread_convention,
-      n_clusters = orm_robust_metadata(robust)$n_clusters
-    )
   } else {
     stored_metadata <- orm_robust_metadata(model)
     use_stored <- is.null(cluster) &&
@@ -713,7 +685,7 @@ get_delta_score_components <- function(model, cluster = NULL) {
   beta <- sop_delta_raw_coef(model)
   fit <- sop_delta_backend_model(model)
   delta_reject_weighted_unconditional(model)
-  if (inherits(fit, c("mostr_fit", "orm"))) {
+  if (inherits(fit, "orm")) {
     delta_reject_penalized_orm_unconditional(fit)
   }
   cluster_info <- resolve_delta_cluster(model, cluster = cluster)
@@ -750,15 +722,11 @@ get_delta_score_components <- function(model, cluster = NULL) {
       length(cluster_info$ids)
     )
     rownames(scores) <- cluster_info$ids
-    bread_raw <- if (inherits(fit, "mostr_fit")) {
-      mostr_model_bread(fit)$bread
-    } else {
-      delta_normalize_orm_backend_matrix(
-        orm_model_bread(fit)$bread,
-        fit,
-        names(beta)
-      )
-    }
+    bread_raw <- delta_normalize_orm_backend_matrix(
+      orm_model_bread(fit)$bread,
+      fit,
+      names(beta)
+    )
     bread <- delta_validate_named_matrix(
       bread_raw,
       names(beta),
@@ -766,11 +734,7 @@ get_delta_score_components <- function(model, cluster = NULL) {
       positive_definite = TRUE
     )
     component_metadata <- list(
-      bread_source = if (inherits(fit, "mostr_fit")) {
-        "mostr_inverse_total_information"
-      } else {
-        "rms_inverse_total_information"
-      },
+      bread_source = "rms_inverse_total_information",
       backend_hc_type_ignored = NA_character_,
       backend_cadjust_ignored = NA,
       cluster_source = cluster_info$metadata$source,

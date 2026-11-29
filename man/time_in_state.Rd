@@ -175,10 +175,12 @@ fit <- mostm(
 day_of_visit <- c("1" = 3, "2" = 7, "3" = 14, "4" = 28)
 
 # Average SOPs at the four visits under control and under treatment, with
-# delta-method standard errors
+# simulation standard errors
 visit_sops <- inferences(
   avg_sops(fit, variables = list(tx = c(0, 1)), times = factor(1:4)),
-  method = "delta"
+  method = "mvn",
+  n_draws = 50,
+  seed = 1
 )
 
 # Expected days outside hospital (states 1 and 2) from day 0 to day 28:

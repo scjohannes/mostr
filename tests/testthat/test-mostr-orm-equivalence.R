@@ -2,7 +2,7 @@
 # `engine = "orm"` (`rms::orm()`). Guarded with `skip_if_not_installed("rms")`
 # because `rms` is in `Suggests`.
 
-test_that("mostr and pure orm engines agree to machine precision on point estimates, vcov, SOPs, and delta SEs", {
+test_that("mostr and pure orm engines agree to machine precision on point estimates, vcov, and SOPs (and mostr refuses delta)", {
   skip_if_not_installed("rms")
 
   md <- grid_cell_data(grid_cell("mostr"))
@@ -23,11 +23,12 @@ test_that("mostr and pure orm engines agree to machine precision on point estima
   expect_equal(s_m$estimate, s_o$estimate, tolerance = 1e-10)
 
   for (vc in c("conditional", "unconditional")) {
-    d_m <- inferences(s_m, method = "delta", vcov = vc)
+    expect_error(
+      inferences(s_m, method = "delta", vcov = vc),
+      class = "mostr_delta_unsupported_engine"
+    )
     d_o <- inferences(s_o, method = "delta", vcov = vc)
-    expect_equal(d_m$std.error, d_o$std.error, tolerance = 1e-10, info = vc)
-    expect_equal(d_m$conf.low, d_o$conf.low, tolerance = 1e-10, info = vc)
-    expect_equal(d_m$conf.high, d_o$conf.high, tolerance = 1e-10, info = vc)
+    expect_true(all(is.finite(d_o$std.error) & d_o$std.error >= 0))
   }
 })
 

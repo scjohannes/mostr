@@ -20,7 +20,9 @@ inference_crossing_settings <- function() {
   settings <- list()
   for (engine in grid_engines()) {
     for (time in c("linear", grid_spline_time(engine), "factor")) {
+      cell_has_delta <- grid_has_delta(grid_cell(engine, time = time))
       for (method in methods) {
+        if (method$method == "delta" && !cell_has_delta) next
         settings[[length(settings) + 1L]] <- inference_setting(
           engine = engine,
           time = time,
@@ -147,8 +149,17 @@ test_that("`type` and `cadjust` change conditional but not unconditional varianc
       }
       suppressWarnings(do.call(mostm, args))
     }
+    fits <- list(hc0 = fit_with("HC0", FALSE), hc1 = fit_with("HC1", TRUE))
+    if (!grid_has_delta(cell)) {
+      expect_gt(
+        max(abs(stats::vcov(fits$hc0) - stats::vcov(fits$hc1))),
+        1e-8,
+        label = paste(engine, "robust vcov follows the correction")
+      )
+      next
+    }
     variances <- lapply(
-      list(hc0 = fit_with("HC0", FALSE), hc1 = fit_with("HC1", TRUE)),
+      fits,
       function(fit) {
         average <- avg_sops(
           fit,

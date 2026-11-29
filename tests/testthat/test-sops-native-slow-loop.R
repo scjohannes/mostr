@@ -173,11 +173,8 @@ test_that("second-order recursion on a first-order fit reproduces first-order SO
 
 test_that("analytical derivatives match numerical differences of public results", {
   skip_on_cran()
-  # Analytical inference supports first-order, full proportional-odds fits.
-  cells <- Filter(
-    function(cell) cell$order == 1L && cell$odds == "full",
-    grid_core_cells()
-  )
+  # Analytical inference supports first-order, full proportional-odds orm/vglm fits.
+  cells <- Filter(grid_has_delta, grid_core_cells())
   # The age column is large, which inflates the error of a central difference,
   # so this tolerance is looser than the loop's. Planted derivative bugs move
   # these numbers by 0.1 or more.

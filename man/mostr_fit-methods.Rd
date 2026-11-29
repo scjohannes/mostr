@@ -72,23 +72,30 @@ per fitted state.
 }
 \value{
 \itemize{
-\item \code{coef()}: named numeric vector of threshold intercepts and slope
-coefficients.
+\item \code{coef()}: named numeric vector of fitted parameters (threshold intercepts
+and slopes for pure proportional-odds fits; anchor intercept, location
+slopes, baseline log-spacings, and non-PO spacing coefficients when \code{s()}
+or \code{non_po} is used).
 \item \code{vcov()}: covariance matrix of the coefficients (patient-clustered robust
-covariance when stored on the fit, otherwise the model-based inverse
+covariance when stored on the fit, including smoothing-parameter
+uncertainty for REML penalized fits, otherwise the model-based inverse
 information).
 \item \code{logLik()}: an object of class \code{"logLik"} with attributes \code{df} and \code{nobs}.
 \item \code{nobs()}: integer number of fitted rows.
 \item \code{terms()}, \code{formula()}: the model \code{terms} or \code{formula}.
-\item \code{model.frame()}, \code{model.matrix()}: the model frame or design matrix.
+\item \code{model.frame()}, \code{model.matrix()}: the model frame or location design matrix.
 \item \code{predict()}: numeric matrix of cumulative log-odds, cumulative
 probabilities, or state probabilities.
 \item \code{summary()}: an object of class \code{"summary.mostr_fit"} with a coefficient
-table (\code{Estimate}, \verb{Std. Error}, \verb{z value}, \verb{Pr(>|z|)}).
+table (\code{Estimate}, \verb{Std. Error}, \verb{z value}, \verb{Pr(>|z|)}) and, when \code{s()} or
+\code{non_po} terms are present, a per-term effective-degrees-of-freedom and
+smoothing-parameter table.
 \item \code{print()}: returns \code{x} invisibly.
 }
 }
 \description{
-Standard R extractor, prediction, and summary methods for proportional-odds
-models fitted by \code{\link[=mostm]{mostm()}} with \code{engine = "mostr"}.
+Standard R extractor, prediction, and summary methods for cumulative-logit
+models fitted by \code{\link[=mostm]{mostm()}} with \code{engine = "mostr"}, including pure
+proportional-odds models and models with penalized \code{s()} smooths or
+\code{non_po} log-spacing terms.
 }

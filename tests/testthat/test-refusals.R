@@ -1071,15 +1071,21 @@ inference_refusals <- list(
     "Analytical delta inference is not available for `blrm` models"
   ),
   refusal(
+    "I01b", "analytical inference on a mostr engine result",
+    function() inferences(refusal_average(refusal_orm), method = "delta"),
+    "Analytical delta-method confidence intervals (`method = \"delta\"`) are not supported for `engine = \"mostr\"`.",
+    class = "mostr_delta_unsupported_engine"
+  ),
+  refusal(
     "I02", "unconditional variance for results with one row per profile",
-    function() inferences(refusal_call(sops), method = "delta", vcov = "unconditional"),
+    function() inferences(refusal_call(sops, refusal_vglm), method = "delta", vcov = "unconditional"),
     "supports only `vcov = \"conditional\"` or a coefficient covariance matrix."
   ),
   refusal(
     "I03", "unconditional variance for an average over `newdata`",
     function() {
       inferences(
-        refusal_average(newdata = refusal_profiles()),
+        refusal_average(refusal_vglm, newdata = refusal_profiles(refusal_vglm)),
         method = "delta",
         vcov = "unconditional"
       )
@@ -1090,7 +1096,7 @@ inference_refusals <- list(
     "I04", "unconditional variance when `variables` sets the starting state",
     function() {
       inferences(
-        refusal_set_start(avg_sops),
+        refusal_set_start(avg_sops, refusal_vglm),
         method = "delta",
         vcov = "unconditional"
       )
@@ -1121,19 +1127,19 @@ inference_refusals <- list(
   ),
   refusal(
     "I08", "delta inference with percentile intervals for average comparisons",
-    function() inferences(refusal_contrast(), method = "delta", conf_type = "perc"),
+    function() inferences(refusal_contrast(refusal_vglm), method = "delta", conf_type = "perc"),
     "Analytical average comparisons require `conf_type = \"wald\"`."
   ),
   refusal(
     "I09", "delta inference with percentile intervals for average time",
-    function() inferences(refusal_call(avg_state_time), method = "delta", conf_type = "perc"),
+    function() inferences(refusal_call(avg_state_time, refusal_vglm), method = "delta", conf_type = "perc"),
     "Analytical average time requires `conf_type = \"wald\"`."
   ),
   refusal(
     "I10", "delta inference with percentile intervals for one row per profile",
     function() {
       inferences(
-        refusal_call(comparisons, variables = grid_treatments),
+        refusal_call(comparisons, refusal_vglm, variables = grid_treatments),
         method = "delta",
         conf_type = "perc"
       )
@@ -1142,7 +1148,7 @@ inference_refusals <- list(
   ),
   refusal(
     "I11", "delta inference with percentile intervals for SOPs",
-    function() inferences(refusal_average(), method = "delta", conf_type = "perc"),
+    function() inferences(refusal_average(refusal_vglm), method = "delta", conf_type = "perc"),
     "Delta SOP inference supports `conf_type = \"logit\"` or `\"wald\"`."
   ),
   refusal(
@@ -1182,7 +1188,7 @@ inference_refusals <- list(
   ),
   refusal(
     "I19", "an unknown variance type",
-    function() inferences(refusal_average(), method = "delta", vcov = "robust"),
+    function() inferences(refusal_average(refusal_vglm), method = "delta", vcov = "robust"),
     "`vcov` must be \"conditional\", \"unconditional\", NULL, or a coefficient covariance matrix."
   ),
   refusal(
@@ -1203,53 +1209,53 @@ inference_refusals <- list(
   refusal(
     "I23", "a cluster formula with two columns",
     function() {
-      inferences(refusal_average(), method = "delta", vcov = "conditional", cluster = ~ id + tx)
+      inferences(refusal_average(refusal_vglm), method = "delta", vcov = "conditional", cluster = ~ id + tx)
     },
     "A `cluster` formula must select exactly one patient ID column"
   ),
   refusal(
     "I24", "a cluster formula naming a column the fit did not store",
     function() {
-      inferences(refusal_average(), method = "delta", vcov = "conditional", cluster = ~ region)
+      inferences(refusal_average(refusal_vglm), method = "delta", vcov = "conditional", cluster = ~ region)
     },
     "requires that column in the model's stored fitting data."
   ),
   refusal(
     "I25", "a cluster vector of the wrong length",
     function() {
-      inferences(refusal_average(), method = "delta", vcov = "conditional", cluster = 1:3)
+      inferences(refusal_average(refusal_vglm), method = "delta", vcov = "conditional", cluster = 1:3)
     },
-    "Length of `cluster` (3) does not match"
+    "Length of 'cluster' must equal nobs(fit, type = \"lm\")"
   ),
   refusal(
     "I26", "a covariance matrix whose names are not the model's coefficients",
     function() {
       V <- diag(8)
       dimnames(V) <- list(letters[1:8], letters[1:8])
-      inferences(refusal_average(), method = "delta", vcov = V)
+      inferences(refusal_average(refusal_vglm), method = "delta", vcov = V)
     },
     "must be uniquely named and match the complete raw coefficient vector."
   ),
   refusal(
     "I27", "delta inference with `by`, for SOPs",
-    function() inferences(refusal_average(by = "marker"), method = "delta", vcov = "conditional"),
+    function() inferences(refusal_average(refusal_vglm, by = "marker"), method = "delta", vcov = "conditional"),
     "Analytical delta inference with `by` is not yet supported."
   ),
   refusal(
     "I28", "delta inference with `by`, for comparisons",
-    function() inferences(refusal_contrast(by = "marker"), method = "delta", vcov = "conditional"),
+    function() inferences(refusal_contrast(refusal_vglm, by = "marker"), method = "delta", vcov = "conditional"),
     "Analytical delta inference with `by` is not yet supported."
   ),
   refusal(
     "I29", "delta inference for an average ratio",
-    function() inferences(refusal_contrast(comparison = "ratio"), method = "delta"),
+    function() inferences(refusal_contrast(refusal_vglm, comparison = "ratio"), method = "delta"),
     "currently support differences only"
   ),
   refusal(
     "I30", "delta inference for ratios of each profile",
     function() {
       inferences(
-        refusal_call(comparisons, variables = grid_treatments, comparison = "ratio"),
+        refusal_call(comparisons, refusal_vglm, variables = grid_treatments, comparison = "ratio"),
         method = "delta"
       )
     },
@@ -1257,14 +1263,14 @@ inference_refusals <- list(
   ),
   refusal(
     "I31", "delta inference for average time benefit",
-    function() inferences(refusal_contrast(estimand = "time_benefit"), method = "delta"),
+    function() inferences(refusal_contrast(refusal_vglm, estimand = "time_benefit"), method = "delta"),
     "time benefit is not yet supported."
   ),
   refusal(
     "I32", "delta inference for the time benefit of each profile",
     function() {
       inferences(
-        refusal_call(comparisons, variables = grid_treatments, estimand = "time_benefit"),
+        refusal_call(comparisons, refusal_vglm, variables = grid_treatments, estimand = "time_benefit"),
         method = "delta"
       )
     },
@@ -1407,10 +1413,10 @@ inference_refusals_with_extra_fits <- list(
   refusal(
     "I39", "unconditional variance on a penalized orm fit",
     function() {
-      fit <- refusal_refit("penalized orm", function() refusal_mostm(penalty = 1))
+      fit <- refusal_refit("penalized orm", function() refusal_mostm(penalty = 1, engine = "orm"))
       average <- do.call(
         avg_sops,
-        c(list(fit, variables = grid_treatments), grid_public_args(refusal_orm))
+        c(list(fit, variables = grid_treatments), grid_public_args(grid_cell("orm")))
       )
       inferences(average, method = "delta", vcov = "unconditional")
     },
@@ -1567,12 +1573,12 @@ test_that("a covariance matrix selects conditional variance rather than being re
   # is unconditional, so that message is reachable only from internal code.
   # The public call succeeds and equals conditional variance with the model's
   # own covariance matrix.
-  fit <- grid_fit(refusal_orm)
-  average <- refusal_average()
+  fit <- grid_fit(refusal_vglm)
+  average <- refusal_average(refusal_vglm)
   with_matrix <- inferences(
     average,
     method = "delta",
-    vcov = stats::vcov(fit, intercepts = "all")
+    vcov = get_vcov_robust(fit)
   )
   conditional <- inferences(average, method = "delta", vcov = "conditional")
   expect_equal(with_matrix$std.error, conditional$std.error, tolerance = 1e-10)

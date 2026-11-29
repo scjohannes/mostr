@@ -9,6 +9,7 @@ mostm(
   data,
   ...,
   engine = c("mostr", "orm", "vglm", "blrm"),
+  non_po = NULL,
   id_var,
   time_var = "time",
   p_var = "yprev",
@@ -57,8 +58,13 @@ engine is an error that names the engine it belongs to.
 \itemize{
 \item \code{"mostr"}: native solver and regularization arguments: \code{maxit}, \code{eps},
 \code{gradtol}, \code{abstol}, \code{minstepsize}, \code{maxetastep}, \code{scale}, \code{initial},
-\code{penalty}, \code{penalty.matrix}, \code{var.penalty}, \code{normwt}, \code{na.action}, and
-\code{linear.predictors}.
+\code{penalty}, \code{penalty.matrix}, \code{var.penalty}, \code{normwt}, \code{na.action},
+\code{linear.predictors}, plus penalized spline / \code{non_po} controls
+\code{non_po_sp} (optional fixed smoothing parameter for bare \code{non_po} terms),
+\code{quasi_reml} (logical, default \code{TRUE}, applies patient-clustered
+dispersion protection when selecting smoothing parameters),
+\code{unconditional_vcov} (logical, default \code{TRUE}, adds smoothing-parameter
+selection uncertainty to \code{vcov(fit)}), \code{max_outer}, and \code{reml_tol}.
 \item \code{"orm"}: arguments of \code{\link[rms:orm]{rms::orm()}} and \code{\link[rms:orm.fit]{rms::orm.fit()}}, such as
 \code{penalty}, \code{maxit}, or \code{na.action}.
 \item \code{"vglm"}: arguments of \code{\link[VGAM:vglm]{VGAM::vglm()}}, such as \code{family}, \code{constraints},
@@ -90,6 +96,13 @@ arguments that control this (\code{x} and \code{y} for rms and rmsb, \code{x.arg
 
 \item{engine}{The fitting engine: \code{"mostr"} (the default), \code{"orm"},
 \code{"vglm"}, or \code{"blrm"}. See the description above.}
+
+\item{non_po}{Optional one-sided formula specifying predictors whose effects
+may vary across the thresholds between ordinal states (partial
+proportional odds), available for \code{engine = "mostr"} only. For example,
+\code{non_po = ~ tx}, \code{non_po = ~ tx + time}, or \code{non_po = ~ tx + s(time)}.
+Every variable in \code{non_po} must also appear on the right-hand side of
+\code{formula}. See "Penalized splines and non-proportional odds" below.}
 
 \item{id_var}{Name of the column in \code{data} that identifies patients, for
 example \code{"id"}. It is required, because the rows of one patient belong
@@ -189,12 +202,24 @@ include the state at the previous visit (\code{yprev}), time, and treatment.
 The model is a cumulative logit (proportional odds) model. \code{engine}
 chooses how it is fitted:
 \itemize{
-\item \code{"mostr"} (the default) uses \code{mostr}'s built-in proportional-odds
-cumulative logit engine, implemented in compiled C++ with standard base R
-formula handling (\code{stats::model.frame()} and \code{stats::model.matrix()}). It
-requires no external modeling packages and natively supports base R basis
-functions such as \code{splines::ns()}, \code{splines::bs()}, \code{stats::poly()}, and
-inline \code{factor()} terms.
+\item \code{"mostr"} (the default) uses \code{mostr}'s built-in cumulative logit engine,
+implemented in compiled C++ with standard base R formula handling
+(\code{stats::model.frame()} and \code{stats::model.matrix()}). It requires no
+external modeling packages and supports:
+\itemize{
+\item standard base R basis functions (\code{splines::ns()}, \code{splines::bs()},
+\code{stats::poly()}, inline \code{factor()}),
+\item self-tuning penalized cubic splines \code{s(x)} (and smooth interactions such
+as \code{tx * s(time)}) directly inside \code{formula}, and
+\item guaranteed non-crossing partial proportional odds via \code{non_po = ~ ...},
+which parameterizes adjacent threshold spacings on the log scale so
+thresholds can never cross and predicted state probabilities can never
+be negative (see "Penalized splines and non-proportional odds" below and
+\href{https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html}{the splines and non-proportional-odds article}).
+For confidence intervals on \code{"mostr"} fits, use \code{inferences()} with
+\code{method = "mvn"}, \code{"bootstrap"}, or \code{"fwb"} (analytical \code{method = "delta"}
+is available only for \code{"orm"} and \code{"vglm"} fits).
+}
 \item \code{"orm"} fits by maximum likelihood with \code{\link[rms:orm]{rms::orm()}}. This engine needs
 the rms package.
 \item \code{"vglm"} fits by maximum likelihood with \code{\link[VGAM:vglm]{VGAM::vglm()}}. Use it for a
@@ -332,6 +357,61 @@ row keeps its weight, so bootstrap refits resample rows together with their
 weights.
 }
 
+\subsection{Penalized splines and non-proportional odds (\code{engine = "mostr"})}{
+
+With \code{engine = "mostr"}, you can include self-tuning penalized natural cubic
+splines \code{s(x, k = NULL, sp = NULL)} directly in \code{formula} without attaching
+any external package (\code{s()} is parsed as a formula special and is not
+exported, so it never masks \code{mgcv::s()} or \code{brms::s()}):
+\itemize{
+\item \code{x} must be numeric with at least 3 distinct values (binary and categorical
+predictors belong directly in the formula without \code{s()}).
+\item \code{k} sets the maximum basis size (default \code{min(10, n_unique)}): one
+unpenalized linear term plus \code{k - 2} penalized curved modes that shrink
+toward a straight line when the relationship is linear.
+\item Smooth interactions such as \code{tx * s(time)} keep main effects of \code{tx} and
+linear \code{time} unpenalized while shrinking the entire interaction deviation
+(both linear and curved parts) toward zero when treatment does not vary
+over time.
+\item \code{sp = NULL} (the default) selects smoothing parameters automatically by
+Laplace-REML with patient-clustered dispersion protection (\code{quasi_reml});
+pass a non-negative number to fix \code{sp}.
+}
+
+To relax proportional odds without risking crossed thresholds or negative
+state probabilities, pass a one-sided formula to \code{non_po}. With \eqn{K}
+observed states (\eqn{M = K - 1} thresholds and \eqn{G = K - 2} adjacent
+spacings), the model anchors a middle threshold with the location linear
+predictor and models the \eqn{G} adjacent spacings on the log scale,
+\eqn{\Delta_{i,g} = \exp(u_{i,g}) > 0}, so the thresholds always remain
+strictly ordered. Each term in \code{non_po} is penalized toward zero (pure
+proportional odds):
+\itemize{
+\item Bare terms such as \code{non_po = ~ tx} or \code{non_po = ~ tx + time} use up to
+\code{min(G, 10)} basis functions across state spacings (\code{I_G} when
+\eqn{G \le 10}, recovering both smooth trends and sharp 1- or 2-threshold
+steps, and a smooth low-rank basis when \eqn{G > 10}).
+\item \code{s(tx, k = 5)} on a binary or categorical variable inside \code{non_po} sets
+the maximum state-axis basis size to \code{min(G, k)} (\code{k = 1} gives an exact
+1-df location-scale tilt).
+\item \code{s(time)} on a continuous variable inside \code{non_po} fits a 2D
+\verb{(time x state)} surface with default \code{k = c(min(n_unique - 1, 5), min(G, 5))}.
+Pass a single integer \code{s(time, k = 6)} to cap both axes, or a length-2
+vector \code{s(time, k = c(8, 4))} to control \verb{(k_var, k_state)} separately
+(\code{s(time, k = c(1, 3))} is linear in \code{time} with up to 3 basis functions
+across states).
+\item Optional \code{sp} inside \code{s(...)} (or \code{non_po_sp} in \code{...}) fixes smoothing
+parameters for confirmatory analyses; leaving them \code{NULL} uses automatic
+quasi-REML selection.
+}
+
+When \code{formula} contains no \code{s()} and \code{non_po} is \code{NULL}, \code{engine = "mostr"}
+runs its standard unpenalized proportional-odds solver with zero extra
+overhead. See
+\href{https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html}{the splines and non-proportional-odds article}
+for worked examples.
+}
+
 \subsection{Standard errors}{
 
 For the \code{"mostr"}, \code{"orm"}, and \code{"vglm"} engines, the covariance matrix of
@@ -339,11 +419,14 @@ the coefficients stored on the fit gives standard errors that remain valid
 when the transitions of one patient are correlated. It comes from a sandwich
 estimator that adds up the contributions of each patient, as identified by
 \code{id_var} (cluster-robust standard errors); \code{type} and \code{cadjust} set its
-small-sample corrections. These standard errors are used by
-\code{inferences(method = "delta")} with conditional variance and by
-\code{inferences(method = "mvn")}. Unconditional variance also accounts for which
-patients were sampled; see \code{\link[=inferences]{inferences()}}. For the \code{"blrm"} engine,
-uncertainty comes from the posterior draws.
+small-sample corrections. For \code{"mostr"} fits with \code{s()} or \code{non_po},
+\code{vcov(fit)} combines the cluster-robust sandwich with the Bayesian smoothing
+covariance and adds smoothing-parameter selection uncertainty when
+\code{unconditional_vcov = TRUE}. These standard errors are used by
+\code{inferences(method = "mvn")} (and by \code{inferences(method = "delta")} on
+\code{"orm"} and \code{"vglm"} fits). Unconditional variance for \code{"orm"} and \code{"vglm"}
+fits also accounts for which patients were sampled; see \code{\link[=inferences]{inferences()}}. For
+the \code{"blrm"} engine, uncertainty comes from the posterior draws.
 
 \code{mostm()} stops when this covariance cannot be computed, for example when
 the fitting algorithm has not converged or some coefficients grow without

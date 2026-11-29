@@ -45,7 +45,7 @@ change_results <- function(cell, fit, id_back = identity) {
   each$id <- id_back(each$id)
   average <- call(avg_sops, variables = change_treatments)
   vcov <- if (cell$weighted) "conditional" else "unconditional"
-  list(
+  out <- list(
     each = list(each, c("id", "time", "state")),
     average = list(average, c("tx", "time", "state")),
     real_time = list(
@@ -60,18 +60,21 @@ change_results <- function(cell, fit, id_back = identity) {
         time_map = time_map
       ),
       "contrast"
-    ),
-    conditional_se = list(
+    )
+  )
+  if (grid_has_delta(cell)) {
+    out$conditional_se <- list(
       inferences(average, method = "delta", vcov = "conditional"),
       c("tx", "time", "state"),
       "std.error"
-    ),
-    average_se = list(
+    )
+    out$average_se <- list(
       inferences(average, method = "delta", vcov = vcov),
       c("tx", "time", "state"),
       "std.error"
     )
-  )
+  }
+  out
 }
 
 # The largest difference between two sets of results, for each result.
@@ -186,9 +189,14 @@ check_id_writing <- function(cell) {
 check_treatment_coding <- function(cell) {
   args <- grid_public_args(cell)
   keys <- c("tx", "time", "state")
+  has_delta <- grid_has_delta(cell)
   summaries <- function(fit, variables, back) {
     average <- do.call(avg_sops, c(list(fit, variables = variables), args))
-    with_se <- as.data.frame(inferences(average, method = "delta", vcov = "conditional"))
+    with_se <- if (has_delta) {
+      as.data.frame(inferences(average, method = "delta", vcov = "conditional"))
+    } else {
+      as.data.frame(average)
+    }
     with_se$tx <- back(with_se$tx)
     benefit <- do.call(
       avg_comparisons,
@@ -202,11 +210,13 @@ check_treatment_coding <- function(cell) {
     changed <- summaries(grid_refit(cell, name, coding$change), coding$variables, coding$back)
     label <- paste(grid_label(cell), name)
     expect_lt(grid_gap(changed$average, base$average, keys), refit_tolerance, label = label)
-    expect_lt(
-      grid_gap(changed$average, base$average, keys, "std.error"),
-      refit_tolerance,
-      label = paste(label, "standard error")
-    )
+    if (has_delta) {
+      expect_lt(
+        grid_gap(changed$average, base$average, keys, "std.error"),
+        refit_tolerance,
+        label = paste(label, "standard error")
+      )
+    }
     expect_lt(
       abs(changed$benefit - base$benefit),
       refit_tolerance,
@@ -323,9 +333,18 @@ check_constant_weight <- function(cell) {
   weighted$weighted <- TRUE
   unweighted <- cell
   unweighted$weighted <- FALSE
-  base <- change_results(unweighted, grid_fit(unweighted))
-  changed <- change_results(weighted, grid_refit(weighted, "constant weight 2", constant_weight))
+  unweighted_fit <- grid_fit(unweighted)
+  weighted_fit <- grid_refit(weighted, "constant weight 2", constant_weight)
+  base <- change_results(unweighted, unweighted_fit)
+  changed <- change_results(weighted, weighted_fit)
   base$average_se <- NULL
   changed$average_se <- NULL
   expect_same_results(base, changed, refit_tolerance, paste(grid_label(cell), "constant weight"))
+  if (!grid_has_delta(cell)) {
+    expect_lt(
+      max(abs(stats::vcov(weighted_fit) - stats::vcov(unweighted_fit))),
+      refit_tolerance,
+      label = paste(grid_label(cell), "constant weight vcov")
+    )
+  }
 }

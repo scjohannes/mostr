@@ -135,6 +135,49 @@ predict_markov_sops <- function(
     return(run_r_engine())
   }
 
+  if (mostr_is_nonpo_fit(model_fast)) {
+    validate_fast_previous_state_support(model_fast, settings)
+    use_fast_path <- mostr_use_fast_path()
+    if (!use_fast_path || !is.null(settings$p2_var) || length(dots) > 0L) {
+      return(run_r_engine())
+    }
+    dedup <- deduplicate_sop_profiles(model_fast, newdata, settings)
+    has_dedup <- !is.null(dedup) && dedup$n_unique < nrow(newdata)
+    newdata_u <- if (has_dedup) newdata[dedup$first_idx, , drop = FALSE] else newdata
+    prof_counts <- if (has_dedup) dedup$counts else rep.int(1L, nrow(newdata_u))
+    plan_npo <- compile_sop_nonpo_plan(
+      model = model_fast,
+      newdata_u = newdata_u,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+    if (is.null(plan_npo)) {
+      return(run_r_engine())
+    }
+    res <- run_sop_nonpo_batch(
+      plan = plan_npo,
+      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      output_mode = 1L,
+      n_threads = 1L
+    )
+    if (any(res$error_code != 0L)) {
+      return(run_r_engine())
+    }
+    out_u <- array(
+      as.double(res$values),
+      dim = c(plan_npo$U, plan_npo$T, plan_npo$K)
+    )
+    out <- if (has_dedup) out_u[dedup$map, , , drop = FALSE] else out_u
+    dimnames(out) <- list(
+      rownames(newdata),
+      plan_npo$times,
+      as_state_labels(settings$y_levels)
+    )
+    return(out)
+  }
+
   validate_fast_previous_state_support(model_fast, settings)
   use_fast_path <- mostr_use_fast_path()
   dedup <- if (use_fast_path) {

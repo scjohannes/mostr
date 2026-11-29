@@ -205,7 +205,7 @@ can_use_sop_bootstrap_batch <- function(model, settings, workers = NULL) {
   ) {
     return(FALSE)
   }
-  mostr_can_fast_bootstrap(model)
+  mostr_can_fast_bootstrap(model) || mostr_can_fast_nonpo_bootstrap(model)
 }
 
 # Core batched C++ engine for `avg_sops` bootstrap & FWB draws.
@@ -242,7 +242,12 @@ inferences_bootstrap_avg_sops_fast <- function(
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
 
-  mostr_ctx <- mostr_build_bootstrap_context(model, refit_data, id_var)
+  is_nonpo <- mostr_is_nonpo_fit(model)
+  mostr_ctx <- if (is_nonpo) {
+    mostr_nonpo_build_bootstrap_context(model, refit_data, id_var)
+  } else {
+    mostr_build_bootstrap_context(model, refit_data, id_var)
+  }
   if (is.null(mostr_ctx)) {
     return(NULL)
   }
@@ -295,14 +300,25 @@ inferences_bootstrap_avg_sops_fast <- function(
   validate_fast_previous_state_support(model, settings)
 
   prof_counts <- rep.int(as.integer(dedup_base$counts), times = n_cf)
-  plan <- compile_sop_factorized_plan(
-    model = model,
-    newdata_u = newdata_u_cf,
-    times = times,
-    settings = settings,
-    profile_counts = prof_counts,
-    rows_prepared = TRUE
-  )
+  plan <- if (is_nonpo) {
+    compile_sop_nonpo_plan(
+      model = model,
+      newdata_u = newdata_u_cf,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  } else {
+    compile_sop_factorized_plan(
+      model = model,
+      newdata_u = newdata_u_cf,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  }
   if (is.null(plan)) {
     return(NULL)
   }
@@ -362,15 +378,27 @@ inferences_bootstrap_avg_sops_fast <- function(
   n_threads <- mostr_resolve_threads(workers = workers)
 
   # 1. Batched mostr_fit refits for all n_boot draws.
-  refit_res <- mostr_bootstrap_refit_batch(
-    ctx = mostr_ctx,
-    method = method,
-    pat_weights = pat_weights_ctx,
-    n_threads = n_threads
-  )
-  coef_mat <- refit_res$coef_mat
-  fallback <- as.logical(refit_res$fallback)
-  draw_knots <- refit_res$draw_knots
+  if (is_nonpo) {
+    refit_res <- mostr_nonpo_bootstrap_refit_batch(
+      ctx = mostr_ctx,
+      method = method,
+      pat_matrix = pat_weights_ctx,
+      n_threads = n_threads
+    )
+    coef_mat <- refit_res$theta_mat
+    fallback <- (refit_res$status != 0L) | !refit_res$converged
+    draw_knots <- NULL
+  } else {
+    refit_res <- mostr_bootstrap_refit_batch(
+      ctx = mostr_ctx,
+      method = method,
+      pat_weights = pat_weights_ctx,
+      n_threads = n_threads
+    )
+    coef_mat <- refit_res$coef_mat
+    fallback <- as.logical(refit_res$fallback)
+    draw_knots <- refit_res$draw_knots
+  }
 
   # 2. Build per-draw normalized unique-profile weights [U x (1 or n_boot)].
   if (newdata_supplied) {
@@ -410,73 +438,90 @@ inferences_bootstrap_avg_sops_fast <- function(
     (cf_i - 1L) * n_by + by_setup$u_to_by
   }), use.names = FALSE))
 
-  # 3. Map refit coefficients + optional shifted rcs() knots into C++ inputs.
-  coef_inputs <- orm_coef_mat_to_factorized(coef_mat, plan, model)
-  if (is.null(coef_inputs)) {
-    fallback[] <- TRUE
-    coef_inputs <- list(
-      cutpoints = matrix(0, nrow = plan$M, ncol = n_boot),
-      po_coefs = matrix(0, nrow = length(plan$po_cols), ncol = n_boot),
-      npo_coefs = matrix(numeric(0), nrow = 0L, ncol = n_boot)
+  if (is_nonpo) {
+    cpp_res <- run_sop_nonpo_batch(
+      plan = plan,
+      theta_draws = coef_mat,
+      output_mode = 0L,
+      n_groups = G,
+      row_group = row_group,
+      row_weights = W_u,
+      n_cf = n_cf,
+      tb_rt = list(),
+      skip_draws = fallback,
+      n_threads = n_threads
+    )
+    cpp_res$cross_visit <- integer(n_boot)
+    cpp_res$error_visit <- integer(n_boot)
+  } else {
+    # 3. Map refit coefficients + optional shifted rcs() knots into C++ inputs.
+    coef_inputs <- orm_coef_mat_to_factorized(coef_mat, plan, model)
+    if (is.null(coef_inputs)) {
+      fallback[] <- TRUE
+      coef_inputs <- list(
+        cutpoints = matrix(0, nrow = plan$M, ncol = n_boot),
+        po_coefs = matrix(0, nrow = length(plan$po_cols), ncol = n_boot),
+        npo_coefs = matrix(numeric(0), nrow = 0L, ncol = n_boot)
+      )
+    }
+
+    rcs_upd <- build_factorized_rcs_updates(
+      plan = plan,
+      model = model,
+      newdata_u = newdata_u_cf,
+      settings = settings,
+      draw_knots = draw_knots,
+      fallback = fallback
+    )
+    fallback <- rcs_upd$fallback
+
+    # 4. Run ONE batched C++ call for all non-fallback draws!
+    cpp_res <- cpp_run_sop_factorized_batch(
+      X_init_po = plan$X_init_po,
+      X_init_npo = plan$X_init_npo,
+      X_pat_po = plan$X_pat_po,
+      X_pat_npo = plan$X_pat_npo,
+      X_stat_po = plan$X_stat_po,
+      X_stat_npo = plan$X_stat_npo,
+      X_time = plan$X_time,
+      X_prev = plan$X_prev,
+      bvis_coef_idx = plan$bvis_coef_idx,
+      bvis_stat_idx = plan$bvis_stat_idx,
+      bvis_time_idx = plan$bvis_time_idx,
+      bprev_coef_idx = plan$bprev_coef_idx,
+      bprev_stat_idx = plan$bprev_stat_idx,
+      bprev_prev_idx = plan$bprev_prev_idx,
+      X_vis_po = plan$X_vis_po,
+      X_vis_npo = plan$X_vis_npo,
+      X_bp_po = plan$X_bp_po,
+      X_bp_npo = plan$X_bp_npo,
+      pat_po_coef_idx = plan$pat_po_coef_idx,
+      pat_npo_coef_idx = plan$pat_npo_coef_idx,
+      stat_po_coef_idx = plan$stat_po_coef_idx,
+      stat_npo_coef_idx = plan$stat_npo_coef_idx,
+      vis_po_coef_idx = plan$vis_po_coef_idx,
+      vis_npo_coef_idx = plan$vis_npo_coef_idx,
+      bp_po_coef_idx = plan$bp_po_coef_idx,
+      bp_npo_coef_idx = plan$bp_npo_coef_idx,
+      cutpoints = coef_inputs$cutpoints,
+      po_coefs = coef_inputs$po_coefs,
+      npo_coefs = coef_inputs$npo_coefs,
+      skip_draws = fallback,
+      non_absorb = plan$non_absorb_idx,
+      absorb = plan$absorb_idx,
+      n_times = plan$T,
+      profile_counts = plan$profile_counts,
+      output_mode = 0L,
+      n_groups = G,
+      row_group = row_group,
+      row_weights = W_u,
+      n_cf = n_cf,
+      tb_rt = list(),
+      rcs_stat_updates = rcs_upd$stat,
+      rcs_time_updates = rcs_upd$time,
+      n_threads = n_threads
     )
   }
-
-  rcs_upd <- build_factorized_rcs_updates(
-    plan = plan,
-    model = model,
-    newdata_u = newdata_u_cf,
-    settings = settings,
-    draw_knots = draw_knots,
-    fallback = fallback
-  )
-  fallback <- rcs_upd$fallback
-
-  # 4. Run ONE batched C++ call for all non-fallback draws!
-  cpp_res <- cpp_run_sop_factorized_batch(
-    X_init_po = plan$X_init_po,
-    X_init_npo = plan$X_init_npo,
-    X_pat_po = plan$X_pat_po,
-    X_pat_npo = plan$X_pat_npo,
-    X_stat_po = plan$X_stat_po,
-    X_stat_npo = plan$X_stat_npo,
-    X_time = plan$X_time,
-    X_prev = plan$X_prev,
-    bvis_coef_idx = plan$bvis_coef_idx,
-    bvis_stat_idx = plan$bvis_stat_idx,
-    bvis_time_idx = plan$bvis_time_idx,
-    bprev_coef_idx = plan$bprev_coef_idx,
-    bprev_stat_idx = plan$bprev_stat_idx,
-    bprev_prev_idx = plan$bprev_prev_idx,
-    X_vis_po = plan$X_vis_po,
-    X_vis_npo = plan$X_vis_npo,
-    X_bp_po = plan$X_bp_po,
-    X_bp_npo = plan$X_bp_npo,
-    pat_po_coef_idx = plan$pat_po_coef_idx,
-    pat_npo_coef_idx = plan$pat_npo_coef_idx,
-    stat_po_coef_idx = plan$stat_po_coef_idx,
-    stat_npo_coef_idx = plan$stat_npo_coef_idx,
-    vis_po_coef_idx = plan$vis_po_coef_idx,
-    vis_npo_coef_idx = plan$vis_npo_coef_idx,
-    bp_po_coef_idx = plan$bp_po_coef_idx,
-    bp_npo_coef_idx = plan$bp_npo_coef_idx,
-    cutpoints = coef_inputs$cutpoints,
-    po_coefs = coef_inputs$po_coefs,
-    npo_coefs = coef_inputs$npo_coefs,
-    skip_draws = fallback,
-    non_absorb = plan$non_absorb_idx,
-    absorb = plan$absorb_idx,
-    n_times = plan$T,
-    profile_counts = plan$profile_counts,
-    output_mode = 0L,
-    n_groups = G,
-    row_group = row_group,
-    row_weights = W_u,
-    n_cf = n_cf,
-    tb_rt = list(),
-    rcs_stat_updates = rcs_upd$stat,
-    rcs_time_updates = rcs_upd$time,
-    n_threads = n_threads
-  )
 
   draw_mat <- cpp_res$values
   failed <- rep(FALSE, n_boot)
@@ -1029,7 +1074,12 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
 
-  mostr_ctx <- mostr_build_bootstrap_context(model, refit_data, id_var)
+  is_nonpo <- mostr_is_nonpo_fit(model)
+  mostr_ctx <- if (is_nonpo) {
+    mostr_nonpo_build_bootstrap_context(model, refit_data, id_var)
+  } else {
+    mostr_build_bootstrap_context(model, refit_data, id_var)
+  }
   if (is.null(mostr_ctx)) {
     return(NULL)
   }
@@ -1090,14 +1140,25 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
   }
 
   prof_counts <- rep.int(as.integer(dedup_base$counts), times = n_cf)
-  plan <- compile_sop_factorized_plan(
-    model = model,
-    newdata_u = newdata_u_cf,
-    times = setup$times,
-    settings = settings,
-    profile_counts = prof_counts,
-    rows_prepared = TRUE
-  )
+  plan <- if (is_nonpo) {
+    compile_sop_nonpo_plan(
+      model = model,
+      newdata_u = newdata_u_cf,
+      times = setup$times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  } else {
+    compile_sop_factorized_plan(
+      model = model,
+      newdata_u = newdata_u_cf,
+      times = setup$times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+  }
   if (is.null(plan)) {
     return(NULL)
   }
@@ -1152,15 +1213,27 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
   }
 
   n_threads <- mostr_resolve_threads(workers = workers)
-  refit_res <- mostr_bootstrap_refit_batch(
-    ctx = mostr_ctx,
-    method = method,
-    pat_weights = pat_weights_ctx,
-    n_threads = n_threads
-  )
-  coef_mat <- refit_res$coef_mat
-  fallback <- as.logical(refit_res$fallback)
-  draw_knots <- refit_res$draw_knots
+  if (is_nonpo) {
+    refit_res <- mostr_nonpo_bootstrap_refit_batch(
+      ctx = mostr_ctx,
+      method = method,
+      pat_matrix = pat_weights_ctx,
+      n_threads = n_threads
+    )
+    coef_mat <- refit_res$theta_mat
+    fallback <- (refit_res$status != 0L) | !refit_res$converged
+    draw_knots <- NULL
+  } else {
+    refit_res <- mostr_bootstrap_refit_batch(
+      ctx = mostr_ctx,
+      method = method,
+      pat_weights = pat_weights_ctx,
+      n_threads = n_threads
+    )
+    coef_mat <- refit_res$coef_mat
+    fallback <- as.logical(refit_res$fallback)
+    draw_knots <- refit_res$draw_knots
+  }
 
   if (newdata_supplied) {
     by_totals <- as.numeric(tabulate(
@@ -1185,71 +1258,88 @@ inferences_avg_comparisons_time_benefit_bootstrap_fast <- function(
     )
   }
 
-  coef_inputs <- orm_coef_mat_to_factorized(coef_mat, plan, model)
-  if (is.null(coef_inputs)) {
-    fallback[] <- TRUE
-    coef_inputs <- list(
-      cutpoints = matrix(0, nrow = plan$M, ncol = n_boot),
-      po_coefs = matrix(0, nrow = length(plan$po_cols), ncol = n_boot),
-      npo_coefs = matrix(numeric(0), nrow = 0L, ncol = n_boot)
+  if (is_nonpo) {
+    cpp_res <- run_sop_nonpo_batch(
+      plan = plan,
+      theta_draws = coef_mat,
+      output_mode = 2L,
+      n_groups = n_by,
+      row_group = by_setup$u_to_by,
+      row_weights = W_base,
+      n_cf = n_cf,
+      tb_rt = tb_rt,
+      skip_draws = fallback,
+      n_threads = n_threads
+    )
+    cpp_res$cross_visit <- integer(n_boot)
+    cpp_res$error_visit <- integer(n_boot)
+  } else {
+    coef_inputs <- orm_coef_mat_to_factorized(coef_mat, plan, model)
+    if (is.null(coef_inputs)) {
+      fallback[] <- TRUE
+      coef_inputs <- list(
+        cutpoints = matrix(0, nrow = plan$M, ncol = n_boot),
+        po_coefs = matrix(0, nrow = length(plan$po_cols), ncol = n_boot),
+        npo_coefs = matrix(numeric(0), nrow = 0L, ncol = n_boot)
+      )
+    }
+
+    rcs_upd <- build_factorized_rcs_updates(
+      plan = plan,
+      model = model,
+      newdata_u = newdata_u_cf,
+      settings = settings,
+      draw_knots = draw_knots,
+      fallback = fallback
+    )
+    fallback <- rcs_upd$fallback
+
+    cpp_res <- cpp_run_sop_factorized_batch(
+      X_init_po = plan$X_init_po,
+      X_init_npo = plan$X_init_npo,
+      X_pat_po = plan$X_pat_po,
+      X_pat_npo = plan$X_pat_npo,
+      X_stat_po = plan$X_stat_po,
+      X_stat_npo = plan$X_stat_npo,
+      X_time = plan$X_time,
+      X_prev = plan$X_prev,
+      bvis_coef_idx = plan$bvis_coef_idx,
+      bvis_stat_idx = plan$bvis_stat_idx,
+      bvis_time_idx = plan$bvis_time_idx,
+      bprev_coef_idx = plan$bprev_coef_idx,
+      bprev_stat_idx = plan$bprev_stat_idx,
+      bprev_prev_idx = plan$bprev_prev_idx,
+      X_vis_po = plan$X_vis_po,
+      X_vis_npo = plan$X_vis_npo,
+      X_bp_po = plan$X_bp_po,
+      X_bp_npo = plan$X_bp_npo,
+      pat_po_coef_idx = plan$pat_po_coef_idx,
+      pat_npo_coef_idx = plan$pat_npo_coef_idx,
+      stat_po_coef_idx = plan$stat_po_coef_idx,
+      stat_npo_coef_idx = plan$stat_npo_coef_idx,
+      vis_po_coef_idx = plan$vis_po_coef_idx,
+      vis_npo_coef_idx = plan$vis_npo_coef_idx,
+      bp_po_coef_idx = plan$bp_po_coef_idx,
+      bp_npo_coef_idx = plan$bp_npo_coef_idx,
+      cutpoints = coef_inputs$cutpoints,
+      po_coefs = coef_inputs$po_coefs,
+      npo_coefs = coef_inputs$npo_coefs,
+      skip_draws = fallback,
+      non_absorb = plan$non_absorb_idx,
+      absorb = plan$absorb_idx,
+      n_times = plan$T,
+      profile_counts = plan$profile_counts,
+      output_mode = 2L,
+      n_groups = n_by,
+      row_group = by_setup$u_to_by,
+      row_weights = W_base,
+      n_cf = n_cf,
+      tb_rt = tb_rt,
+      rcs_stat_updates = rcs_upd$stat,
+      rcs_time_updates = rcs_upd$time,
+      n_threads = n_threads
     )
   }
-
-  rcs_upd <- build_factorized_rcs_updates(
-    plan = plan,
-    model = model,
-    newdata_u = newdata_u_cf,
-    settings = settings,
-    draw_knots = draw_knots,
-    fallback = fallback
-  )
-  fallback <- rcs_upd$fallback
-
-  cpp_res <- cpp_run_sop_factorized_batch(
-    X_init_po = plan$X_init_po,
-    X_init_npo = plan$X_init_npo,
-    X_pat_po = plan$X_pat_po,
-    X_pat_npo = plan$X_pat_npo,
-    X_stat_po = plan$X_stat_po,
-    X_stat_npo = plan$X_stat_npo,
-    X_time = plan$X_time,
-    X_prev = plan$X_prev,
-    bvis_coef_idx = plan$bvis_coef_idx,
-    bvis_stat_idx = plan$bvis_stat_idx,
-    bvis_time_idx = plan$bvis_time_idx,
-    bprev_coef_idx = plan$bprev_coef_idx,
-    bprev_stat_idx = plan$bprev_stat_idx,
-    bprev_prev_idx = plan$bprev_prev_idx,
-    X_vis_po = plan$X_vis_po,
-    X_vis_npo = plan$X_vis_npo,
-    X_bp_po = plan$X_bp_po,
-    X_bp_npo = plan$X_bp_npo,
-    pat_po_coef_idx = plan$pat_po_coef_idx,
-    pat_npo_coef_idx = plan$pat_npo_coef_idx,
-    stat_po_coef_idx = plan$stat_po_coef_idx,
-    stat_npo_coef_idx = plan$stat_npo_coef_idx,
-    vis_po_coef_idx = plan$vis_po_coef_idx,
-    vis_npo_coef_idx = plan$vis_npo_coef_idx,
-    bp_po_coef_idx = plan$bp_po_coef_idx,
-    bp_npo_coef_idx = plan$bp_npo_coef_idx,
-    cutpoints = coef_inputs$cutpoints,
-    po_coefs = coef_inputs$po_coefs,
-    npo_coefs = coef_inputs$npo_coefs,
-    skip_draws = fallback,
-    non_absorb = plan$non_absorb_idx,
-    absorb = plan$absorb_idx,
-    n_times = plan$T,
-    profile_counts = plan$profile_counts,
-    output_mode = 2L,
-    n_groups = n_by,
-    row_group = by_setup$u_to_by,
-    row_weights = W_base,
-    n_cf = n_cf,
-    tb_rt = tb_rt,
-    rcs_stat_updates = rcs_upd$stat,
-    rcs_time_updates = rcs_upd$time,
-    n_threads = n_threads
-  )
 
   draw_mat <- cpp_res$values
   failed <- rep(FALSE, n_boot)

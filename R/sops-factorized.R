@@ -249,7 +249,7 @@ compile_sop_factorized_plan <- function(
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }
-  is_mostr <- inherits(model, "mostr_fit")
+  is_mostr <- inherits(model, "mostr_fit") && !mostr_is_nonpo_fit(model)
   is_orm <- inherits(model, "orm") && !inherits(model, "blrm")
   is_vglm <- inherits(model, "vglm") && methods::is(model, "vglm")
   if (!is_mostr && !is_orm && !is_vglm) {
@@ -823,7 +823,7 @@ build_factorized_rcs_updates <- function(
     return(list(stat = list(), time = list(), fallback = fallback))
   }
 
-  is_mostr <- inherits(model, "mostr_fit")
+  is_mostr <- inherits(model, "mostr_fit") && !mostr_is_nonpo_fit(model)
   pv_splines <- if (is_mostr) mostr_extract_predvar_splines(model) else list()
   design <- if (!is_mostr) model$Design else NULL
   if (!is_mostr && (is.null(design) || is.null(design$name) || is.null(design$assume.code))) {
@@ -1470,6 +1470,41 @@ avg_sops_point_factorized <- function(
   }), use.names = FALSE))
   prof_counts <- rep.int(as.integer(dedup_base$counts), times = n_cf)
 
+  if (mostr_is_nonpo_fit(model_fast)) {
+    plan_npo <- compile_sop_nonpo_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf,
+      times = times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+    if (is.null(plan_npo)) {
+      return(NULL)
+    }
+    res <- run_sop_nonpo_batch(
+      plan = plan_npo,
+      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      output_mode = 0L,
+      n_groups = G,
+      row_group = row_group,
+      row_weights = row_weights,
+      n_threads = 1L
+    )
+    if (any(res$error_code != 0L)) {
+      return(NULL)
+    }
+    return(format_grouped_sops_point_df(
+      vals_vec = as.double(res$values),
+      grid = grid,
+      by_meta = by_setup$by_meta,
+      times = plan_npo$times,
+      y_levels = settings$y_levels,
+      variables = variables,
+      by = by
+    ))
+  }
+
   plan <- compile_sop_factorized_plan(
     model = model_fast,
     newdata_u = newdata_u_cf,
@@ -1622,28 +1657,58 @@ avg_time_benefit_point_factorized <- function(
   row_weights <- matrix(w_base, nrow = U_base, ncol = 1L)
   prof_counts <- rep.int(as.integer(dedup_base$counts), times = n_cf)
 
-  plan <- compile_sop_factorized_plan(
-    model = model_fast,
-    newdata_u = newdata_u_cf,
-    times = resolved_times,
-    settings = settings,
-    profile_counts = prof_counts,
-    rows_prepared = TRUE
-  )
-  if (is.null(plan)) {
-    return(NULL)
-  }
+  if (mostr_is_nonpo_fit(model_fast)) {
+    plan_npo <- compile_sop_nonpo_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf,
+      times = resolved_times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+    if (is.null(plan_npo)) {
+      return(NULL)
+    }
+    res <- run_sop_nonpo_batch(
+      plan = plan_npo,
+      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      output_mode = 2L,
+      n_groups = n_by,
+      row_group = by_setup$u_to_by,
+      row_weights = row_weights,
+      n_cf = n_cf,
+      tb_rt = tb_rt,
+      n_threads = 1L
+    )
+    if (any(res$error_code != 0L)) {
+      return(NULL)
+    }
+    vals <- as.double(res$values)
+    plan <- plan_npo
+  } else {
+    plan <- compile_sop_factorized_plan(
+      model = model_fast,
+      newdata_u = newdata_u_cf,
+      times = resolved_times,
+      settings = settings,
+      profile_counts = prof_counts,
+      rows_prepared = TRUE
+    )
+    if (is.null(plan)) {
+      return(NULL)
+    }
 
-  vals <- run_sop_factorized_point(
-    plan = plan,
-    Gamma = get_effective_coefs(model_fast),
-    output_mode = 2L,
-    n_groups = n_by,
-    row_group = by_setup$u_to_by,
-    row_weights = row_weights,
-    n_cf = n_cf,
-    tb_rt = tb_rt
-  )
+    vals <- run_sop_factorized_point(
+      plan = plan,
+      Gamma = get_effective_coefs(model_fast),
+      output_mode = 2L,
+      n_groups = n_by,
+      row_group = by_setup$u_to_by,
+      row_weights = row_weights,
+      n_cf = n_cf,
+      tb_rt = tb_rt
+    )
+  }
 
   # Format [1 x (n_by * n_comp)] (col = g + n_by * c) to match average_time_benefit().
   values <- setup$variables[[1L]]

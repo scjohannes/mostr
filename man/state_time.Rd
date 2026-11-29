@@ -244,8 +244,7 @@ fit <- mostm(
 patients <- model_data[model_data$time == 1, ][1:3, ]
 
 # Each patient's expected days outside hospital over days 1 to 14 under
-# control and under treatment, with confidence intervals from the delta
-# method
+# control and under treatment, with simulation confidence intervals
 days_home <- state_time(
   fit,
   newdata = patients,
@@ -253,7 +252,7 @@ days_home <- state_time(
   state_sets = list(home = c("1", "2")),
   times = 1:14
 )
-inferences(days_home, method = "delta")
+inferences(days_home, method = "mvn", n_draws = 50, seed = 1)
 
 }
 \seealso{

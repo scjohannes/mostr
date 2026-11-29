@@ -1074,7 +1074,28 @@ update_bootstrap_model <- function(
   }
 
   # Refits need only the coefficients, so `mostm()` skips the
-  # patient-clustered covariance and the starting profiles.
+  # patient-clustered covariance and the starting profiles. For penalized /
+  # non-PO `mostr_fit` models, reuse the original fitted spline/state basis
+  # (and full-sample REML `sp` unless `options(mostr.bootstrap_refit_sp = TRUE)`)
+  # so bootstrap coefficients stay aligned across resamples and match the
+  # batched C++ bootstrap engine.
+  if (mostr_is_nonpo_fit(model)) {
+    sp_ov <- if (!isTRUE(getOption("mostr.bootstrap_refit_sp", FALSE))) {
+      model$sp
+    } else {
+      NULL
+    }
+    return(suppress_expected_refit_warnings(
+      model,
+      markov_with_coefficients_only_refit(
+        markov_with_nonpo_refit_context(
+          spec = model$nonpo_spec,
+          sp = sp_ov,
+          eval(refit_call)
+        )
+      )
+    ))
+  }
   suppress_expected_refit_warnings(
     model,
     markov_with_coefficients_only_refit(eval(refit_call))
@@ -1094,6 +1115,8 @@ bootstrap_model_call <- function(model) {
 markov_refit_state <- new.env(parent = emptyenv())
 markov_refit_state$coefficients_only <- FALSE
 markov_refit_state$initial_override <- NULL
+markov_refit_state$nonpo_spec_override <- NULL
+markov_refit_state$nonpo_sp_override <- NULL
 
 markov_refit_coefficients_only <- function() {
   isTRUE(markov_refit_state$coefficients_only)
@@ -1101,6 +1124,29 @@ markov_refit_coefficients_only <- function() {
 
 markov_refit_initial_override <- function() {
   markov_refit_state$initial_override
+}
+
+markov_refit_nonpo_spec_override <- function() {
+  markov_refit_state$nonpo_spec_override
+}
+
+markov_refit_nonpo_sp_override <- function() {
+  markov_refit_state$nonpo_sp_override
+}
+
+markov_with_nonpo_refit_context <- function(spec, sp, expr) {
+  prev_spec <- markov_refit_state$nonpo_spec_override
+  prev_sp <- markov_refit_state$nonpo_sp_override
+  markov_refit_state$nonpo_spec_override <- spec
+  markov_refit_state$nonpo_sp_override <- sp
+  on.exit(
+    {
+      markov_refit_state$nonpo_spec_override <- prev_spec
+      markov_refit_state$nonpo_sp_override <- prev_sp
+    },
+    add = TRUE
+  )
+  expr
 }
 
 markov_with_refit_initial <- function(initial, expr) {

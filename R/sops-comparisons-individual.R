@@ -129,7 +129,7 @@
 #' patients <- model_data[model_data$time == 1, ][1:3, ]
 #'
 #' # For each patient, treatment minus control in the probability of being
-#' # outside hospital on each day, with delta-method confidence intervals
+#' # outside hospital on each day, with simulation confidence intervals
 #' home_difference <- comparisons(
 #'   fit,
 #'   newdata = patients,
@@ -137,7 +137,7 @@
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
 #' )
-#' home_difference <- inferences(home_difference, method = "delta")
+#' home_difference <- inferences(home_difference, method = "mvn", n_draws = 50, seed = 1)
 #' home_difference[home_difference$time == 14, ]
 #'
 #' # The difference in expected days outside hospital over days 1 to 14
@@ -149,7 +149,7 @@
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
 #' )
-#' inferences(days_difference, method = "delta")
+#' inferences(days_difference, method = "mvn", n_draws = 50, seed = 1)
 #'
 #' # The same difference for every fitted patient, averaged within groups of
 #' # patients with the same starting state

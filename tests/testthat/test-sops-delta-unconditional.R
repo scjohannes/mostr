@@ -715,6 +715,7 @@ test_that("unconditional delta standard errors ignore later changes to the user'
   fit <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = d,
+    engine = "orm",
     id_var = "id",
     absorb = 6
   )
