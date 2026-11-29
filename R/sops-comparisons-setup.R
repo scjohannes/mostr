@@ -601,7 +601,7 @@ set_avg_comparison_attrs <- function(
     }
   }
 
-  if (inherits(model, "blrm")) {
+  if (is_bayesian_markov_model(model)) {
     attr(result, "method") <- "posterior"
     attr(result, "engine") <- "posterior"
     attr(result, "conf_level") <- conf_level

@@ -8,7 +8,7 @@ mostm(
   formula,
   data,
   ...,
-  engine = c("mostr", "orm", "vglm", "blrm"),
+  engine = c("mostr", "orm", "vglm", "blrm", "bmostr"),
   non_po = NULL,
   id_var,
   time_var = "time",
@@ -75,6 +75,14 @@ are not accepted, neither directly nor inside \code{control}: VGAM uses them
 to give a predictor a different value at each threshold between states,
 but the state occupancy probabilities use one value of each predictor
 at every threshold.
+\item \code{"bmostr"}: Bayesian sampling and prior controls: \code{prior} (named list of
+prior overrides; inspect names with \code{\link[=default_priors]{default_priors()}}), \code{sample_prior}
+(\code{"no"} or \code{"only"} for prior predictive checks), \code{chains} (default \code{4L}),
+\code{iter_warmup} (default \code{500L}), \code{iter_sampling} (default \code{500L}),
+\code{parallel_chains} (defaults to \code{getOption("mostr.threads", 1L)}), \code{seed},
+\code{adapt_delta} (default \code{0.90}), \code{max_treedepth} (default \code{10L}),
+\code{refresh} (default \code{0L}), and \code{compress} (logical, default \code{TRUE}, exact
+sufficient-statistics row compression).
 \item \code{"blrm"}: arguments of \code{\link[rmsb:blrm]{rmsb::blrm()}}, such as \code{ppo} and \code{cppo} (which
 must be given together; see the description above), \code{iter},
 \code{warmup}, \code{chains}, the prior settings \code{conc} and \code{psigma}, or
@@ -95,11 +103,12 @@ arguments that control this (\code{x} and \code{y} for rms and rmsb, \code{x.arg
 \code{y.arg} for VGAM) are not accepted.}
 
 \item{engine}{The fitting engine: \code{"mostr"} (the default), \code{"orm"},
-\code{"vglm"}, or \code{"blrm"}. See the description above.}
+\code{"vglm"}, \code{"blrm"}, or \code{"bmostr"}. See the description above.}
 
 \item{non_po}{Optional one-sided formula specifying predictors whose effects
 may vary across the thresholds between ordinal states (partial
-proportional odds), available for \code{engine = "mostr"} only. For example,
+proportional odds), available for \code{engine = "mostr"} and
+\code{engine = "bmostr"}. For example,
 \code{non_po = ~ tx}, \code{non_po = ~ tx + time}, or \code{non_po = ~ tx + s(time)}.
 Every variable in \code{non_po} must also appear on the right-hand side of
 \code{formula}. See "Penalized splines and non-proportional odds" below.}
@@ -188,6 +197,8 @@ shrinking the coefficients.
 variance and the fitted \code{vglm} object in \verb{$vglm_fit} (see
 \code{\link[=robcov_vglm]{robcov_vglm()}}).
 \item \code{"blrm"}: a \code{blrm} object with the posterior draws.
+\item \code{"bmostr"}: a \code{bmostr_fit} object with posterior draws, MCMC diagnostics,
+and S3 methods (\code{coef()}, \code{vcov()}, \code{predict()}, \code{summary()}, \code{print()}).
 }
 }
 \description{
@@ -239,6 +250,18 @@ names it.
 Without \code{family}, this engine fits the same proportional
 odds model as \code{"mostr"} and \code{"orm"}, so changing \code{engine} is enough to
 compare them.
+\item \code{"bmostr"} fits a Bayesian cumulative logit model using \code{stanli} (Stan NUTS
+without requiring CmdStan or C++ compilation). It supports the same
+penalized cubic splines \code{s()} and guaranteed non-crossing log-spacing
+\code{non_po = ~ ...} formulas as \code{"mostr"}, plus lme4-style uncorrelated random
+effects (\code{(1 | g)}, nested \code{(1 | g1 / g2)}, \code{(1 + x || g)}, and
+\code{(0 + x | g)}). Use \code{\link[=default_priors]{default_priors()}} to inspect the default priors and
+overridable parameter names for \code{prior = list(...)}. Posterior SOPs, state
+times, and comparisons automatically use fitted random-effect draws for
+observed levels and integrate out unseen or nuisance random effects via
+9-point Gauss-Hermite quadrature (pass \code{re_mode = "marginal"} or
+\code{include_re = FALSE} to marginalize nuisance random effects while keeping
+conditioned \code{by} subgroup effects at their fitted draws).
 \item \code{"blrm"} fits a Bayesian model with \code{\link[rmsb:blrm]{rmsb::blrm()}}, which samples from the
 posterior distribution with Stan. This engine needs the rmsb package.
 For a partial proportional odds model, name the predictors whose effect

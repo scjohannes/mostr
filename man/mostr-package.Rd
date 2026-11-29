@@ -32,12 +32,16 @@ visit (\code{yprev}) and covariates such as treatment (\code{tx}).
 \item \code{\link[=prepare_markov_data]{prepare_markov_data()}} removes the rows after a patient has entered an
 absorbing state such as death, and converts \code{y} and \code{yprev} to factors.
 \item \code{\link[=mostm]{mostm()}} fits the transition model. \code{engine = "mostr"} (the default) uses
-\code{mostr}'s built-in proportional-odds engine, \code{engine = "orm"} uses
-\code{\link[rms:orm]{rms::orm()}}, \code{engine = "vglm"} uses \code{\link[VGAM:vglm]{VGAM::vglm()}}, which also fits
-partial proportional-odds models, and \code{engine = "blrm"} fits a Bayesian
-model with \code{rmsb::blrm()}. The functions for probabilities, times,
-comparisons, confidence intervals and model checks need a fit made by
-\code{\link[=mostm]{mostm()}}, because it stores the patient data they use.
+\code{mostr}'s built-in proportional-odds engine (with \code{s()} penalized splines
+and \code{non_po} log-spacing partial proportional odds), \code{engine = "bmostr"}
+fits a Bayesian version via \code{stanli} with hierarchical random effects,
+\code{engine = "orm"} uses \code{\link[rms:orm]{rms::orm()}}, \code{engine = "vglm"} uses \code{\link[VGAM:vglm]{VGAM::vglm()}},
+which also fits partial proportional-odds models, and \code{engine = "blrm"}
+fits a Bayesian model with \code{rmsb::blrm()}. The functions for probabilities,
+times, comparisons, confidence intervals and model checks need a fit made
+by \code{\link[=mostm]{mostm()}}, because it stores the patient data they use.
+\item \code{\link[=default_priors]{default_priors()}} inspects default priors and overridable parameter names
+for \code{engine = "bmostr"}.
 }
 }
 

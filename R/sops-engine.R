@@ -92,6 +92,20 @@ soprob_markov_r_engine <- function(
   p2_var <- settings$p2_var
   # --- 1. Initial Checks & Setup ---
   dots <- list(...)
+  if (inherits(object, "bmostr_fit")) {
+    draw_indices <- dots$.draw_indices %||%
+      select_posterior_draws(object, n_draws, seed)
+    re_mode <- dots$.re_mode %||% dots$re_mode %||% "fitted"
+    return(bmostr_predict_sops_r(
+      model = object,
+      newdata = data,
+      times = times,
+      settings = settings,
+      draw_indices = draw_indices,
+      re_mode = re_mode,
+      cond_vars = dots$.cond_vars %||% character(0)
+    ))
+  }
   unknown_dots <- setdiff(
     names(dots),
     c(".draw_indices", ".gamma_draws", ".prediction_cache", ".n_draws_total")
@@ -354,7 +368,7 @@ fitted_threshold_count <- function(model) {
     }
     return(nrow(constraint_list[[1L]]))
   }
-  if (inherits(model, c("mostr_fit", "orm", "blrm"))) {
+  if (inherits(model, c("mostr_fit", "orm", "blrm", "bmostr_fit"))) {
     count <- model$non.slopes
     if (length(count) == 1L && is.numeric(count) && !is.na(count)) {
       return(as.integer(count))

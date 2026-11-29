@@ -479,7 +479,7 @@ avg_comparison_time_benefit_point <- function(
   time_unit,
   ...
 ) {
-  if (!inherits(model, "blrm") && length(list(...)) == 0L) {
+  if (!is_bayesian_markov_model(model) && length(list(...)) == 0L) {
     fast_tb <- avg_time_benefit_point_factorized(
       model = model,
       setup = setup,
@@ -504,7 +504,7 @@ avg_comparison_time_benefit_point <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm") || isTRUE(return_draws),
+    return_draws = is_bayesian_markov_model(model) || isTRUE(return_draws),
     ...
   )
 

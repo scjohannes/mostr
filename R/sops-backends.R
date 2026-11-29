@@ -1,21 +1,26 @@
 # SOP model adapters and time helpers.
 
-# Only `rmsb::blrm()` fits have random effects, so `include_re = TRUE` on any
-# other fit would otherwise be ignored without notice. Every public function
-# with an `include_re` argument calls this before doing any work.
+is_bayesian_markov_model <- function(model) {
+  inherits(model, c("blrm", "bmostr_fit"))
+}
+
+# Only `rmsb::blrm()` and `engine = "bmostr"` fits have random effects, so
+# `include_re = TRUE` on any other fit would otherwise be ignored without
+# notice. Every public function with an `include_re` argument calls this before
+# doing any work.
 stop_include_re_without_blrm <- function(model, include_re) {
   if (!isTRUE(include_re)) {
     return(invisible(NULL))
   }
   fit <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (inherits(fit, "blrm")) {
+  if (inherits(fit, c("blrm", "bmostr_fit"))) {
     return(invisible(NULL))
   }
   engine <- markov_model_engine(model) %||% class(fit)[1]
   mostr_abort(
-    "`include_re = TRUE` adds each patient's random effect to the ",
-    "predictions, and only models fitted with `rmsb::blrm()` ",
-    "(`mostm(engine = \"blrm\")`) have random effects. This model was fitted ",
+    "`include_re = TRUE` adds random effects to the predictions, and only ",
+    "models fitted with `rmsb::blrm()` (`mostm(engine = \"blrm\")`) or ",
+    "`mostm(engine = \"bmostr\")` have random effects. This model was fitted ",
     "with engine \"",
     engine,
     "\"; drop `include_re` or set it to FALSE."
@@ -41,6 +46,8 @@ validate_markov_model <- function(object) {
 
   expected_engine <- if (inherits(model_chk, "mostr_fit")) {
     "mostr"
+  } else if (inherits(model_chk, "bmostr_fit")) {
+    "bmostr"
   } else if (inherits(model_chk, "blrm")) {
     "blrm"
   } else if (inherits(model_chk, "vglm")) {
@@ -62,7 +69,7 @@ validate_markov_model <- function(object) {
     )
   }
 
-  if (inherits(model_chk, "blrm")) {
+  if (inherits(model_chk, c("blrm", "bmostr_fit"))) {
     return(invisible(NULL))
   }
 
@@ -241,9 +248,13 @@ predict_orm_response_markov <- function(object, newdata) {
 }
 
 select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
-  n_available <- nrow(model$draws)
+  n_available <- if (inherits(model, "bmostr_fit")) {
+    nrow(model$draws_theta)
+  } else {
+    nrow(model$draws)
+  }
   if (is.null(n_available) || n_available < 1) {
-    mostr_abort("`blrm` model does not contain posterior draws.")
+    mostr_abort("Bayesian model does not contain posterior draws.")
   }
 
   if (is.null(n_draws)) {

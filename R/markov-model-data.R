@@ -176,7 +176,7 @@ markov_attach_model_data <- function(
 # Provenance: `mostm()` records the engine that fitted a model. The SOP and
 # inference workflows accept only models with this record.
 markov_engines <- function() {
-  c("mostr", "orm", "vglm", "blrm")
+  c("mostr", "orm", "vglm", "blrm", "bmostr")
 }
 
 markov_set_engine <- function(model, engine) {
@@ -253,7 +253,11 @@ markov_model_variables <- function(model) {
   # rmsb::blrm() keeps `cluster(id)` out of its stored formula. The random
   # effect of each prediction row is looked up by that column, which need not
   # be the patient ID (`blrm_cluster_var()`).
-  cluster <- if (inherits(model_chk, "blrm")) model_chk$clusterInfo$name
+  cluster <- if (inherits(model_chk, "blrm")) {
+    model_chk$clusterInfo$name
+  } else if (inherits(model_chk, "bmostr_fit")) {
+    bmostr_re_group_vars(model_chk)
+  }
   unique(c(variables, if (is.character(cluster)) cluster))
 }
 

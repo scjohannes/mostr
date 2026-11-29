@@ -186,7 +186,12 @@ comparisons <- function(
 ) {
   stop_removed_fit_arguments(...)
   stop_include_re_without_blrm(model, include_re)
+  include_re_supplied <- !missing(include_re)
   extra_args <- list(...)
+  re_mode <- extra_args$.re_mode %||%
+    bmostr_resolve_re_mode(model, include_re, include_re_supplied, extra_args)
+  extra_args$re_mode <- NULL
+  extra_args$.re_mode <- re_mode
   estimand <- match.arg(estimand)
   comparison <- match.arg(comparison)
   posterior_summary <- match.arg(posterior_summary)
@@ -205,26 +210,31 @@ comparisons <- function(
   validate_avg_comparison_estimand(estimand, state_sets, comparison)
 
   if (by$average) {
-    return(avg_comparisons(
-      model = model,
-      newdata = newdata,
-      variables = variables,
-      estimand = estimand,
-      state_sets = state_sets,
-      comparison = comparison,
-      by = by$by %||% TRUE,
-      times = times,
-      time_map = time_map,
-      baseline_time = baseline_time,
-      target_times = target_times,
-      time_unit = time_unit,
-      include_re = include_re,
-      n_draws = n_draws,
-      seed = seed,
-      posterior_summary = posterior_summary,
-      conf_level = conf_level,
-      return_draws = return_draws,
-      ...
+    return(do.call(
+      avg_comparisons,
+      c(
+        list(
+          model = model,
+          newdata = newdata,
+          variables = variables,
+          estimand = estimand,
+          state_sets = state_sets,
+          comparison = comparison,
+          by = by$by %||% TRUE,
+          times = times,
+          time_map = time_map,
+          baseline_time = baseline_time,
+          target_times = target_times,
+          time_unit = time_unit,
+          include_re = include_re,
+          n_draws = n_draws,
+          seed = seed,
+          posterior_summary = posterior_summary,
+          conf_level = conf_level,
+          return_draws = return_draws
+        ),
+        extra_args
+      )
     ))
   }
 
@@ -252,21 +262,26 @@ comparisons <- function(
     setup$newdata_supplied
   )
 
-  # Posterior comparisons are summarized from paired draws, so `blrm` SOP
+  # Posterior comparisons are summarized from paired draws, so Bayesian SOP
   # draws are always needed here.
-  ind <- muffle_skipped_sop_visits(sops_impl(
-    model = model,
-    newdata = setup$newdata_pred,
-    variables = NULL,
-    times = setup$times,
-    settings = setup$settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
-    ...
+  ind <- muffle_skipped_sop_visits(do.call(
+    sops_impl,
+    c(
+      list(
+        model = model,
+        newdata = setup$newdata_pred,
+        variables = NULL,
+        times = setup$times,
+        settings = setup$settings,
+        include_re = include_re,
+        n_draws = n_draws,
+        seed = seed,
+        posterior_summary = posterior_summary,
+        conf_level = conf_level,
+        return_draws = is_bayesian_markov_model(model)
+      ),
+      extra_args
+    )
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)
   if (estimand != "time_benefit") {

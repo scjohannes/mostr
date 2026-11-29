@@ -192,10 +192,10 @@ draw-specific \code{fwb_weight} column.
 Adds confidence intervals to SOP, average-time, and comparison objects using
 analytical delta, simulation-based, or bootstrap methods. The default is
 multivariate-normal coefficient simulation. Objects produced from
-\code{rmsb::blrm()} models already contain posterior uncertainty, so non-delta
-calls return them unchanged. \code{method = "delta"} is supported only for
-frequentist \code{"orm"} and \code{"vglm"} fits and errors for \code{"mostr"} and \code{"blrm"}
-objects.
+\code{rmsb::blrm()} and \code{engine = "bmostr"} models already contain posterior
+uncertainty, so non-delta calls return them unchanged. \code{method = "delta"} is
+supported only for frequentist \code{"orm"} and \code{"vglm"} fits and errors for
+\code{"mostr"}, \code{"blrm"}, and \code{"bmostr"} objects.
 }
 \details{
 \subsection{Analytical Delta Method}{

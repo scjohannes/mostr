@@ -47,6 +47,18 @@
 #'   Without `family`, this engine fits the same proportional
 #'   odds model as `"mostr"` and `"orm"`, so changing `engine` is enough to
 #'   compare them.
+#' * `"bmostr"` fits a Bayesian cumulative logit model using `stanli` (Stan NUTS
+#'   without requiring CmdStan or C++ compilation). It supports the same
+#'   penalized cubic splines `s()` and guaranteed non-crossing log-spacing
+#'   `non_po = ~ ...` formulas as `"mostr"`, plus lme4-style uncorrelated random
+#'   effects (`(1 | g)`, nested `(1 | g1 / g2)`, `(1 + x || g)`, and
+#'   `(0 + x | g)`). Use [default_priors()] to inspect the default priors and
+#'   overridable parameter names for `prior = list(...)`. Posterior SOPs, state
+#'   times, and comparisons automatically use fitted random-effect draws for
+#'   observed levels and integrate out unseen or nuisance random effects via
+#'   9-point Gauss-Hermite quadrature (pass `re_mode = "marginal"` or
+#'   `include_re = FALSE` to marginalize nuisance random effects while keeping
+#'   conditioned `by` subgroup effects at their fitted draws).
 #' * `"blrm"` fits a Bayesian model with [rmsb::blrm()], which samples from the
 #'   posterior distribution with Stan. This engine needs the rmsb package.
 #'   For a partial proportional odds model, name the predictors whose effect
@@ -124,6 +136,14 @@
 #'     to give a predictor a different value at each threshold between states,
 #'     but the state occupancy probabilities use one value of each predictor
 #'     at every threshold.
+#'   * `"bmostr"`: Bayesian sampling and prior controls: `prior` (named list of
+#'     prior overrides; inspect names with [default_priors()]), `sample_prior`
+#'     (`"no"` or `"only"` for prior predictive checks), `chains` (default `4L`),
+#'     `iter_warmup` (default `500L`), `iter_sampling` (default `500L`),
+#'     `parallel_chains` (defaults to `getOption("mostr.threads", 1L)`), `seed`,
+#'     `adapt_delta` (default `0.90`), `max_treedepth` (default `10L`),
+#'     `refresh` (default `0L`), and `compress` (logical, default `TRUE`, exact
+#'     sufficient-statistics row compression).
 #'   * `"blrm"`: arguments of [rmsb::blrm()], such as `ppo` and `cppo` (which
 #'     must be given together; see the description above), `iter`,
 #'     `warmup`, `chains`, the prior settings `conc` and `psigma`, or
@@ -142,10 +162,11 @@
 #'   arguments that control this (`x` and `y` for rms and rmsb, `x.arg` and
 #'   `y.arg` for VGAM) are not accepted.
 #' @param engine The fitting engine: `"mostr"` (the default), `"orm"`,
-#'   `"vglm"`, or `"blrm"`. See the description above.
+#'   `"vglm"`, `"blrm"`, or `"bmostr"`. See the description above.
 #' @param non_po Optional one-sided formula specifying predictors whose effects
 #'   may vary across the thresholds between ordinal states (partial
-#'   proportional odds), available for `engine = "mostr"` only. For example,
+#'   proportional odds), available for `engine = "mostr"` and
+#'   `engine = "bmostr"`. For example,
 #'   `non_po = ~ tx`, `non_po = ~ tx + time`, or `non_po = ~ tx + s(time)`.
 #'   Every variable in `non_po` must also appear on the right-hand side of
 #'   `formula`. See "Penalized splines and non-proportional odds" below.
@@ -421,6 +442,8 @@
 #'     variance and the fitted `vglm` object in `$vglm_fit` (see
 #'     [robcov_vglm()]).
 #'   * `"blrm"`: a `blrm` object with the posterior draws.
+#'   * `"bmostr"`: a `bmostr_fit` object with posterior draws, MCMC diagnostics,
+#'     and S3 methods (`coef()`, `vcov()`, `predict()`, `summary()`, `print()`).
 #'
 #' @examples
 #' # Daily states of 100 simulated patients over 10 days: 1 is the best state
@@ -497,7 +520,7 @@ mostm <- function(
   formula,
   data,
   ...,
-  engine = c("mostr", "orm", "vglm", "blrm"),
+  engine = c("mostr", "orm", "vglm", "blrm", "bmostr"),
   non_po = NULL,
   id_var,
   time_var = "time",
@@ -555,11 +578,33 @@ mostm <- function(
       stop_blrm_ppo_without_cppo()
     }
   }
+  if (engine == "bmostr") {
+    if (!missing(type) || !is.null(cadjust)) {
+      mostr_abort(
+        "`type` and `cadjust` set the patient-clustered standard errors of the ",
+        "\"mostr\", \"orm\", and \"vglm\" engines. `engine = \"bmostr\"` takes its ",
+        "uncertainty from the posterior draws."
+      )
+    }
+    if (!is.null(model_call$weights)) {
+      mostr_abort(
+        "`weights` is not available for `engine = \"bmostr\"`."
+      )
+    }
+  }
   type <- match.arg(type)
   if (missing(data) || !is.data.frame(data)) {
     mostr_abort("`data` must be supplied as a data frame.")
   }
-  if (terms_has_offset(stats::terms(formula, specials = "offset", data = data))) {
+  if (engine == "bmostr") {
+    re_parsed_chk <- bmostr_parse_re(formula)
+    if (
+      length(formula_rhs_calls(formula, "offset")) > 0L ||
+        terms_has_offset(stats::terms(re_parsed_chk$fixed_formula, specials = "offset", data = data))
+    ) {
+      stop_unsupported_offset()
+    }
+  } else if (terms_has_offset(stats::terms(formula, specials = "offset", data = data))) {
     stop_unsupported_offset()
   }
   if (engine %in% c("orm", "blrm")) {
@@ -585,7 +630,11 @@ mostm <- function(
   }
   mostm_check_random_effects(formula, engine)
   mostm_check_strata(formula, engine)
-  mostm_check_smooth_and_nonpo(formula, non_po, engine)
+  mostm_check_smooth_and_nonpo(
+    if (engine == "bmostr") re_parsed_chk$fixed_formula else formula,
+    non_po,
+    engine
+  )
 
   if (missing(id_var) || is.null(id_var)) {
     stop_missing_mostm_id_var()
@@ -700,7 +749,14 @@ mostm <- function(
     },
     orm = mostm_fit_orm(setup, ...),
     vglm = mostm_fit_vglm(setup, ...),
-    blrm = mostm_fit_blrm(setup, ...)
+    blrm = mostm_fit_blrm(setup, ...),
+    bmostr = mostm_fit_bmostr(
+      setup,
+      non_po = non_po,
+      p_var = p_var,
+      p2_var = p2_var,
+      ...
+    )
   )
 
   fit_data <- fitted$fit_data
@@ -753,7 +809,7 @@ mostm <- function(
   }
 
   fit <- attach_data(markov_set_model_call(fitted$fit, model_call))
-  if (coefficients_only || engine == "blrm") {
+  if (coefficients_only || engine %in% c("blrm", "bmostr")) {
     return(fit)
   }
   # The patient-clustered covariance of orm fits needs the logit link, which
@@ -934,7 +990,20 @@ mostm_engine_args <- function(engine) {
     ),
     blrm = if (requireNamespace("rmsb", quietly = TRUE)) {
       names(formals(rmsb::blrm))
-    }
+    },
+    bmostr = c(
+      "prior",
+      "sample_prior",
+      "chains",
+      "iter_warmup",
+      "iter_sampling",
+      "parallel_chains",
+      "seed",
+      "adapt_delta",
+      "max_treedepth",
+      "refresh",
+      "compress"
+    )
   )
   if (is.null(args)) {
     return(NULL)
@@ -1215,6 +1284,14 @@ mostm_check_data_dependent_bases <- function(formula, engine, where = NULL) {
 # in a bare `cluster()` need not be the patient ID: predictions look up random
 # intercepts by that variable (`blrm_cluster_var()`).
 mostm_check_random_effects <- function(formula, engine) {
+  if (engine != "bmostr" && bmostr_formula_has_re_bars(formula)) {
+    mostr_abort(
+      "Random-effect bar terms such as `(1 | g)` are only supported for ",
+      "`engine = \"bmostr\"`. Switch to `engine = \"bmostr\"`",
+      if (engine == "blrm") ", or use `cluster(g)` for `engine = \"blrm\"`" else "",
+      "."
+    )
+  }
   calls <- formula_rhs_calls(formula, c("cluster", "mix_re"))
   if (engine == "blrm") {
     calls <- Filter(
@@ -1228,6 +1305,16 @@ mostm_check_random_effects <- function(formula, engine) {
   labels <- unique(vapply(calls, deparse1, character(1)))
   several <- length(labels) > 1L
   formatted <- format_sop_visit_list(paste0("`", labels, "`"))
+
+  if (engine == "bmostr") {
+    mostr_abort(
+      "`engine = \"bmostr\"` uses lme4-style random-effect syntax instead of ",
+      formatted,
+      ". Write `(1 | g)` for a random intercept, `(1 | g1 / g2)` for nested ",
+      "random intercepts, or `(1 + x || g)` for uncorrelated random intercepts ",
+      "and slopes."
+    )
+  }
 
   if (engine == "blrm") {
     mostr_abort(
@@ -1296,11 +1383,12 @@ mostm_check_strata <- function(formula, engine) {
   fitter <- switch(
     engine,
     mostr = "`mostm(engine = \"mostr\")`",
+    bmostr = "`mostm(engine = \"bmostr\")`",
     orm = "`rms::orm()`",
     vglm = "`VGAM::vglm()`",
     blrm = "`rmsb::blrm()`"
   )
-  consequence <- if (engine == "mostr") {
+  consequence <- if (engine %in% c("mostr", "bmostr")) {
     " does not support Cox stratification terms. "
   } else if (engine == "vglm" && several) {
     " would fit these variables as ordinary predictors, not a stratified model. "
@@ -1314,6 +1402,9 @@ mostm_check_strata <- function(formula, engine) {
   ppo_engines <- switch(
     engine,
     mostr = paste0(
+      "use `non_po = ~ ", variable, "`."
+    ),
+    bmostr = paste0(
       "use `non_po = ~ ", variable, "`."
     ),
     orm = paste0(

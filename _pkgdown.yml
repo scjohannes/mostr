@@ -23,6 +23,8 @@ reference:
     contents:
       - prepare_markov_data
       - mostm
+      - default_priors
+      - bmostr_fit-methods
   - title: Estimate probabilities, time in states, and treatment contrasts
     desc: >
       Calculate state occupancy probabilities, expected time in states, and

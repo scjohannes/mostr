@@ -111,7 +111,7 @@ cannot reuse a previous diagnostic's image URL for a different plot.
 flowchart TD
     A[Longitudinal ordinal data] --> B[prepare_markov_data]
     G[sim_markov] --> B
-    B --> C["mostm: engine mostr, orm, vglm, or blrm"]
+    B --> C["mostm: engine mostr, bmostr, orm, vglm, or blrm"]
     C --> D[sops, state_time, comparisons and their avg_ partners]
     D --> E[inferences]
     E --> F[Plots / time_in_state / vcov]
@@ -124,7 +124,7 @@ flowchart TD
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET patient table `violet_baseline`; previous-state conditional categorical sampling |
 | Data preparation | `R/markov-data.R`, `R/markov-model-data.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); store fitted patient profiles and refit data |
-| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/mostr_solver.cpp`, `src/mostr_pipeline.cpp`, `src/mostr_boot_batch.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"orm"`, `"vglm"`, or `"blrm"`); native zero-`rms` `"mostr"` engine returning `mostr_fit` with compiled C++ Schur-complement solver (`cpp_mostr_fit`), batched multi-draw OpenMP bootstrap/FWB kernel (`cpp_mostr_bootstrap_batch`, supporting both `splines::ns()` and `rms::rcs()`), and pipeline kernels (`cpp_mostr_scores`, `cpp_mostr_invert_info`, `cpp_mostr_compress_rows`); pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
+| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-splines-nonpo.R`, `R/bmostr-priors.R`, `R/bmostr-fit.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/mostr_solver.cpp`, `src/mostr_nonpo.cpp`, `src/mostr_pipeline.cpp`, `src/mostr_boot_batch.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"bmostr"`, `"orm"`, `"vglm"`, or `"blrm"`), `default_priors`; native zero-`rms` `"mostr"` engine (`mostr_fit`) with `s()` splines, `non_po` log-spacings, and compiled C++ Schur-complement/REML/bootstrap kernels; optional `stanli`-backed `"bmostr"` Bayesian engine (`bmostr_fit`) with lme4-style uncorrelated random effects, Dirichlet baseline simplex priors, and C++ posterior SOPs; pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
 | Settings | `R/markov-settings.R` | `markov_settings` (validating constructor), `markov_model_settings` (a fit's settings), `resolve_markov_settings` (a public call's settings), `markov_result_settings` (a result's settings); see "Settings" below |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; `warn_skipped_sop_visits` checks requested `times` against the fitted visits |
 | Recursion | `R/sops-dispatch.R`, `R/sops-factorized.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp`, `src/sops_fast.cpp` | Native factorized propagation (with bit-exact profile deduplication, additive-arm shared exponentials, `splines::ns()`/`rms::rcs()` shifted-knot updates, and OpenMP batching for `mostr_fit`, `orm`, and `vglm`), stacked native execution plan, and R engine for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds; global `options(mostr.fast_path = FALSE)` opt-out |
@@ -321,6 +321,30 @@ flowchart TD
   `method = "delta"` is refused for `engine = "mostr"`
   (`stop_delta_mostr_unsupported()`, class `mostr_delta_unsupported_engine`)
   while staying intact for `engine = "orm"` and `engine = "vglm"`.
+- `engine = "bmostr"` (`R/bmostr-priors.R`, `R/bmostr-fit.R`, S3 class
+  `"bmostr_fit"`) fits a Bayesian version of the same `s()` + `non_po`
+  non-crossing log-spacing model via `stanli` (`Suggests`, zero C++ compile,
+  no `rms`/`mgcv` dependency). `bmostr_parse_re()` strips lme4-style
+  uncorrelated random effects (`(1 | g)`, nested `(1 | g1 / g2)`,
+  `(1 + x || g)`, `(0 + x | g)`), refuses correlated slopes `(1 + x | g)` in
+  v1, warns on small-$J$ ($J \le 3$) random slopes, and hands the remaining
+  fixed-effects formula to `mostr_build_nonpo_design()`. `default_priors()`
+  and `bmostr_resolve_priors()` manage the centered baseline Dirichlet simplex
+  prior (`conc = 1 / (0.8 + 0.35 * max(K - 3, 0))`, yielding `alpha_mid` and
+  `delta` deterministically with zero manual Jacobian), `b_yprev`
+  (`student_t(3, 0, 10)`), `b` (`normal(0, 5)`), `sds`, `sd_non_po` (single-$\tau$
+  Kronecker Cholesky prior `W = tau * (L_time * Z * L_state')` precomputed in
+  R), and `sd` priors, with `sample_prior = c("no", "only")` and lossless
+  sufficient-statistics row compression (`compress = TRUE`). Downstream
+  `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
+  `avg_comparisons()`, `inferences()`, `get_draws()`, and plotting functions
+  route `bmostr_fit` through `bmostr_predict_sops_draws()` into
+  `cpp_run_sop_nonpo_batch()` (with pure-R fallback `bmostr_predict_sops_r()`
+  under `options(mostr.fast_path = FALSE)`), using fitted posterior RE draws
+  for observed levels (`re_mode = "fitted"` default) and 9-point Golub-Welsch
+  Gauss-Hermite quadrature over $\mathcal{N}(0, \sum \sigma_r^2 x_r^2)$ for
+  unseen levels or `re_mode = "marginal"` / `include_re = FALSE` (keeping
+  conditioned `by` subgroup REs at their fitted draws).
 - `mostm_fit_orm()` delegates directly to pure `rms::orm()` (`Suggests`) with
   no hybrid interception. `mostm_fit_blrm()` calls `rmsb::blrm()` with
   `x = TRUE, y = TRUE` and rebuilds the fitting rows with

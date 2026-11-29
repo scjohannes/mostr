@@ -282,7 +282,7 @@ sop_delta_validate_plan <- function(plan, model, map, coef) {
   if (inherits(backend, "mostr_fit")) {
     stop_delta_mostr_unsupported()
   }
-  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, "blrm")) {
+  if (!inherits(backend, c("vglm", "orm")) || is_bayesian_markov_model(backend)) {
     mostr_abort(
       "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
     )

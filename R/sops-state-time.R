@@ -149,7 +149,12 @@ state_time <- function(
   )
   posterior_summary <- match.arg(posterior_summary)
   conf_level <- validate_conf_level(conf_level)
+  include_re_supplied <- !missing(include_re)
   extra_args <- list(...)
+  re_mode <- extra_args$.re_mode %||%
+    bmostr_resolve_re_mode(model, include_re, include_re_supplied, extra_args)
+  extra_args$re_mode <- NULL
+  extra_args$.re_mode <- re_mode
 
   by_choice <- resolve_by_choice(by)
   if (by_choice$average) {
@@ -223,21 +228,26 @@ state_time <- function(
     setup$newdata_supplied
   )
 
-  # Posterior totals are summarized from each draw's totals, so `blrm` SOP
+  # Posterior totals are summarized from each draw's totals, so Bayesian SOP
   # draws are always needed here.
-  ind <- muffle_skipped_sop_visits(sops_impl(
-    model = model,
-    newdata = setup$newdata_pred,
-    variables = NULL,
-    times = setup$times,
-    settings = setup$settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
-    ...
+  ind <- muffle_skipped_sop_visits(do.call(
+    sops_impl,
+    c(
+      list(
+        model = model,
+        newdata = setup$newdata_pred,
+        variables = NULL,
+        times = setup$times,
+        settings = setup$settings,
+        include_re = include_re,
+        n_draws = n_draws,
+        seed = seed,
+        posterior_summary = posterior_summary,
+        conf_level = conf_level,
+        return_draws = is_bayesian_markov_model(model)
+      ),
+      extra_args
+    )
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)
   state_sets <- normalize_comparison_state_sets(

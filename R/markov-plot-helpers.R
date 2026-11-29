@@ -1,7 +1,7 @@
 # Internal fitted-model plotting helpers.
 
 markov_supported_model <- function(object) {
-  inherits(object, c("mostr_fit", "orm", "blrm", "vglm", "robcov_vglm"))
+  inherits(object, c("mostr_fit", "bmostr_fit", "orm", "blrm", "vglm", "robcov_vglm"))
 }
 
 # The settings of one diagnostic plot call. For a fitted model, the call's
@@ -61,7 +61,7 @@ markov_model_ylevels <- function(model, y_levels = NULL) {
       return(out)
     }
   }
-  if (inherits(model, c("mostr_fit", "orm"))) {
+  if (inherits(model, c("mostr_fit", "bmostr_fit", "orm"))) {
     out <- model$yunique
     if (!is.null(out)) {
       return(out)

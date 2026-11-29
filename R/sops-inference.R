@@ -5,10 +5,10 @@
 #' Adds confidence intervals to SOP, average-time, and comparison objects using
 #' analytical delta, simulation-based, or bootstrap methods. The default is
 #' multivariate-normal coefficient simulation. Objects produced from
-#' `rmsb::blrm()` models already contain posterior uncertainty, so non-delta
-#' calls return them unchanged. `method = "delta"` is supported only for
-#' frequentist `"orm"` and `"vglm"` fits and errors for `"mostr"` and `"blrm"`
-#' objects.
+#' `rmsb::blrm()` and `engine = "bmostr"` models already contain posterior
+#' uncertainty, so non-delta calls return them unchanged. `method = "delta"` is
+#' supported only for frequentist `"orm"` and `"vglm"` fits and errors for
+#' `"mostr"`, `"blrm"`, and `"bmostr"` objects.
 #'
 #' @param x A result with one row per profile, from [sops()] (`markov_sops`),
 #'   [state_time()] (`markov_state_time`), or [comparisons()]
@@ -584,9 +584,9 @@ inferences_impl <- function(
       "and inference is computed at the visits. Run `inferences()` on the ",
       "visit SOPs first and interpolate the result: ",
       "`interpolate_sops(inferences(x), time_map = )`.",
-      if (inherits(attr(x, "model"), "blrm")) {
+      if (is_bayesian_markov_model(attr(x, "model"))) {
         paste0(
-          " For a `blrm` model, the SOPs already carry posterior intervals, ",
+          " For a Bayesian model, the SOPs already carry posterior intervals, ",
           "and `interpolate_sops()` recomputes them from the stored ",
           "posterior draws."
         )
@@ -638,18 +638,21 @@ inferences_impl <- function(
   }
 
   # A result passed in again keeps nothing of its earlier inference run, so
-  # every method below starts from the estimates. `blrm` results are left as
-  # they are: their intervals and draws come from the posterior.
-  if (!inherits(attr(x, "model"), "blrm")) {
+  # every method below starts from the estimates. Bayesian (`blrm`, `bmostr`)
+  # results are left as they are: their intervals and draws come from the
+  # posterior.
+  if (!is_bayesian_markov_model(attr(x, "model"))) {
     x <- clear_inference_results(x)
   }
 
   if (identical(method, "delta")) {
-    if (inherits(attr(x, "model"), "blrm")) {
+    if (is_bayesian_markov_model(attr(x, "model"))) {
+      model_lbl <- if (inherits(attr(x, "model"), "bmostr_fit")) "bmostr" else "blrm"
       mostr_abort(
-        "Analytical delta inference is not available for `blrm` models; ",
-        "use the posterior intervals returned by `sops()`, `avg_sops()`, ",
-        "`avg_comparisons()`, or `avg_state_time()`."
+        "Analytical delta inference is not available for `",
+        model_lbl,
+        "` models; use the posterior intervals returned by `sops()`, ",
+        "`avg_sops()`, `avg_comparisons()`, or `avg_state_time()`."
       )
     }
     covariance <- delta_resolve_vcov(x, vcov)
@@ -697,7 +700,7 @@ inferences_impl <- function(
     ))
   }
 
-  if (inherits(attr(x, "model"), "blrm")) {
+  if (is_bayesian_markov_model(attr(x, "model"))) {
     if (null_requested) {
       warning(
         "Wald null tests are not computed for Bayesian posterior outputs.",

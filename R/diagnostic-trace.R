@@ -24,6 +24,8 @@ markov_transition_trace <- function(
 
   cl <- if (inherits(object, "mostr_fit")) {
     "mostr_fit"
+  } else if (inherits(object, "bmostr_fit")) {
+    "bmostr_fit"
   } else if (inherits(object, "blrm")) {
     "blrm"
   } else if (inherits(object, "robcov_vglm")) {
@@ -37,6 +39,7 @@ markov_transition_trace <- function(
   }
   ftypes <- c(
     mostr_fit = "mostr",
+    bmostr_fit = "bmostr",
     orm = "rms",
     blrm = "rmsb",
     vglm = "vglm",
@@ -74,6 +77,14 @@ markov_transition_trace <- function(
   prd <- switch(
     ftype,
     mostr = function(obj, d) predict_mostr_response_markov(obj, d),
+    bmostr = function(obj, d) {
+      predict_bmostr_response_markov(
+        obj,
+        d,
+        draw_indices = draw_indices,
+        re_mode = "marginal"
+      )
+    },
     rms = function(obj, d) predict_orm_response_markov(obj, d),
     vglm = function(obj, d) predict_vglm_response_markov(obj, d),
     rmsb = function(obj, d) {
@@ -103,7 +114,10 @@ markov_transition_trace <- function(
   absorb_names <- as_state_labels(settings$absorb)
   n_states <- length(ylevel_names)
   absorb_idx <- which(ylevel_names %in% absorb_names)
-  nd <- if (ftype == "rmsb" && length(object$draws)) {
+  nd <- if (
+    (ftype == "rmsb" && length(object$draws)) ||
+      (ftype == "bmostr" && length(object$draws_theta))
+  ) {
     length(draw_indices)
   } else {
     0L

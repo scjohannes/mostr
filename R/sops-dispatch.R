@@ -61,11 +61,27 @@ soprob_markov <- function(
 ) {
   stop_removed_fit_arguments(...)
   stop_include_re_without_blrm(model, include_re)
+  include_re_supplied <- !missing(include_re)
+  dots <- list(...)
+  re_mode <- bmostr_resolve_re_mode(model, include_re, include_re_supplied, dots)
   settings <- resolve_markov_settings(model)
   if (is.null(settings$y_levels)) {
     stop_no_fitted_states()
   }
   validate_markov_model(model)
+  if (inherits(model, "bmostr_fit")) {
+    draw_indices <- dots$.draw_indices %||%
+      select_posterior_draws(model, n_draws, seed)
+    return(bmostr_predict_sops_draws(
+      model = model,
+      newdata = newdata,
+      times = times,
+      settings = settings,
+      draw_indices = draw_indices,
+      re_mode = re_mode,
+      cond_vars = dots$.cond_vars %||% character(0)
+    ))
+  }
   predict_markov_sops(
     model,
     newdata,
@@ -95,6 +111,22 @@ predict_markov_sops <- function(
   ...
 ) {
   dots <- list(...)
+  if (inherits(model, "bmostr_fit")) {
+    draw_indices <- dots$.draw_indices %||%
+      select_posterior_draws(model, n_draws, seed)
+    re_mode <- dots$.re_mode %||%
+      dots$re_mode %||%
+      (if (isTRUE(include_re)) "fitted" else "fitted")
+    return(bmostr_predict_sops_draws(
+      model = model,
+      newdata = newdata,
+      times = times,
+      settings = settings,
+      draw_indices = draw_indices,
+      re_mode = re_mode,
+      cond_vars = dots$.cond_vars %||% character(0)
+    ))
+  }
   # The public SOP functions already refused absorbing starts among the user's
   # profiles; this also covers direct calls and `variables` that set the
   # previous state.
@@ -413,6 +445,7 @@ stop_missing_predictors <- function(
       settings$gap_var,
       settings$id_var,
       if (inherits(model, "blrm")) blrm_cluster_var(model),
+      if (inherits(model, "bmostr_fit")) bmostr_re_group_vars(model),
       set_columns
     )
   )

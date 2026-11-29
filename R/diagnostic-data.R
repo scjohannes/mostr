@@ -103,7 +103,7 @@ plot_model_trace_summaries <- function(
 ) {
   plot_validate_facets(setup$data, facet_var)
 
-  if (!inherits(model, "blrm")) {
+  if (!is_bayesian_markov_model(model)) {
     trace <- markov_transition_trace(
       object = model,
       data = setup$data,
@@ -119,11 +119,15 @@ plot_model_trace_summaries <- function(
     draw_indices,
     chunk_size = getOption("mostr.blrm_avg_chunk_size", 50L)
   )
-  gamma_draws <- cache_blrm_gamma_draws(
-    model,
-    draw_indices = draw_indices,
-    include_re = FALSE
-  )
+  gamma_draws <- if (inherits(model, "blrm")) {
+    cache_blrm_gamma_draws(
+      model,
+      draw_indices = draw_indices,
+      include_re = FALSE
+    )
+  } else {
+    NULL
+  }
   summaries <- vector("list", length(chunks))
   for (i in seq_along(chunks)) {
     chunk <- chunks[[i]]

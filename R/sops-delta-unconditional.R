@@ -6,10 +6,10 @@ delta_validate_full_po_model <- function(model) {
   if (inherits(fit, "mostr_fit")) {
     stop_delta_mostr_unsupported()
   }
-  if (inherits(fit, "blrm")) {
+  if (is_bayesian_markov_model(fit)) {
     mostr_abort(
       "Analytical unconditional inference supports only frequentist full ",
-      "proportional-odds orm and vglm models; blrm models are not supported."
+      "proportional-odds orm and vglm models; Bayesian models are not supported."
     )
   }
   if (!inherits(fit, c("orm", "vglm"))) {

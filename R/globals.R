@@ -67,5 +67,9 @@ utils::globalVariables(c(
   "std.error",
   # Added for inferences_bootstrap
   "n_rows",
-  ".mostr_fit_weight"
+  ".mostr_fit_weight",
+  # Added for bmostr row compression
+  ".N",
+  ".orig_row",
+  ".uid"
 ))

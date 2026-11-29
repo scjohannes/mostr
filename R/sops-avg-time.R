@@ -206,6 +206,12 @@ avg_state_time <- function(
     fn = "avg_state_time()"
   )
   posterior_summary <- match.arg(posterior_summary)
+  include_re_supplied <- !missing(include_re)
+  extra_args <- list(...)
+  re_mode <- extra_args$.re_mode %||%
+    bmostr_resolve_re_mode(model, include_re, include_re_supplied, extra_args)
+  extra_args$re_mode <- NULL
+  extra_args$.re_mode <- re_mode
   by_choice <- resolve_by_choice(by)
   if (!by_choice$average) {
     # `baseline_time` is passed on only if supplied, because supplying it
@@ -231,7 +237,7 @@ avg_state_time <- function(
           return_draws = return_draws
         ),
         if (!missing(baseline_time)) list(baseline_time = baseline_time),
-        list(...)
+        extra_args
       )
     ))
   }
@@ -261,7 +267,6 @@ avg_state_time <- function(
   if (!is.null(state_sets)) {
     validate_avg_time_state_sets(state_sets)
   }
-  extra_args <- list(...)
   conf_level <- validate_conf_level(conf_level)
   avg <- avg_comparison_replay_avg_sops(
     model = model,
@@ -275,7 +280,7 @@ avg_state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
+    return_draws = is_bayesian_markov_model(model),
     extra_args = extra_args
   )
   state_sets <- normalize_comparison_state_sets(

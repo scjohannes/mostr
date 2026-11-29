@@ -25,12 +25,16 @@
 #' * [prepare_markov_data()] removes the rows after a patient has entered an
 #'   absorbing state such as death, and converts `y` and `yprev` to factors.
 #' * [mostm()] fits the transition model. `engine = "mostr"` (the default) uses
-#'   `mostr`'s built-in proportional-odds engine, `engine = "orm"` uses
-#'   [rms::orm()], `engine = "vglm"` uses [VGAM::vglm()], which also fits
-#'   partial proportional-odds models, and `engine = "blrm"` fits a Bayesian
-#'   model with `rmsb::blrm()`. The functions for probabilities, times,
-#'   comparisons, confidence intervals and model checks need a fit made by
-#'   [mostm()], because it stores the patient data they use.
+#'   `mostr`'s built-in proportional-odds engine (with `s()` penalized splines
+#'   and `non_po` log-spacing partial proportional odds), `engine = "bmostr"`
+#'   fits a Bayesian version via `stanli` with hierarchical random effects,
+#'   `engine = "orm"` uses [rms::orm()], `engine = "vglm"` uses [VGAM::vglm()],
+#'   which also fits partial proportional-odds models, and `engine = "blrm"`
+#'   fits a Bayesian model with `rmsb::blrm()`. The functions for probabilities,
+#'   times, comparisons, confidence intervals and model checks need a fit made
+#'   by [mostm()], because it stores the patient data they use.
+#' * [default_priors()] inspects default priors and overridable parameter names
+#'   for `engine = "bmostr"`.
 #'
 #' @section Estimate state occupancy probabilities:
 #' All of these take `times`, the consecutive visits to predict (for example

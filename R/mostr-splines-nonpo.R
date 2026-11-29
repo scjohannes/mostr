@@ -43,15 +43,15 @@ formula_has_smooth_special <- function(formula) {
 mostm_check_smooth_and_nonpo <- function(formula, non_po, engine) {
   s_calls <- formula_smooth_special_calls(formula)
   if (length(s_calls) > 0L) {
-    if (engine != "mostr") {
+    if (!engine %in% c("mostr", "bmostr")) {
       alt <- if (engine == "vglm") "`splines::ns()`" else "`rms::rcs()`"
       mostr_abort(
         "Penalized smooth terms `s()` are only supported for ",
-        "`engine = \"mostr\"`. For `engine = \"",
+        "`engine = \"mostr\"` and `engine = \"bmostr\"`. For `engine = \"",
         engine,
         "\"`, use ",
         alt,
-        " or switch to `engine = \"mostr\"`."
+        " or switch to `engine = \"mostr\"` or `engine = \"bmostr\"`."
       )
     }
     qualified <- Filter(function(cl) !is.name(cl[[1L]]), s_calls)
@@ -69,12 +69,13 @@ mostm_check_smooth_and_nonpo <- function(formula, non_po, engine) {
     return(invisible(NULL))
   }
 
-  if (engine != "mostr") {
+  if (!engine %in% c("mostr", "bmostr")) {
     advice <- switch(
       engine,
       orm = paste0(
         "`rms::orm()` fits only proportional-odds models; use ",
-        "`engine = \"mostr\"` with `non_po = ~ ...`, `engine = \"vglm\"` with ",
+        "`engine = \"mostr\"` or `engine = \"bmostr\"` with `non_po = ~ ...`, ",
+        "`engine = \"vglm\"` with ",
         "`family = VGAM::cumulative(reverse = TRUE, parallel = FALSE ~ ...)`, ",
         "or `engine = \"blrm\"` with `ppo = ~ ...` and `cppo = ...`."
       ),
@@ -89,7 +90,8 @@ mostm_check_smooth_and_nonpo <- function(formula, non_po, engine) {
       )
     )
     mostr_abort(
-      "`non_po` is only supported for `engine = \"mostr\"`. ",
+      "`non_po` is only supported for `engine = \"mostr\"` and ",
+      "`engine = \"bmostr\"`. ",
       advice
     )
   }
@@ -1984,7 +1986,7 @@ compile_sop_nonpo_plan <- function(
   profile_counts = rep.int(1L, nrow(newdata_u)),
   rows_prepared = FALSE
 ) {
-  if (!mostr_is_nonpo_fit(model) || !is.null(settings$p2_var)) {
+  if (!(mostr_is_nonpo_fit(model) || inherits(model, "bmostr_fit")) || !is.null(settings$p2_var)) {
     return(NULL)
   }
   if (!isTRUE(rows_prepared)) {

@@ -231,6 +231,10 @@ sops <- function(
   # Validate model compatibility
   validate_markov_model(model)
   stop_include_re_without_blrm(model, include_re)
+  include_re_supplied <- !missing(include_re)
+  dots <- list(...)
+  re_mode <- bmostr_resolve_re_mode(model, include_re, include_re_supplied, dots)
+  dots$re_mode <- NULL
   if (missing(times) || is.null(times)) {
     mostr_abort("`times` must be supplied to `sops()`.")
   }
@@ -238,35 +242,47 @@ sops <- function(
   settings <- resolve_markov_settings(model)
   by_choice <- resolve_by_choice(by)
   if (by_choice$average) {
-    return(avg_sops_impl(
-      model = model,
-      newdata = newdata,
-      variables = variables,
-      by = by_choice$by,
-      times = times,
-      settings = settings,
-      include_re = include_re,
-      n_draws = n_draws,
-      seed = seed,
-      posterior_summary = posterior_summary,
-      conf_level = conf_level,
-      return_draws = return_draws,
-      ...
+    return(do.call(
+      avg_sops_impl,
+      c(
+        list(
+          model = model,
+          newdata = newdata,
+          variables = variables,
+          by = by_choice$by,
+          times = times,
+          settings = settings,
+          include_re = include_re,
+          n_draws = n_draws,
+          seed = seed,
+          posterior_summary = posterior_summary,
+          conf_level = conf_level,
+          return_draws = return_draws,
+          .re_mode = re_mode
+        ),
+        dots
+      )
     ))
   }
-  sops_impl(
-    model = model,
-    newdata = newdata,
-    variables = variables,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = return_draws,
-    ...
+  do.call(
+    sops_impl,
+    c(
+      list(
+        model = model,
+        newdata = newdata,
+        variables = variables,
+        times = times,
+        settings = settings,
+        include_re = include_re,
+        n_draws = n_draws,
+        seed = seed,
+        posterior_summary = posterior_summary,
+        conf_level = conf_level,
+        return_draws = return_draws,
+        .re_mode = re_mode
+      ),
+      dots
+    )
   )
 }
 
@@ -284,6 +300,7 @@ sops_impl <- function(
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
   return_draws = FALSE,
+  .re_mode = NULL,
   ...
 ) {
   variables <- resolve_prediction_variables(
@@ -349,6 +366,27 @@ sops_impl <- function(
 
   if (is.null(settings$y_levels)) {
     stop_no_fitted_states()
+  }
+
+  if (inherits(model, "bmostr_fit")) {
+    posterior_summary <- match.arg(posterior_summary)
+    re_mode <- .re_mode %||% bmostr_resolve_re_mode(model, include_re, FALSE, list(...))
+    return(sops_bmostr(
+      model = model,
+      newdata = newdata,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      re_mode = re_mode,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = return_draws,
+      newdata_orig = newdata_orig,
+      refit_data = refit_data,
+      newdata_supplied = newdata_supplied
+    ))
   }
 
   if (inherits(model, "blrm")) {
@@ -842,6 +880,10 @@ avg_sops <- function(
   # Validate model compatibility
   validate_markov_model(model)
   stop_include_re_without_blrm(model, include_re)
+  include_re_supplied <- !missing(include_re)
+  dots <- list(...)
+  re_mode <- bmostr_resolve_re_mode(model, include_re, include_re_supplied, dots)
+  dots$re_mode <- NULL
   if (missing(times) || is.null(times)) {
     mostr_abort("`times` must be supplied to `avg_sops()`.")
   }
@@ -850,35 +892,47 @@ avg_sops <- function(
 
   by_choice <- resolve_by_choice(by)
   if (!by_choice$average) {
-    return(sops_impl(
-      model = model,
-      newdata = newdata,
-      variables = variables,
-      times = times,
-      settings = settings,
-      include_re = include_re,
-      n_draws = n_draws,
-      seed = seed,
-      posterior_summary = posterior_summary,
-      conf_level = conf_level,
-      return_draws = return_draws,
-      ...
+    return(do.call(
+      sops_impl,
+      c(
+        list(
+          model = model,
+          newdata = newdata,
+          variables = variables,
+          times = times,
+          settings = settings,
+          include_re = include_re,
+          n_draws = n_draws,
+          seed = seed,
+          posterior_summary = posterior_summary,
+          conf_level = conf_level,
+          return_draws = return_draws,
+          .re_mode = re_mode
+        ),
+        dots
+      )
     ))
   }
-  avg_sops_impl(
-    model = model,
-    newdata = newdata,
-    variables = variables,
-    by = by_choice$by,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = return_draws,
-    ...
+  do.call(
+    avg_sops_impl,
+    c(
+      list(
+        model = model,
+        newdata = newdata,
+        variables = variables,
+        by = by_choice$by,
+        times = times,
+        settings = settings,
+        include_re = include_re,
+        n_draws = n_draws,
+        seed = seed,
+        posterior_summary = posterior_summary,
+        conf_level = conf_level,
+        return_draws = return_draws,
+        .re_mode = re_mode
+      ),
+      dots
+    )
   )
 }
 
@@ -898,6 +952,7 @@ avg_sops_impl <- function(
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
   return_draws = FALSE,
+  .re_mode = NULL,
   ...
 ) {
   var_list <- resolve_prediction_variables(
@@ -973,6 +1028,32 @@ avg_sops_impl <- function(
 
   if (is.null(settings$y_levels)) {
     stop_no_fitted_states()
+  }
+
+  if (inherits(model, "bmostr_fit")) {
+    posterior_summary <- match.arg(posterior_summary)
+    re_mode <- .re_mode %||% bmostr_resolve_re_mode(model, include_re, FALSE, list(...))
+    result <- avg_sops_bmostr(
+      model = model,
+      newdata_expanded = newdata_expanded,
+      grid = grid,
+      variables = var_list,
+      by = by,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      re_mode = re_mode,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = return_draws
+    )
+    attr(result, "newdata_orig") <- newdata_orig
+    attr(result, "newdata_pred") <- newdata_expanded
+    attr(result, "refit_data") <- refit_data
+    attr(result, "newdata_supplied") <- newdata_supplied
+    return(result)
   }
 
   if (inherits(model, "blrm")) {
@@ -1218,4 +1299,238 @@ posterior_chunk_size <- function(cells_per_draw, n_draws) {
   budget <- getOption("mostr.posterior_working_bytes", 256 * 1024^2)
   bytes_per_draw <- max(1, cells_per_draw * 8 * 3)
   max(1L, min(as.integer(n_draws), floor(budget / bytes_per_draw)))
+}
+
+sops_bmostr <- function(
+  model,
+  newdata,
+  times,
+  settings,
+  include_re,
+  re_mode,
+  n_draws,
+  seed,
+  posterior_summary,
+  conf_level,
+  return_draws,
+  newdata_orig,
+  refit_data,
+  newdata_supplied
+) {
+  y_levels <- settings$y_levels
+  draw_indices <- select_posterior_draws(model, n_draws, seed)
+  n_pat <- nrow(newdata)
+  n_times <- length(times)
+  n_states <- length(y_levels)
+  n_cells <- n_pat * n_times * n_states
+  n_requested <- length(draw_indices)
+  max_draw_cells <- getOption("mostr.max_sops_draw_cells", 5e7)
+
+  if (n_cells * n_requested > max_draw_cells) {
+    mostr_abort(
+      "`sops()` for `bmostr` would require ",
+      format(n_cells * n_requested, scientific = FALSE),
+      " posterior draw cells, above the current limit of ",
+      format(max_draw_cells, scientific = FALSE),
+      ". Lower `n_draws`, use `avg_sops()` for marginal summaries, or ",
+      "increase option `mostr.max_sops_draw_cells` if this allocation is intentional."
+    )
+  }
+
+  draw_values <- matrix(NA_real_, nrow = n_requested, ncol = n_cells)
+  rownames(draw_values) <- draw_indices
+  chunks <- split_draw_indices(
+    draw_indices,
+    chunk_size = posterior_chunk_size(n_cells, n_requested)
+  )
+  row_cursor <- 1L
+  for (chunk in chunks) {
+    arr <- bmostr_predict_sops_draws(
+      model = model,
+      newdata = newdata,
+      times = times,
+      settings = settings,
+      draw_indices = chunk,
+      re_mode = re_mode,
+      cond_vars = character(0)
+    )
+    for (i in seq_along(chunk)) {
+      draw_values[row_cursor, ] <- as.vector(arr[i, , , ])
+      row_cursor <- row_cursor + 1L
+    }
+  }
+
+  stats <- summarize_posterior_draw_matrix(
+    draw_values,
+    posterior_summary = posterior_summary,
+    conf_level = conf_level
+  )
+  idx_pat <- rep(seq_len(n_pat), times = n_times * n_states)
+  result <- newdata[idx_pat, , drop = FALSE]
+  result$time <- rep(rep(times, each = n_pat), times = n_states)
+  result$state <- rep(y_levels, each = n_pat * n_times)
+  result$estimate <- stats$estimate
+  result$conf.low <- stats$conf.low
+  result$conf.high <- stats$conf.high
+  result$std.error <- stats$std.error
+  rownames(result) <- NULL
+
+  draws_df <- if (return_draws) {
+    sops_draw_matrix_to_df(draw_values, result, draw_indices)
+  } else {
+    NULL
+  }
+
+  set_sops_attrs(
+    result,
+    class_name = "markov_sops",
+    model = model,
+    call_args = sops_call_args(
+      times,
+      include_re = include_re,
+      re_mode = re_mode,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level
+    ),
+    settings = settings,
+    newdata_orig = newdata_orig,
+    extra_attrs = list(
+      method = "posterior",
+      engine = "posterior",
+      n_draws = n_requested,
+      draw_ids = draw_indices,
+      conf_level = conf_level,
+      posterior_summary = posterior_summary,
+      draws = draws_df,
+      newdata_pred = newdata,
+      refit_data = refit_data,
+      newdata_supplied = newdata_supplied
+    )
+  )
+}
+
+avg_sops_bmostr <- function(
+  model,
+  newdata_expanded,
+  grid,
+  variables,
+  by,
+  times,
+  settings,
+  include_re,
+  re_mode,
+  n_draws,
+  seed,
+  posterior_summary,
+  conf_level,
+  return_draws
+) {
+  y_levels <- settings$y_levels
+  time_res <- resolve_sop_times(
+    model,
+    newdata_expanded,
+    times,
+    settings$time_var,
+    default = "unique"
+  )
+  times <- time_res$times
+
+  validate_sops_by(by, newdata_expanded, data_arg = "expanded prediction data")
+
+  n_cf <- nrow(grid)
+  n_each <- nrow(newdata_expanded) / n_cf
+  group_cols <- unique(c(names(variables), by))
+  group_setup <- if (is.null(by)) {
+    list(
+      rows = seq_len(nrow(newdata_expanded)),
+      groups = rep(seq_len(n_cf), each = n_each),
+      n_groups = n_cf,
+      metadata = grid[, names(variables), drop = FALSE]
+    )
+  } else {
+    posterior_group_setup(newdata_expanded, group_cols)
+  }
+  prediction_data <- newdata_expanded[group_setup$rows, , drop = FALSE]
+  draw_indices <- select_posterior_draws(model, n_draws, seed)
+  chunks <- split_draw_indices(
+    draw_indices,
+    chunk_size = posterior_chunk_size(
+      nrow(prediction_data) * length(times) * length(y_levels),
+      length(draw_indices)
+    )
+  )
+  n_cells <- group_setup$n_groups * length(times) * length(y_levels)
+  draw_values <- matrix(
+    NA_real_,
+    nrow = length(draw_indices),
+    ncol = n_cells,
+    dimnames = list(draw_indices, NULL)
+  )
+  row_cursor <- 1L
+
+  for (chunk in chunks) {
+    arr <- bmostr_predict_sops_draws(
+      model = model,
+      newdata = prediction_data,
+      times = times,
+      settings = settings,
+      draw_indices = chunk,
+      re_mode = re_mode,
+      cond_vars = by %||% character(0)
+    )
+    reduced <- reduce_sops_draw_array(
+      arr,
+      group_setup$groups,
+      group_setup$n_groups
+    )
+    reduced <- aperm(reduced, c(1L, 3L, 4L, 2L))
+    rows <- row_cursor:(row_cursor + length(chunk) - 1L)
+    draw_values[rows, ] <- matrix(as.numeric(reduced), nrow = length(chunk))
+    row_cursor <- row_cursor + length(chunk)
+  }
+
+  cells <- posterior_group_cells(group_setup$metadata, times, y_levels)
+  stats <- summarize_posterior_draw_matrix(
+    draw_values,
+    posterior_summary = posterior_summary,
+    conf_level = conf_level
+  )
+  result <- cbind(cells, stats)
+  draws_df <- if (return_draws) {
+    posterior_draw_matrix_to_df(draw_values, cells, draw_indices)
+  } else {
+    NULL
+  }
+
+  set_sops_attrs(
+    result,
+    class_name = "markov_avg_sops",
+    model = model,
+    call_args = sops_call_args(
+      times,
+      include_re = include_re,
+      re_mode = re_mode,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level
+    ),
+    settings = settings,
+    avg_args = list(
+      variables = variables,
+      by = by,
+      times = times
+    ),
+    extra_attrs = list(
+      method = "posterior",
+      engine = "posterior",
+      n_draws = length(draw_indices),
+      draw_ids = draw_indices,
+      conf_level = conf_level,
+      posterior_summary = posterior_summary,
+      draws = draws_df
+    )
+  )
 }

@@ -146,7 +146,7 @@ delta_validate_sop_scope <- function(object, model, by) {
       "supported."
     )
   }
-  if (!inherits(model_plan, c("orm", "vglm")) || inherits(model_plan, "blrm")) {
+  if (!inherits(model_plan, c("orm", "vglm")) || is_bayesian_markov_model(model_plan)) {
     mostr_abort(
       "Analytical delta inference currently supports frequentist `orm`, ",
       "`vglm`, and `robcov_vglm` models."
