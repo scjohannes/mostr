@@ -2663,3 +2663,780 @@ inline uint64_t splitmix64(uint64_t x) {
     "cross_min_prob"_nm = cross_min_out
   });
 }
+
+// Guaranteed non-crossing log-spacing non-PO batched SOP / time-benefit engine.
+// Evaluates D parameter draws in theta_draws [P_tot x D] using exact
+// eta_mid + cumulative exp(u_{i,g}) outward from kmid, so thresholds can never
+// cross and probabilities are always in [0, 1] summing to 1.
+// Output column layouts match cpp_run_sop_factorized_batch() for modes 0..3:
+//   * 0: grouped weighted SOPs [D, G_grp * T * K], col = g + G_grp * (t + T * k)
+//   * 1: individual SOPs       [D, U * T * K],     col = u + U * (t + T * k)
+//   * 2: grouped time_benefit  [D, G_by * n_comp], col = g + G_by * c
+//   * 3: indiv time_benefit    [D, U_base * n_comp], col = u_b + U_base * c
+[[cpp11::register]] list cpp_run_sop_nonpo_batch(
+    doubles_matrix<> X_loc_init,
+    doubles_matrix<> Z_npo_init,
+    list X_loc_trans,
+    list Z_npo_trans,
+    doubles_matrix<> theta_draws,
+    integers term_z_start,
+    integers term_z_len,
+    list term_B_list,
+    int K,
+    int kmid,
+    logicals skip_draws,
+    integers non_absorb,
+    integers absorb,
+    int n_times,
+    integers profile_counts,
+    int output_mode,
+    int n_groups,
+    integers row_group,
+    doubles_matrix<> row_weights,
+    int n_cf,
+    list tb_rt,
+    int n_threads) {
+  const int U = X_loc_init.nrow();
+  const int p_loc = X_loc_init.ncol();
+  const int q_tot = Z_npo_init.ncol();
+  const int T = n_times;
+  const int M = K - 1;
+  const int G_gap = K - 2;
+  const int k0 = kmid - 1;
+  const int D = theta_draws.ncol();
+  const int P_in = theta_draws.nrow();
+  const int O = static_cast<int>(non_absorb.size());
+  const int n_abs = static_cast<int>(absorb.size());
+  const int n_trans = std::max(0, T - 1);
+
+  if (U < 1 || T < 1 || K < 2 || D < 1) {
+    cpp11::stop("Non-PO SOP dimensions must be positive (K >= 2).");
+  }
+  if (kmid < 1 || kmid > M) {
+    cpp11::stop("kmid must be in 1..(K - 1).");
+  }
+  if (q_tot > 0 && Z_npo_init.nrow() != U) {
+    cpp11::stop("Z_npo_init nrow must equal nrow(X_loc_init).");
+  }
+  if (static_cast<int>(X_loc_trans.size()) != n_trans ||
+      static_cast<int>(Z_npo_trans.size()) != n_trans) {
+    cpp11::stop("X_loc_trans and Z_npo_trans must have length n_times - 1.");
+  }
+  if (skip_draws.size() != D) {
+    cpp11::stop("skip_draws length must equal number of draws.");
+  }
+  if (profile_counts.size() > 0 && profile_counts.size() != U) {
+    cpp11::stop("profile_counts length must equal nrow(X_loc_init).");
+  }
+
+  const int n_terms = static_cast<int>(term_z_start.size());
+  if (static_cast<int>(term_z_len.size()) != n_terms ||
+      static_cast<int>(term_B_list.size()) != n_terms) {
+    cpp11::stop("term_z_start, term_z_len, and term_B_list must have equal length.");
+  }
+
+  std::vector<int> z_start(static_cast<size_t>(n_terms));
+  std::vector<int> z_len(static_cast<size_t>(n_terms));
+  std::vector<int> ks_vec(static_cast<size_t>(n_terms));
+  std::vector<int> g_start(static_cast<size_t>(n_terms));
+  std::vector<std::vector<double>> B_rm(static_cast<size_t>(n_terms));
+  int p_npo = 0;
+  for (int t = 0; t < n_terms; ++t) {
+    const int zs = term_z_start[t];
+    const int ql = term_z_len[t];
+    if (zs < 0 || ql < 0 || zs + ql > q_tot) {
+      cpp11::stop("Non-PO term column range exceeds Z_npo width.");
+    }
+    doubles_matrix<> Bt(term_B_list[t]);
+    if (Bt.nrow() != G_gap) {
+      cpp11::stop("Each term_B_list matrix must have nrow == K - 2.");
+    }
+    const int ks = Bt.ncol();
+    z_start[static_cast<size_t>(t)] = zs;
+    z_len[static_cast<size_t>(t)] = ql;
+    ks_vec[static_cast<size_t>(t)] = ks;
+    g_start[static_cast<size_t>(t)] = p_npo;
+    p_npo += ql * ks;
+
+    auto& dst = B_rm[static_cast<size_t>(t)];
+    dst.assign(static_cast<size_t>(G_gap) * ks, 0.0);
+    if (G_gap > 0 && ks > 0) {
+      const double* src = REAL(static_cast<SEXP>(Bt));
+      for (int b = 0; b < ks; ++b) {
+        const double* col = src + static_cast<R_xlen_t>(b) * G_gap;
+        for (int g = 0; g < G_gap; ++g) {
+          dst[static_cast<size_t>(g) * ks + b] = col[g];
+        }
+      }
+    }
+  }
+
+  const int P_tot = 1 + p_loc + G_gap + p_npo;
+  if (P_in != P_tot) {
+    cpp11::stop("theta_draws nrow does not match P_tot = 1 + p_loc + (K - 2) + p_npo.");
+  }
+
+  std::vector<int> non_absorb_0(static_cast<size_t>(O));
+  for (int o = 0; o < O; ++o) non_absorb_0[static_cast<size_t>(o)] = non_absorb[o] - 1;
+  std::vector<int> absorb_0(static_cast<size_t>(n_abs));
+  for (int a = 0; a < n_abs; ++a) absorb_0[static_cast<size_t>(a)] = absorb[a] - 1;
+
+  auto to_row_major = [](const doubles_matrix<>& mat) {
+    const int nr = mat.nrow();
+    const int nc = mat.ncol();
+    std::vector<double> out(static_cast<size_t>(nr) * nc);
+    if (nr > 0 && nc > 0) {
+      const double* src = REAL(static_cast<SEXP>(mat));
+      for (int c = 0; c < nc; ++c) {
+        const double* col = src + static_cast<R_xlen_t>(c) * nr;
+        for (int r = 0; r < nr; ++r) {
+          out[static_cast<size_t>(r) * nc + c] = col[r];
+        }
+      }
+    }
+    return out;
+  };
+
+  const std::vector<double> X_init_rm = to_row_major(X_loc_init);
+  const std::vector<double> Z_init_rm = to_row_major(Z_npo_init);
+
+  std::vector<std::vector<double>> X_trans_rm(static_cast<size_t>(n_trans));
+  std::vector<std::vector<double>> Z_trans_rm(static_cast<size_t>(n_trans));
+  const int OU = O * U;
+  for (int t = 0; t < n_trans; ++t) {
+    doubles_matrix<> Xt(X_loc_trans[t]);
+    doubles_matrix<> Zt(Z_npo_trans[t]);
+    if (p_loc > 0 && (Xt.nrow() != OU || Xt.ncol() != p_loc)) {
+      cpp11::stop("Each X_loc_trans matrix must have dim [O * U, p_loc].");
+    }
+    if (q_tot > 0 && (Zt.nrow() != OU || Zt.ncol() != q_tot)) {
+      cpp11::stop("Each Z_npo_trans matrix must have dim [O * U, q_tot].");
+    }
+    X_trans_rm[static_cast<size_t>(t)] = to_row_major(Xt);
+    Z_trans_rm[static_cast<size_t>(t)] = to_row_major(Zt);
+  }
+
+  auto to_zero_based = [](const integers& v) {
+    std::vector<int> out(static_cast<size_t>(v.size()));
+    for (R_xlen_t i = 0; i < v.size(); ++i) out[static_cast<size_t>(i)] = v[i] - 1;
+    return out;
+  };
+
+  // Optional real-time interpolation setup for time_benefit (modes 2 & 3).
+  bool use_tb_rt = false;
+  int tb_k_all = K;
+  int n_target = 0;
+  std::vector<int> interp_left_0;
+  std::vector<int> interp_right_0;
+  std::vector<double> interp_w_vec;
+  std::vector<double> trap_w_vec;
+  std::vector<int> src_visit_0;
+  std::vector<int> fitted_pos_0;
+  std::vector<int> start_state_0;
+  if ((output_mode == 2 || output_mode == 3) && tb_rt.size() > 0) {
+    use_tb_rt = true;
+    tb_k_all = cpp11::as_cpp<int>(tb_rt["k_all"]);
+    integers il(tb_rt["interp_left"]);
+    integers ir(tb_rt["interp_right"]);
+    doubles iw(tb_rt["interp_weight"]);
+    doubles tw(tb_rt["trap_weight"]);
+    integers sv(tb_rt["src_visit"]);
+    integers fp(tb_rt["fitted_pos"]);
+    integers ss(tb_rt["start_state"]);
+    n_target = static_cast<int>(il.size());
+    interp_left_0 = to_zero_based(il);
+    interp_right_0 = to_zero_based(ir);
+    interp_w_vec.assign(iw.begin(), iw.end());
+    trap_w_vec.assign(tw.begin(), tw.end());
+    src_visit_0.resize(static_cast<size_t>(sv.size()));
+    for (R_xlen_t i = 0; i < sv.size(); ++i) {
+      src_visit_0[static_cast<size_t>(i)] = (sv[i] <= 0) ? -1 : (sv[i] - 1);
+    }
+    fitted_pos_0 = to_zero_based(fp);
+    start_state_0.resize(static_cast<size_t>(ss.size()));
+    for (R_xlen_t i = 0; i < ss.size(); ++i) {
+      start_state_0[static_cast<size_t>(i)] = (ss[i] <= 0) ? -1 : (ss[i] - 1);
+    }
+  }
+
+  R_xlen_t n_out_cols = 0;
+  int G_grp = 0;
+  int U_base = 0;
+  int n_comp = 0;
+  const bool weights_per_draw = (row_weights.ncol() == D);
+  const int* row_grp_ptr = (row_group.size() > 0)
+      ? INTEGER(static_cast<SEXP>(row_group))
+      : nullptr;
+  const double* row_w_ptr = (row_weights.nrow() > 0 && row_weights.ncol() > 0)
+      ? REAL(static_cast<SEXP>(row_weights))
+      : nullptr;
+
+  if (output_mode == 0) {
+    G_grp = n_groups;
+    if (G_grp < 1 || row_group.size() != U || row_weights.nrow() != U ||
+        (row_weights.ncol() != 1 && row_weights.ncol() != D)) {
+      cpp11::stop("Grouped SOP weight dimensions do not align.");
+    }
+    n_out_cols = checked_prod({G_grp, T, K});
+  } else if (output_mode == 1) {
+    n_out_cols = checked_prod({U, T, K});
+  } else if (output_mode == 2 || output_mode == 3) {
+    if (n_cf < 2 || (U % n_cf) != 0) {
+      cpp11::stop("Time-benefit profiles must be a multiple of n_cf >= 2.");
+    }
+    U_base = U / n_cf;
+    n_comp = n_cf - 1;
+    if (output_mode == 2) {
+      G_grp = n_groups;
+      if (G_grp < 1 || row_group.size() != U_base || row_weights.nrow() != U_base ||
+          (row_weights.ncol() != 1 && row_weights.ncol() != D)) {
+        cpp11::stop("Grouped time-benefit weight dimensions do not align.");
+      }
+      n_out_cols = checked_prod({G_grp, n_comp});
+    } else {
+      n_out_cols = checked_prod({U_base, n_comp});
+    }
+  } else {
+    cpp11::stop("Unsupported non-PO SOP output_mode.");
+  }
+
+  if (n_out_cols > std::numeric_limits<int>::max()) {
+    cpp11::stop("Output columns exceed R matrix dimension limit.");
+  }
+
+  writable::doubles out(checked_prod({D, static_cast<int>(n_out_cols)}));
+  double* out_ptr = REAL(static_cast<SEXP>(out));
+  std::fill(out_ptr, out_ptr + static_cast<R_xlen_t>(D) * n_out_cols, 0.0);
+  out.attr("dim") = writable::integers({D, static_cast<int>(n_out_cols)});
+
+  writable::integers error_code_out(D);
+  int* err_code_ptr = INTEGER(static_cast<SEXP>(error_code_out));
+  std::fill(err_code_ptr, err_code_ptr + D, 0);
+
+  const double* theta_ptr = REAL(static_cast<SEXP>(theta_draws));
+  const int* skip_ptr = LOGICAL(static_cast<SEXP>(skip_draws));
+
+  const int off_d = 1 + p_loc;
+  const int off_g = 1 + p_loc + G_gap;
+  const bool has_npo = (q_tot > 0 && G_gap > 0 && p_npo > 0);
+  const int eff_threads = (n_threads > 1) ? n_threads : 1;
+
+  // Deduplicate identical rows of Z_npo per visit once before the D-draw loop.
+  // On typical clinical models (e.g., non_po = ~ tx + s(time)), Z_npo has only
+  // 2-12 unique rows per visit across O * U rows, eliminating 10x-100x exp() calls
+  // and enabling the exact plogis(eta + shift) = 1 / (1 + exp(-eta) * exp(-shift))
+  // identity inside the inner (o, u) loop.
+  struct ZDedupTable {
+    int n_uniq = 0;
+    bool use_cache = false;
+    std::vector<double> z_uniq;  // [n_uniq x q_tot] row-major
+    std::vector<int> row_map;    // [n_rows] -> 0..n_uniq-1
+  };
+  auto dedup_z_rows = [&](const std::vector<double>& Z_rm, const int n_rows) -> ZDedupTable {
+    ZDedupTable tbl;
+    if (!has_npo || n_rows <= 0) return tbl;
+    tbl.row_map.resize(static_cast<size_t>(n_rows));
+    auto hash_row = [&](const double* row) -> uint64_t {
+      uint64_t h = 1469598103934665603ULL;
+      for (int q = 0; q < q_tot; ++q) {
+        double v = row[q];
+        if (v == 0.0) v = 0.0;  // normalize -0.0
+        uint64_t bits = 0;
+        std::memcpy(&bits, &v, sizeof(uint64_t));
+        h ^= bits;
+        h *= 1099511628211ULL;
+      }
+      return h;
+    };
+    std::unordered_map<uint64_t, std::vector<int>> buckets;
+    buckets.reserve(static_cast<size_t>(std::min(n_rows, 256)));
+    for (int r = 0; r < n_rows; ++r) {
+      const double* zr = Z_rm.data() + static_cast<size_t>(r) * q_tot;
+      const uint64_t h = hash_row(zr);
+      auto& vec = buckets[h];
+      int found = -1;
+      for (const int u_id : vec) {
+        const double* zu = tbl.z_uniq.data() + static_cast<size_t>(u_id) * q_tot;
+        bool eq = true;
+        for (int q = 0; q < q_tot; ++q) {
+          if (zr[q] != zu[q]) {
+            eq = false;
+            break;
+          }
+        }
+        if (eq) {
+          found = u_id;
+          break;
+        }
+      }
+      if (found < 0) {
+        found = tbl.n_uniq++;
+        tbl.z_uniq.insert(tbl.z_uniq.end(), zr, zr + q_tot);
+        vec.push_back(found);
+      }
+      tbl.row_map[static_cast<size_t>(r)] = found;
+    }
+    // Cache exp(-shift) per unique Z row whenever deduplication saves exp() calls.
+    tbl.use_cache = (tbl.n_uniq < n_rows);
+    return tbl;
+  };
+
+  const ZDedupTable z_init_dedup = dedup_z_rows(Z_init_rm, U);
+  std::vector<ZDedupTable> z_trans_dedup(static_cast<size_t>(n_trans));
+  for (int t = 0; t < n_trans; ++t) {
+    z_trans_dedup[static_cast<size_t>(t)] = dedup_z_rows(Z_trans_rm[static_cast<size_t>(t)], OU);
+  }
+  int max_z_uniq = z_init_dedup.n_uniq;
+  for (int t = 0; t < n_trans; ++t) {
+    if (z_trans_dedup[static_cast<size_t>(t)].n_uniq > max_z_uniq) {
+      max_z_uniq = z_trans_dedup[static_cast<size_t>(t)].n_uniq;
+    }
+  }
+
+  auto run_draw = [&](const int d) {
+    if (skip_ptr[d] == TRUE) {
+      return;
+    }
+
+    const double* th = theta_ptr + static_cast<R_xlen_t>(d) * P_tot;
+    for (int j = 0; j < P_tot; ++j) {
+      if (!std::isfinite(th[j])) {
+        err_code_ptr[d] = 1;
+        return;
+      }
+    }
+
+    const double alpha_mid = th[0];
+    const double* beta = th + 1;
+    const double* delta = th + off_d;
+    const double* gamma = th + off_g;
+
+    // Pre-collapse A_d [q_tot x G_gap] row-major once per draw, or static
+    // threshold shifts + exp(-shift) when q_tot == 0.
+    std::vector<double> A_rm;
+    std::vector<double> static_shift;
+    std::vector<double> static_eshift;
+    bool static_split_ok = false;
+    if (has_npo) {
+      A_rm.assign(static_cast<size_t>(q_tot) * G_gap, 0.0);
+      for (int tm = 0; tm < n_terms; ++tm) {
+        const int zs = z_start[static_cast<size_t>(tm)];
+        const int qt = z_len[static_cast<size_t>(tm)];
+        const int ks = ks_vec[static_cast<size_t>(tm)];
+        const double* Wt = gamma + g_start[static_cast<size_t>(tm)];
+        const double* Bt = B_rm[static_cast<size_t>(tm)].data();
+        for (int r = 0; r < qt; ++r) {
+          double* A_row = A_rm.data() + static_cast<size_t>(zs + r) * G_gap;
+          for (int g = 0; g < G_gap; ++g) {
+            const double* Bg = Bt + static_cast<size_t>(g) * ks;
+            double s = 0.0;
+            for (int b = 0; b < ks; ++b) {
+              s += Wt[static_cast<size_t>(b) * qt + r] * Bg[b];
+            }
+            A_row[g] = s;
+          }
+        }
+      }
+    } else if (G_gap > 0) {
+      static_shift.assign(static_cast<size_t>(M), 0.0);
+      for (int m = k0 - 1; m >= 0; --m) {
+        const double ug = std::max(-500.0, std::min(500.0, delta[m]));
+        static_shift[static_cast<size_t>(m)] =
+            static_shift[static_cast<size_t>(m + 1)] + std::exp(ug);
+      }
+      for (int m = k0 + 1; m < M; ++m) {
+        const double ug = std::max(-500.0, std::min(500.0, delta[m - 1]));
+        static_shift[static_cast<size_t>(m)] =
+            static_shift[static_cast<size_t>(m - 1)] - std::exp(ug);
+      }
+      static_split_ok = true;
+      static_eshift.resize(static_cast<size_t>(M));
+      for (int m = 0; m < M; ++m) {
+        if (std::fabs(static_shift[static_cast<size_t>(m)]) > kExpSplitLimitFast) {
+          static_split_ok = false;
+          break;
+        }
+        static_eshift[static_cast<size_t>(m)] = std::exp(-static_shift[static_cast<size_t>(m)]);
+      }
+    }
+
+    const double* w_col = nullptr;
+    if (output_mode == 0) {
+      w_col = row_w_ptr + (weights_per_draw ? static_cast<R_xlen_t>(d) * U : 0);
+    } else if (output_mode == 2) {
+      w_col = row_w_ptr + (weights_per_draw ? static_cast<R_xlen_t>(d) * U_base : 0);
+    }
+
+    // Active profile mask (skip zero-weight profiles in grouped modes).
+    std::vector<unsigned char> active_u(static_cast<size_t>(U), 1);
+    if (output_mode == 0) {
+      for (int u = 0; u < U; ++u) {
+        if (w_col[u] == 0.0) active_u[static_cast<size_t>(u)] = 0;
+      }
+    } else if (output_mode == 2) {
+      for (int ub = 0; ub < U_base; ++ub) {
+        if (w_col[ub] == 0.0) {
+          for (int cf = 0; cf < n_cf; ++cf) {
+            active_u[static_cast<size_t>(cf * U_base + ub)] = 0;
+          }
+        }
+      }
+    }
+
+    // Scratch buffers per draw.
+    std::vector<double> p_cur(static_cast<size_t>(U) * K, 0.0);
+    std::vector<double> p_nxt(static_cast<size_t>(U) * K, 0.0);
+    std::vector<double> eta_buf(static_cast<size_t>(M), 0.0);
+    std::vector<double> gap_buf(static_cast<size_t>(std::max(G_gap, 1)), 0.0);
+    std::vector<double> z_shift_cache(has_npo ? static_cast<size_t>(max_z_uniq) * M : 0, 0.0);
+    std::vector<double> z_eshift_cache(has_npo ? static_cast<size_t>(max_z_uniq) * M : 0, 0.0);
+    std::vector<unsigned char> z_split_ok(has_npo ? static_cast<size_t>(max_z_uniq) : 0, 0);
+
+    std::vector<double> group_acc;
+    if (output_mode == 0) {
+      group_acc.assign(static_cast<size_t>(G_grp) * T * K, 0.0);
+    } else if (output_mode == 2) {
+      group_acc.assign(static_cast<size_t>(G_grp) * n_comp, 0.0);
+    }
+    // For time_benefit modes 2 & 3, store full [U x T x K] for this draw.
+    std::vector<double> p_all;
+    if (output_mode == 2 || output_mode == 3) {
+      p_all.assign(static_cast<size_t>(U) * T * K, 0.0);
+    }
+
+    auto fill_z_cache = [&](const ZDedupTable& tbl) -> bool {
+      for (int uz = 0; uz < tbl.n_uniq; ++uz) {
+        const double* z_row = tbl.z_uniq.data() + static_cast<size_t>(uz) * q_tot;
+        for (int g = 0; g < G_gap; ++g) {
+          double ug = delta[g];
+          for (int q = 0; q < q_tot; ++q) {
+            ug += z_row[q] * A_rm[static_cast<size_t>(q) * G_gap + g];
+          }
+          if (!std::isfinite(ug)) return false;
+          const double ug_c = std::max(-500.0, std::min(500.0, ug));
+          gap_buf[static_cast<size_t>(g)] = std::exp(ug_c);
+        }
+        double* sh = z_shift_cache.data() + static_cast<size_t>(uz) * M;
+        sh[k0] = 0.0;
+        for (int m = k0 - 1; m >= 0; --m) {
+          sh[m] = sh[m + 1] + gap_buf[static_cast<size_t>(m)];
+        }
+        for (int m = k0 + 1; m < M; ++m) {
+          sh[m] = sh[m - 1] - gap_buf[static_cast<size_t>(m - 1)];
+        }
+        bool ok_sp = true;
+        double* esh = z_eshift_cache.data() + static_cast<size_t>(uz) * M;
+        for (int m = 0; m < M; ++m) {
+          if (std::fabs(sh[m]) > kExpSplitLimitFast) {
+            ok_sp = false;
+            break;
+          }
+          esh[m] = std::exp(-sh[m]);
+        }
+        z_split_ok[static_cast<size_t>(uz)] = ok_sp ? 1 : 0;
+      }
+      return true;
+    };
+
+    auto eval_from_shift = [&](const double eta_mid,
+                               const double* sh,
+                               const double* esh,
+                               const bool split_ok,
+                               double* p_out,
+                               const double scale) {
+      if (split_ok && std::fabs(eta_mid) <= kExpSplitLimitFast) {
+        const double em = std::exp(-eta_mid);
+        double prev_c = 1.0;
+        for (int m = 0; m < M; ++m) {
+          const double cm = 1.0 / (1.0 + em * esh[m]);
+          const double pk = (prev_c > cm) ? (prev_c - cm) : 0.0;
+          p_out[m] += scale * pk;
+          prev_c = cm;
+        }
+        p_out[M] += scale * prev_c;
+      } else {
+        double prev_c = 1.0;
+        for (int m = 0; m < M; ++m) {
+          const double cm = stable_logistic_fast(eta_mid + sh[m]);
+          const double pk = (prev_c > cm) ? (prev_c - cm) : 0.0;
+          p_out[m] += scale * pk;
+          prev_c = cm;
+        }
+        p_out[M] += scale * prev_c;
+      }
+    };
+
+    auto eval_row_probs = [&](const double* x_row,
+                              const double* z_row,
+                              const int z_uid,
+                              const bool use_z_cache,
+                              double* p_out,
+                              const double scale) -> bool {
+      double eta_mid = alpha_mid;
+      for (int j = 0; j < p_loc; ++j) eta_mid += x_row[j] * beta[j];
+      if (!std::isfinite(eta_mid)) return false;
+
+      if (M == 1) {
+        const double c0 = stable_logistic_fast(eta_mid);
+        p_out[0] += scale * (1.0 - c0);
+        p_out[1] += scale * c0;
+        return true;
+      }
+
+      if (!has_npo) {
+        eval_from_shift(eta_mid, static_shift.data(), static_eshift.data(),
+                        static_split_ok, p_out, scale);
+        return true;
+      }
+
+      if (use_z_cache) {
+        eval_from_shift(
+            eta_mid,
+            z_shift_cache.data() + static_cast<size_t>(z_uid) * M,
+            z_eshift_cache.data() + static_cast<size_t>(z_uid) * M,
+            z_split_ok[static_cast<size_t>(z_uid)] != 0,
+            p_out, scale);
+        return true;
+      }
+
+      for (int g = 0; g < G_gap; ++g) {
+        double ug = delta[g];
+        for (int q = 0; q < q_tot; ++q) {
+          ug += z_row[q] * A_rm[static_cast<size_t>(q) * G_gap + g];
+        }
+        if (!std::isfinite(ug)) return false;
+        const double ug_c = std::max(-500.0, std::min(500.0, ug));
+        gap_buf[static_cast<size_t>(g)] = std::exp(ug_c);
+      }
+      eta_buf[static_cast<size_t>(k0)] = eta_mid;
+      for (int m = k0 - 1; m >= 0; --m) {
+        eta_buf[static_cast<size_t>(m)] =
+            eta_buf[static_cast<size_t>(m + 1)] + gap_buf[static_cast<size_t>(m)];
+      }
+      for (int m = k0 + 1; m < M; ++m) {
+        eta_buf[static_cast<size_t>(m)] =
+            eta_buf[static_cast<size_t>(m - 1)] - gap_buf[static_cast<size_t>(m - 1)];
+      }
+
+      double prev_c = 1.0;
+      for (int m = 0; m < M; ++m) {
+        const double cm = stable_logistic_fast(eta_buf[static_cast<size_t>(m)]);
+        const double pk = (prev_c > cm) ? (prev_c - cm) : 0.0;
+        p_out[m] += scale * pk;
+        prev_c = cm;
+      }
+      p_out[M] += scale * prev_c;
+      return true;
+    };
+
+    auto record_visit = [&](const int t) {
+      if (output_mode == 0) {
+        for (int u = 0; u < U; ++u) {
+          if (!active_u[static_cast<size_t>(u)]) continue;
+          const int g = row_grp_ptr[u] - 1;
+          const double wt = w_col[u];
+          const double* pu = p_cur.data() + static_cast<size_t>(u) * K;
+          for (int k = 0; k < K; ++k) {
+            group_acc[static_cast<size_t>(g) +
+                      static_cast<size_t>(G_grp) * (static_cast<size_t>(t) + static_cast<size_t>(T) * k)] +=
+                pu[k] * wt;
+          }
+        }
+      } else if (output_mode == 1) {
+        for (int u = 0; u < U; ++u) {
+          const double* pu = p_cur.data() + static_cast<size_t>(u) * K;
+          for (int k = 0; k < K; ++k) {
+            const R_xlen_t col = static_cast<R_xlen_t>(u) +
+                static_cast<R_xlen_t>(U) * (t + static_cast<R_xlen_t>(T) * k);
+            out_ptr[d + static_cast<R_xlen_t>(D) * col] = pu[k];
+          }
+        }
+      } else {
+        for (int u = 0; u < U; ++u) {
+          if (!active_u[static_cast<size_t>(u)]) continue;
+          std::memcpy(
+              p_all.data() + (static_cast<size_t>(u) * T + t) * K,
+              p_cur.data() + static_cast<size_t>(u) * K,
+              static_cast<size_t>(K) * sizeof(double));
+        }
+      }
+    };
+
+    // Visit t = 0: initial transition.
+    if (has_npo && z_init_dedup.use_cache) {
+      if (!fill_z_cache(z_init_dedup)) {
+        err_code_ptr[d] = 1;
+        return;
+      }
+    }
+    for (int u = 0; u < U; ++u) {
+      if (!active_u[static_cast<size_t>(u)]) continue;
+      const double* xr = (p_loc > 0) ? (X_init_rm.data() + static_cast<size_t>(u) * p_loc) : nullptr;
+      const double* zr = has_npo ? (Z_init_rm.data() + static_cast<size_t>(u) * q_tot) : nullptr;
+      const int z_uid = (has_npo && z_init_dedup.use_cache) ? z_init_dedup.row_map[static_cast<size_t>(u)] : 0;
+      double* pu = p_cur.data() + static_cast<size_t>(u) * K;
+      if (!eval_row_probs(xr, zr, z_uid, z_init_dedup.use_cache, pu, 1.0)) {
+        err_code_ptr[d] = 1;
+        return;
+      }
+    }
+    record_visit(0);
+
+    // Visits t = 1 .. T - 1: Markov transition recursion.
+    for (int t = 1; t < T; ++t) {
+      std::fill(p_nxt.begin(), p_nxt.end(), 0.0);
+      // Carry absorbing state probability mass forward unchanged.
+      for (int u = 0; u < U; ++u) {
+        if (!active_u[static_cast<size_t>(u)]) continue;
+        const double* cur_u = p_cur.data() + static_cast<size_t>(u) * K;
+        double* nxt_u = p_nxt.data() + static_cast<size_t>(u) * K;
+        for (int a = 0; a < n_abs; ++a) {
+          const int st = absorb_0[static_cast<size_t>(a)];
+          nxt_u[st] = cur_u[st];
+        }
+      }
+
+      const double* Xt_rm = (p_loc > 0) ? X_trans_rm[static_cast<size_t>(t - 1)].data() : nullptr;
+      const double* Zt_rm = has_npo ? Z_trans_rm[static_cast<size_t>(t - 1)].data() : nullptr;
+      const auto& z_tbl = z_trans_dedup[static_cast<size_t>(t - 1)];
+      if (has_npo && z_tbl.use_cache) {
+        if (!fill_z_cache(z_tbl)) {
+          err_code_ptr[d] = 1;
+          return;
+        }
+      }
+
+      for (int o = 0; o < O; ++o) {
+        const int orig_st = non_absorb_0[static_cast<size_t>(o)];
+        const size_t row_off = static_cast<size_t>(o) * U;
+        for (int u = 0; u < U; ++u) {
+          if (!active_u[static_cast<size_t>(u)]) continue;
+          const double mass = p_cur[static_cast<size_t>(u) * K + orig_st];
+          if (mass == 0.0) continue;
+          const size_t row = row_off + static_cast<size_t>(u);
+          const double* xr = (p_loc > 0) ? (Xt_rm + row * p_loc) : nullptr;
+          const double* zr = has_npo ? (Zt_rm + row * q_tot) : nullptr;
+          const int z_uid = (has_npo && z_tbl.use_cache) ? z_tbl.row_map[row] : 0;
+          double* nxt_u = p_nxt.data() + static_cast<size_t>(u) * K;
+          if (!eval_row_probs(xr, zr, z_uid, z_tbl.use_cache, nxt_u, mass)) {
+            err_code_ptr[d] = 1;
+            return;
+          }
+        }
+      }
+
+      p_cur.swap(p_nxt);
+      record_visit(t);
+    }
+
+    if (output_mode == 0) {
+      const size_t n_cells = group_acc.size();
+      for (size_t col = 0; col < n_cells; ++col) {
+        out_ptr[d + static_cast<R_xlen_t>(D) * static_cast<R_xlen_t>(col)] = group_acc[col];
+      }
+    } else if (output_mode == 2 || output_mode == 3) {
+      std::vector<double> tb_vals(static_cast<size_t>(n_comp), 0.0);
+      std::vector<double> p_ref_rt(use_tb_rt ? static_cast<size_t>(tb_k_all) : 0, 0.0);
+      std::vector<double> p_comp_rt(use_tb_rt ? static_cast<size_t>(tb_k_all) : 0, 0.0);
+
+      for (int ub = 0; ub < U_base; ++ub) {
+        if (output_mode == 2 && w_col[ub] == 0.0) continue;
+        std::fill(tb_vals.begin(), tb_vals.end(), 0.0);
+        if (!use_tb_rt) {
+          const double* ref_u = p_all.data() + static_cast<size_t>(ub) * T * K;
+          for (int c = 1; c < n_cf; ++c) {
+            const double* cmp_u = p_all.data() + static_cast<size_t>(c * U_base + ub) * T * K;
+            double tb = 0.0;
+            for (int t = 0; t < T; ++t) {
+              tb += ordinal_pairwise_benefit_fast(
+                  ref_u + static_cast<size_t>(t) * K,
+                  cmp_u + static_cast<size_t>(t) * K,
+                  K);
+            }
+            tb_vals[static_cast<size_t>(c - 1)] = tb;
+          }
+        } else {
+          auto fill_rt = [&](const int cf, const int m, double* dst) {
+            std::fill(dst, dst + tb_k_all, 0.0);
+            const int u_idx = cf * U_base + ub;
+            const int l_src = interp_left_0[static_cast<size_t>(m)];
+            const int r_src = interp_right_0[static_cast<size_t>(m)];
+            const double w_r = interp_w_vec[static_cast<size_t>(m)];
+            const double w_l = 1.0 - w_r;
+            const int lv = src_visit_0[static_cast<size_t>(l_src)];
+            if (lv < 0) {
+              const int st = start_state_0[static_cast<size_t>(u_idx)];
+              if (st >= 0) dst[st] += w_l;
+            } else {
+              const double* src = p_all.data() + (static_cast<size_t>(u_idx) * T + lv) * K;
+              for (int k = 0; k < K; ++k) dst[fitted_pos_0[static_cast<size_t>(k)]] += w_l * src[k];
+            }
+            const int rv = src_visit_0[static_cast<size_t>(r_src)];
+            if (rv < 0) {
+              const int st = start_state_0[static_cast<size_t>(u_idx)];
+              if (st >= 0) dst[st] += w_r;
+            } else {
+              const double* src = p_all.data() + (static_cast<size_t>(u_idx) * T + rv) * K;
+              for (int k = 0; k < K; ++k) dst[fitted_pos_0[static_cast<size_t>(k)]] += w_r * src[k];
+            }
+            double sum = 0.0;
+            for (int k = 0; k < tb_k_all; ++k) sum += dst[k];
+            if (sum > 0.0) {
+              const double inv = 1.0 / sum;
+              for (int k = 0; k < tb_k_all; ++k) dst[k] *= inv;
+            }
+          };
+          for (int m = 0; m < n_target; ++m) {
+            const double tw = trap_w_vec[static_cast<size_t>(m)];
+            if (tw == 0.0) continue;
+            fill_rt(0, m, p_ref_rt.data());
+            for (int c = 1; c < n_cf; ++c) {
+              fill_rt(c, m, p_comp_rt.data());
+              tb_vals[static_cast<size_t>(c - 1)] +=
+                  tw * ordinal_pairwise_benefit_fast(p_ref_rt.data(), p_comp_rt.data(), tb_k_all);
+            }
+          }
+        }
+        if (output_mode == 2) {
+          const int g = row_grp_ptr[ub] - 1;
+          const double wt = w_col[ub];
+          for (int c = 0; c < n_comp; ++c) {
+            group_acc[static_cast<size_t>(g) + static_cast<size_t>(G_grp) * c] +=
+                tb_vals[static_cast<size_t>(c)] * wt;
+          }
+        } else {
+          for (int c = 0; c < n_comp; ++c) {
+            const R_xlen_t col = static_cast<R_xlen_t>(ub) + static_cast<R_xlen_t>(U_base) * c;
+            out_ptr[d + static_cast<R_xlen_t>(D) * col] = tb_vals[static_cast<size_t>(c)];
+          }
+        }
+      }
+      if (output_mode == 2) {
+        const size_t n_cells = group_acc.size();
+        for (size_t col = 0; col < n_cells; ++col) {
+          out_ptr[d + static_cast<R_xlen_t>(D) * static_cast<R_xlen_t>(col)] = group_acc[col];
+        }
+      }
+    }
+  };
+
+  if (eff_threads > 1 && D > 1) {
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(dynamic, 1) num_threads(eff_threads)
+    for (int d = 0; d < D; ++d) {
+      run_draw(d);
+    }
+#else
+    for (int d = 0; d < D; ++d) run_draw(d);
+#endif
+  } else {
+    for (int d = 0; d < D; ++d) {
+      run_draw(d);
+    }
+  }
+
+  return writable::list({
+    "values"_nm = out,
+    "error_code"_nm = error_code_out
+  });
+}
