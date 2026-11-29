@@ -1,5 +1,27 @@
 # Tests for `engine = "bmostr"` (`class = "bmostr_fit"`, `stanli`-backed).
 
+# Deterministic, zero-RNG fixture covering states 1..8 for fast CRAN unit tests.
+bmostr_cran_data <- function() {
+  n_pat <- 24L
+  times <- 1:4
+  grid <- expand.grid(time = times, id = seq_len(n_pat))
+  idx <- seq_len(nrow(grid))
+  y_val <- ((idx - 1L) %% 8L) + 1L
+  yp_val <- ((idx - 1L) %% 7L) + 1L
+  data.frame(
+    id = grid$id,
+    time = as.numeric(grid$time),
+    y = ordered(y_val, levels = 1:8),
+    yprev = factor(yp_val, levels = 1:7),
+    tx = as.integer(grid$id %% 2L == 0L),
+    center = factor(paste0("C", ((grid$id - 1L) %% 5L) + 1L)),
+    diagnosis = factor(paste0("D", ((grid$id - 1L) %% 4L) + 1L)),
+    small_grp = factor(paste0("G", ((grid$id - 1L) %% 2L) + 1L)),
+    biomarker = seq(-1.5, 1.5, length.out = n_pat)[grid$id],
+    stringsAsFactors = FALSE
+  )
+}
+
 bmostr_test_data <- function(n_patients = 60L, times = 1:8, seed = 42L) {
   sim <- sim_markov("actt2", n_patients = n_patients, times = times, seed = seed)
   md <- prepare_markov_data(sim, absorb = 8)
@@ -60,7 +82,7 @@ test_that("bmostr_parse_re() handles intercepts, nested, double-bar, and refusal
 })
 
 test_that("default_priors() lists uniform defaults and exact overridable names", {
-  md <- bmostr_test_data(n_patients = 40L, times = 1:6, seed = 1L)
+  md <- bmostr_cran_data()
   dp <- default_priors(
     ordered(y) ~ yprev + s(time) + tx * s(biomarker) + (1 | center) + (1 + tx || diagnosis),
     data = md,
@@ -97,7 +119,7 @@ test_that("default_priors() lists uniform defaults and exact overridable names",
 })
 
 test_that("prior parsing validates overrides, rejects typos, and refuses flat on scale/intercept", {
-  md <- bmostr_test_data(n_patients = 40L, times = 1:6, seed = 2L)
+  md <- bmostr_cran_data()
   dp <- default_priors(
     ordered(y) ~ yprev + s(time) + tx + (1 + tx || diagnosis),
     data = md,
@@ -147,7 +169,7 @@ test_that("prior parsing validates overrides, rejects typos, and refuses flat on
 })
 
 test_that("small-J random-slope guardrail warns and Stan code builds cleanly", {
-  md <- bmostr_test_data(n_patients = 40L, times = 1:6, seed = 3L)
+  md <- bmostr_cran_data()
   re_parsed <- bmostr_parse_re(ordered(y) ~ yprev + tx + (1 + tx || small_grp))
   expect_warning(
     re_spec <- bmostr_build_re_design(re_parsed, md, parent.frame(), warn_small_j = TRUE),
@@ -208,7 +230,7 @@ test_that("small-J random-slope guardrail warns and Stan code builds cleanly", {
 })
 
 test_that("mostm(engine = 'bmostr') refuses weights, type, cadjust, cluster(), and correlated slopes", {
-  md <- bmostr_test_data(n_patients = 30L, times = 1:5, seed = 4L)
+  md <- bmostr_cran_data()
   md$w <- 1.0
 
   expect_error(
@@ -577,4 +599,13 @@ test_that("bmostr handles nested (1 | center / id) and fitted vs marginal RE mod
   day6_m <- s_marg[s_marg$time == 6 & s_marg$tx == 0, ]
   expect_equal(sum(day6_f$estimate), 1, tolerance = 1e-10)
   expect_equal(sum(day6_m$estimate), 1, tolerance = 1e-10)
+
+  # Internal predict_markov_sops() maps include_re = FALSE to "marginal" and TRUE to "fitted".
+  nd_sub <- md[md$time == 1, ][1:4, ]
+  sett <- resolve_markov_settings(fit_nest)
+  p_false <- predict_markov_sops(fit_nest, nd_sub, times = 1:4, settings = sett, include_re = FALSE, n_draws = 10L, seed = 4L)
+  p_marg <- predict_markov_sops(fit_nest, nd_sub, times = 1:4, settings = sett, n_draws = 10L, seed = 4L, .re_mode = "marginal")
+  p_true <- predict_markov_sops(fit_nest, nd_sub, times = 1:4, settings = sett, include_re = TRUE, n_draws = 10L, seed = 4L)
+  expect_equal(p_false, p_marg, tolerance = 1e-12)
+  expect_gt(max(abs(p_true - p_false)), 1e-6)
 })

@@ -116,7 +116,7 @@ predict_markov_sops <- function(
       select_posterior_draws(model, n_draws, seed)
     re_mode <- dots$.re_mode %||%
       dots$re_mode %||%
-      (if (isTRUE(include_re)) "fitted" else "fitted")
+      (if (isTRUE(include_re)) "fitted" else "marginal")
     return(bmostr_predict_sops_draws(
       model = model,
       newdata = newdata,
