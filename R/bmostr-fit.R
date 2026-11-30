@@ -710,16 +710,15 @@ bmostr_extract_stanli_matrix <- function(sl_fit) {
   da <- stanli::as_draws_array(sl_fit, include_sampler = FALSE, inc_warmup = FALSE)
   dims <- dim(da)
   if (length(dims) == 3L) {
-    # Dimensions: [iteration, chain, variable] -> stack iterations across chains.
+    # Dimensions: [iteration, chain, variable]. Flattening the first two
+    # dimensions in R's column-major order stacks chain 1 iterations 1..n_iter,
+    # then chain 2 iterations 1..n_iter, etc., so `array(mat, c(n_iter, n_ch, n_var))`
+    # reproduces `da` bit-for-bit without `drop = TRUE` edge cases.
     n_iter <- dims[1L]
     n_ch <- dims[2L]
     n_var <- dims[3L]
     vnames <- dimnames(da)[[3L]]
-    mat <- matrix(NA_real_, nrow = n_iter * n_ch, ncol = n_var)
-    for (ch in seq_len(n_ch)) {
-      rows <- ((ch - 1L) * n_iter + 1L):(ch * n_iter)
-      mat[rows, ] <- da[, ch, , drop = TRUE]
-    }
+    mat <- matrix(as.double(da), nrow = n_iter * n_ch, ncol = n_var)
     colnames(mat) <- vnames
     return(list(mat = mat, draws_array = da))
   }
@@ -727,7 +726,8 @@ bmostr_extract_stanli_matrix <- function(sl_fit) {
   list(mat = mat, draws_array = da)
 }
 
-# Compute MCMC diagnostics (divergences, max treedepth hits, max R-hat, min bulk ESS).
+# Compute MCMC diagnostics (divergences, max treedepth hits, max R-hat, min bulk ESS)
+# and retain per-chain post-warmup NUTS sampler parameters and `lp__` for `bayesplot`.
 bmostr_compute_diagnostics <- function(
   sl_fit,
   draws_array,
@@ -743,8 +743,12 @@ bmostr_compute_diagnostics <- function(
     stanli::get_sampler_params(sl_fit, inc_warmup = FALSE),
     error = function(e) NULL
   )
-  if (is.list(sp)) {
-    for (ch_mat in sp) {
+  sampler_params <- NULL
+  if (is.list(sp) && length(sp) > 0L) {
+    cleaned <- vector("list", length(sp))
+    all_mat <- TRUE
+    for (ci in seq_along(sp)) {
+      ch_mat <- sp[[ci]]
       if (is.matrix(ch_mat)) {
         if ("divergent__" %in% colnames(ch_mat)) {
           n_div <- n_div + as.integer(sum(ch_mat[, "divergent__"] > 0, na.rm = TRUE))
@@ -752,9 +756,41 @@ bmostr_compute_diagnostics <- function(
         if ("treedepth__" %in% colnames(ch_mat)) {
           n_td <- n_td + as.integer(sum(ch_mat[, "treedepth__"] >= max_treedepth, na.rm = TRUE))
         }
+        m <- matrix(
+          as.double(ch_mat),
+          nrow = nrow(ch_mat),
+          ncol = ncol(ch_mat),
+          dimnames = list(NULL, colnames(ch_mat))
+        )
+        cleaned[[ci]] <- m
+      } else {
+        all_mat <- FALSE
       }
     }
+    if (all_mat) {
+      sampler_params <- cleaned
+    }
   }
+
+  lp_mat <- tryCatch(
+    {
+      da_s <- stanli::as_draws_array(
+        sl_fit,
+        include_sampler = TRUE,
+        inc_warmup = FALSE
+      )
+      if (length(dim(da_s)) == 3L && "lp__" %in% dimnames(da_s)[[3L]]) {
+        matrix(
+          as.double(da_s[, , "lp__", drop = FALSE]),
+          nrow = dim(da_s)[1L],
+          ncol = dim(da_s)[2L]
+        )
+      } else {
+        NULL
+      }
+    },
+    error = function(e) NULL
+  )
 
   rhat_max <- NA_real_
   ess_bulk_min <- NA_real_
@@ -800,7 +836,9 @@ bmostr_compute_diagnostics <- function(
     n_draws = as.integer(chains * iter_sampling),
     chains = as.integer(chains),
     iter_warmup = as.integer(iter_warmup),
-    iter_sampling = as.integer(iter_sampling)
+    iter_sampling = as.integer(iter_sampling),
+    sampler_params = sampler_params,
+    lp = lp_mat
   )
 }
 
@@ -1216,8 +1254,9 @@ mostm_fit_bmostr <- function(
 
 #' S3 methods for `bmostr_fit` objects
 #'
-#' Standard R extractor, prediction, print, and summary methods for Bayesian
-#' Markov ordinal transition models fitted with `mostm(..., engine = "bmostr")`.
+#' Standard R extractor, prediction, print, summary, `posterior`, and
+#' `bayesplot` methods for Bayesian Markov ordinal transition models fitted
+#' with `mostm(..., engine = "bmostr")`.
 #'
 #' @param object,x A fitted `bmostr_fit` object returned by
 #'   `mostm(..., engine = "bmostr")`.
@@ -1230,7 +1269,11 @@ mostm_fit_bmostr <- function(
 #' @param conf_level Width of the equal-tailed posterior credible interval in
 #'   `summary()` (default `0.95`).
 #' @param digits Number of significant digits to print.
-#' @param ... Additional arguments (currently unused).
+#' @param pars Optional character vector of NUTS sampler diagnostic names
+#'   (for example `"divergent__"`, `"energy__"`, `"treedepth__"`) for
+#'   `nuts_params()`. If `NULL`, all stored NUTS parameters are returned.
+#' @param ... Additional arguments passed to underlying methods (for example
+#'   `posterior::as_draws_*()`).
 #'
 #' @return
 #' * `coef()`: named numeric vector of posterior medians (or means) of all
@@ -1242,6 +1285,24 @@ mostm_fit_bmostr <- function(
 #'   state probabilities (`"fitted.ind"`).
 #' * `summary()`: an object of class `"summary.bmostr_fit"` with posterior
 #'   summaries for coefficients, hyperparameters, and MCMC diagnostics.
+#' * `as.array()`: 3D numeric array `[iteration, chain, parameter]` containing
+#'   derived baseline thresholds (`Intercept[y>=<label>]`), `alpha_mid`, fixed
+#'   and spline slopes, baseline log-spacings (`delta[1..G]`), `non_po`
+#'   coefficients, hyperparameter SDs (`sds[...]`, `sd_non_po[...]`, `sd[...]`),
+#'   and random effects (`r_<group>[<level>]` / `r_<group>:<coef>[<level>]`).
+#'   Accepted directly by `bayesplot::mcmc_trace()`, `mcmc_rank_overlay()`,
+#'   `mcmc_areas()`, `mcmc_intervals()`, and `mcmc_pairs()`.
+#' * `as.matrix()`: 2D numeric matrix `[draw, parameter]` with the same columns.
+#' * `posterior::as_draws()`, `as_draws_array()`, `as_draws_matrix()`,
+#'   `as_draws_df()`: corresponding `posterior` draw objects (requires the
+#'   suggested `posterior` package).
+#' * `bayesplot::nuts_params()`: 4-column data frame (`Chain`, `Iteration`,
+#'   `Parameter`, `Value`) of post-warmup NUTS diagnostics for
+#'   `bayesplot::mcmc_nuts_*()` and `bayesplot::mcmc_pairs(..., np = ...)`.
+#' * `bayesplot::log_posterior()`: 3-column data frame (`Chain`, `Iteration`,
+#'   `Value`) of post-warmup log-posterior (`lp__`) values for
+#'   `bayesplot::mcmc_nuts_divergence()`, `mcmc_nuts_treedepth()`,
+#'   `mcmc_nuts_acceptance()`, and `mcmc_nuts_stepsize()`.
 #'
 #' @name bmostr_fit-methods
 #' @export

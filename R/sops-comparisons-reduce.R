@@ -60,7 +60,10 @@ avg_comparison_from_avg_sops <- function(
       names(draw_reduced)[names(draw_reduced) == value_col] <- "estimate"
     }
 
-    group_cols <- setdiff(names(draw_reduced), c("estimate", "draw_id"))
+    group_cols <- setdiff(
+      names(draw_reduced),
+      c("estimate", "draw_id", ".chain", ".iteration")
+    )
     if (identical(attr(x, "method"), "posterior")) {
       point <- summarize_comparison_draws(
         draw_reduced,
@@ -157,7 +160,7 @@ reduce_sop_comparison_df <- function(
   value_col
 ) {
   varname <- names(variables)[1]
-  draw_cols <- intersect("draw_id", names(data))
+  draw_cols <- intersect(c("draw_id", ".chain", ".iteration"), names(data))
   pieces <- vector("list", length(state_sets))
 
   for (i in seq_along(state_sets)) {
@@ -207,7 +210,7 @@ reduce_time_in_state_comparison_df <- function(
   real_time
 ) {
   varname <- names(variables)[1]
-  draw_cols <- intersect("draw_id", names(data))
+  draw_cols <- intersect(c("draw_id", ".chain", ".iteration"), names(data))
   pieces <- vector("list", length(state_sets))
 
   for (i in seq_along(state_sets)) {
@@ -540,11 +543,17 @@ avg_comparison_time_benefit_point <- function(
   if (!is.null(draws)) {
     value_col <- sop_draw_value_col(draws)
     draws <- as.data.frame(draws)
+    has_chain_cols <- all(c(".chain", ".iteration") %in% names(draws))
     draw_reduced <- bind_rows_fill(lapply(
       sort(unique(draws$draw_id)),
       function(draw_id) {
-        out <- average(draws[draws$draw_id == draw_id, , drop = FALSE], value_col)
+        sub_d <- draws[draws$draw_id == draw_id, , drop = FALSE]
+        out <- average(sub_d, value_col)
         out$draw_id <- draw_id
+        if (has_chain_cols) {
+          out$.chain <- as.integer(sub_d$.chain[1L])
+          out$.iteration <- as.integer(sub_d$.iteration[1L])
+        }
         out
       }
     ))
@@ -552,7 +561,10 @@ avg_comparison_time_benefit_point <- function(
       draw_reduced$time_unit <- time_unit
     }
 
-    group_cols <- setdiff(names(draw_reduced), c("estimate", "draw_id"))
+    group_cols <- setdiff(
+      names(draw_reduced),
+      c("estimate", "draw_id", ".chain", ".iteration")
+    )
     point <- summarize_comparison_draws(
       draw_reduced,
       group_cols = group_cols,

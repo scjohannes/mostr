@@ -270,17 +270,22 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
 
 #' Extract Individual Draws from Inference Objects
 #'
-#' Extracts the individual draws (bootstrap samples, simulated values from MVN, etc.)
-#' from an object returned by `inferences()` with `return_draws = TRUE`.
-#' This function joins the draws back to the original point estimate object,
-#' preserving all covariates, grouping variables, and summary statistics.
+#' Extracts the individual draws (posterior draws, bootstrap samples, or
+#' simulated MVN draws) from a draw-bearing `mostr` summary or comparison
+#' object (`return_draws = TRUE`), and provides `as.array()`, `as.matrix()`,
+#' and `posterior::as_draws*()` methods for direct use with `posterior` and
+#' `bayesplot`.
 #'
-#' @param x A SOP, average-time, or average-comparison object returned with
-#'   stored draws.
+#' @param x A SOP, state-time, or comparison object returned with stored draws
+#'   (`markov_avg_sops`, `markov_avg_state_time`, `markov_avg_comparisons`,
+#'   `markov_sops`, `markov_state_time`, or `markov_comparisons`).
+#' @param ... Additional arguments passed to `posterior::as_draws_*()` methods.
 #'
-#' @return A data frame with columns:
+#' @return For `get_draws()`, a data frame with columns:
 #'   \itemize{
-#'     \item draw_id: Simulation or bootstrap iteration number
+#'     \item draw_id: Simulation, bootstrap, or posterior draw number
+#'     \item .chain, .iteration: Chain and iteration numbers for `bmostr_fit`
+#'       posterior draws
 #'     \item time, state: Time point and state for SOP results
 #'     \item state_set: State set for average-time or comparison results
 #'     \item draw: Draw-specific estimate of the requested quantity
@@ -292,11 +297,31 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
 #'   }
 #'   Each row represents one draw for a specific result row.
 #'
+#'   For `as.array()`, a 3D numeric array `[iteration, chain, parameter]` with
+#'   readable parameter names constructed from each row's identifying columns;
+#'   multi-chain structure is preserved for `bmostr_fit` outputs (even when
+#'   subsampled via `n_draws`), and a single-chain array is returned for `blrm`
+#'   and frequentist simulation/bootstrap outputs. `as.matrix()` returns the
+#'   corresponding 2D `[draw, parameter]` numeric matrix, and
+#'   `posterior::as_draws()`, `as_draws_array()`, `as_draws_matrix()`, and
+#'   `as_draws_df()` return `posterior` draw objects (requiring the suggested
+#'   `posterior` package).
+#'
 #' @details
-#' This function retrieves the draws from objects created by `inferences()`.
+#' This function retrieves the draws from objects created by `inferences()` or
+#' by Bayesian `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`,
+#' `comparisons()`, and `avg_comparisons()` calls with `return_draws = TRUE`.
 #' It performs a join between the draws and the point estimate object to ensure
 #' that all metadata is preserved. To avoid conflict, the `estimate` column from
 #' the draws is renamed to `draw`.
+#'
+#' Draw-bearing results can be passed directly to `posterior::summarise_draws()`
+#' (which preserves all chains for `bmostr_fit` results) and to interval/area
+#' plots such as `bayesplot::mcmc_areas()` and `bayesplot::mcmc_intervals()`.
+#' Because these result objects inherit from `data.frame`, `bayesplot` coerces
+#' them via `as.matrix()` when passed directly; to preserve separate chains in
+#' `bayesplot::mcmc_trace()` or `bayesplot::mcmc_rank_overlay()`, pass
+#' `as.array(res)` or `posterior::as_draws_array(res)`.
 #'
 #' Draw-specific patient weights are included only when they are meaningful for
 #' manual downstream averaging: `sops()` and [comparisons()] output

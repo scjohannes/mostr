@@ -39,6 +39,7 @@ LinkingTo:
 Depends: 
     R (>= 4.1.0)
 Suggests:
+    bayesplot,
     callr,
     dplyr,
     knitr,

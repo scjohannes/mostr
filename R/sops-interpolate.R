@@ -712,15 +712,29 @@ repeat_anchor_for_draws <- function(
   }
 
   draw_ids <- sort(unique(draws$draw_id))
+  has_chain_cols <- all(c(".chain", ".iteration") %in% names(draws))
+  chain_lookup <- if (has_chain_cols) {
+    first_idx <- match(draw_ids, draws$draw_id)
+    list(
+      chain = as.integer(draws$.chain[first_idx]),
+      iteration = as.integer(draws$.iteration[first_idx])
+    )
+  } else {
+    NULL
+  }
   anchor_value <- anchor$estimate
   anchor <- anchor[,
     intersect(names(anchor), c(names(draws), ".sop_real_time")),
     drop = FALSE
   ]
   anchor[[value_col]] <- anchor_value
-  draw_anchor <- bind_rows_fill(lapply(draw_ids, function(draw_id) {
+  draw_anchor <- bind_rows_fill(lapply(seq_along(draw_ids), function(i) {
     anchor_i <- anchor
-    anchor_i$draw_id <- draw_id
+    anchor_i$draw_id <- draw_ids[i]
+    if (has_chain_cols) {
+      anchor_i$.chain <- chain_lookup$chain[i]
+      anchor_i$.iteration <- chain_lookup$iteration[i]
+    }
     anchor_i
   }))
 
@@ -851,7 +865,10 @@ interpolated_ci_from_draws <- function(
     draws_for_ci$estimate <- draws_for_ci[[value_col]]
   }
   weight_cols <- intersect("fwb_weight", names(draws))
-  group_cols <- setdiff(names(draws), c(value_col, "draw_id", weight_cols))
+  group_cols <- setdiff(
+    names(draws),
+    c(value_col, "draw_id", ".chain", ".iteration", weight_cols)
+  )
   join_cols <- intersect(group_cols, names(result))
   if (!is.null(posterior_summary)) {
     summary <- summarize_comparison_draws(

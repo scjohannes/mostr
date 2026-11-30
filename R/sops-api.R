@@ -619,11 +619,21 @@ posterior_group_cells <- function(metadata, times, y_levels) {
   bind_rows_fill(pieces)
 }
 
+attach_bmostr_chain_cols <- function(df, draw_indices, n_cells) {
+  cm <- attr(draw_indices, "bmostr_chain_map", exact = TRUE)
+  if (!is.null(cm) && length(cm$chain) == length(draw_indices)) {
+    df$.chain <- rep(as.integer(cm$chain), each = n_cells)
+    df$.iteration <- rep(as.integer(cm$iteration), each = n_cells)
+  }
+  df
+}
+
 posterior_draw_matrix_to_df <- function(draw_values, cells, draw_indices) {
   n_draws <- nrow(draw_values)
   n_cells <- ncol(draw_values)
   out <- cells[rep(seq_len(n_cells), times = n_draws), , drop = FALSE]
   out$draw_id <- rep(draw_indices, each = n_cells)
+  out <- attach_bmostr_chain_cols(out, draw_indices, n_cells)
   out$estimate <- as.vector(t(draw_values))
   rownames(out) <- NULL
   out
@@ -684,6 +694,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
   n_cells <- ncol(draw_values)
   out <- result[rep(seq_len(n_cells), times = n_draws), meta_cols, drop = FALSE]
   out$draw_id <- rep(draw_indices, each = n_cells)
+  out <- attach_bmostr_chain_cols(out, draw_indices, n_cells)
   out$estimate <- as.vector(t(draw_values))
   rownames(out) <- NULL
   out

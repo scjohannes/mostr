@@ -390,7 +390,10 @@ reduce_avg_time_df <- function(
   value_col,
   real_time
 ) {
-  group_cols <- unique(c(intersect("draw_id", names(data)), group_cols))
+  group_cols <- unique(c(
+    intersect(c("draw_id", ".chain", ".iteration"), names(data)),
+    group_cols
+  ))
   pieces <- lapply(names(state_sets), function(label) {
     out <- reduce_state_time_df(
       data,

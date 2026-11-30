@@ -12,6 +12,20 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-11-30: `bayesplot` and `posterior` compatibility for `bmostr_fit` and draw-bearing `mostr` outputs
+
+Added first-class `bayesplot` and `posterior` S3 compatibility (`R/bmostr-bayesplot.R`) for both `bmostr_fit` models and all six draw-bearing downstream result classes (`markov_avg_sops`, `markov_avg_state_time`, `markov_avg_comparisons`, `markov_sops`, `markov_state_time`, `markov_comparisons`), while keeping both `posterior` and `bayesplot` strictly in `Suggests` (`DESCRIPTION`) via R >= 3.6 delayed S3 registration (`@exportS3Method`).
+
+**Why and how the design was chosen.**
+1. **Bit-exact 3D chain layout & derived baseline thresholds**: `bmostr_extract_stanli_matrix()` flattens `[iteration, chain, variable]` in R's column-major order so `array(mat, c(iter_sampling, chains, n_vars))` reproduces raw `stanli::as_draws_array()` draws bit-for-bit (`max_abs_diff == 0`). `bmostr_extract_draws_array()` exposes derived baseline thresholds (`Intercept[y>=<label>]` from `alpha_mid` + `exp(delta)`), `alpha_mid`, fixed/spline slopes, `delta[1..G]`, `non_po` coefficients, bracketed hyperparameters (`sds[...]`, `sd_non_po[...]`, `sd[...]`), and random effects (`r_<group>[<level>]` / `r_<group>:<coef>[<level>]`) with guaranteed unique names.
+2. **Per-iteration NUTS diagnostics & log-posterior**: `bmostr_compute_diagnostics()` retains cleaned per-chain post-warmup matrices from `stanli::get_sampler_params(inc_warmup = FALSE)` as `diagnostics$sampler_params` and post-warmup `lp__` as `diagnostics$lp`. `bayesplot::nuts_params.bmostr_fit()` returns `data.frame(Chain = integer, Iteration = integer, Parameter = factor, Value = double)` matching `bayesplot:::nuts_params.list()` (`Chain` as `integer`, because `bayesplot 1.16.0` `mcmc_nuts_acceptance()` and `mcmc_nuts_stepsize()` error when `Chain` is a `factor`), and `bayesplot::log_posterior.bmostr_fit()` provides the matching 3-column `lp` table so all `mcmc_nuts_*()` plots and `mcmc_pairs(..., np = ..., lp = ...)` work cleanly.
+3. **Chain-preserving subsampling & downstream propagation**: For `bmostr_fit`, `select_posterior_draws()` selects balanced per-chain draws (`floor(n / C)` iterations per chain; deterministic evenly spaced when `seed = NULL`, sorted per-chain random sample when `seed` is set) and attaches `bmostr_chain_map`. `.chain` and `.iteration` flow through `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`, `avg_comparisons()` (including `time_benefit` and `time_map` interpolation), and `get_draws()`, so `posterior::summarise_draws(res)` reports finite `rhat` and `ess_bulk` on marginalized outputs while leaving `blrm` and frequentist draw schemas untouched. Frequentist and `blrm` draw objects emit 1-chain arrays so `bayesplot::mcmc_areas()` / `mcmc_intervals()` work uniformly across all engines.
+
+**Rejected options:**
+- Moving `posterior` or `bayesplot` into `Imports`: adds unnecessary heavy runtime dependencies (including `ggplot2`/`dplyr`/`reshape2` stacks from `bayesplot`) when delayed `@exportS3Method` works cleanly with zero hard imports.
+- Returning `Chain` as a `factor` in `nuts_params.bmostr_fit()`: verified against live `bayesplot 1.16.0` that `mcmc_nuts_acceptance()` and `mcmc_nuts_stepsize()` fail with a vctrs/dplyr type-combination error unless `Chain` is `integer`.
+- Including `posterior_predict()` in this change: explicitly deferred to a separate PR to keep scope focused.
+
 ## 2026-11-29: Lightweight Bayesian engine `engine = "bmostr"` (`stanli`-only, v1)
 
 Stacked on `feat/mostr-splines-nonpo` (`4a106e9`), `mostm()` now offers `engine = "bmostr"` (`class = "bmostr_fit"`, `R/bmostr-priors.R`, `R/bmostr-fit.R`), a lightweight Bayesian cumulative logit engine powered by `stanli` (`Suggests`, `Additional_repositories: https://seantalts.r-universe.dev`) with zero `rms`/`mgcv` dependency and zero Stan C++ compilation overhead.

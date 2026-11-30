@@ -541,6 +541,17 @@ profile_results_from_individual_sops <- function(
     )
   )
   if (isTRUE(return_draws)) {
+    if (all(c(".chain", ".iteration") %in% names(draws))) {
+      first_idx <- match(draw_ids, draws$draw_id)
+      ch_v <- as.integer(draws$.chain[first_idx])
+      it_v <- as.integer(draws$.iteration[first_idx])
+      attr(draw_ids, "bmostr_chain_map") <- list(
+        chain = ch_v,
+        iteration = it_v,
+        n_chains = length(unique(ch_v)),
+        n_iterations = length(unique(it_v))
+      )
+    }
     attr(result, "draws") <- posterior_draw_matrix_to_df(
       draw_values,
       cells,

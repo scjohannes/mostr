@@ -248,7 +248,8 @@ predict_orm_response_markov <- function(object, newdata) {
 }
 
 select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
-  n_available <- if (inherits(model, "bmostr_fit")) {
+  is_bmostr <- inherits(model, "bmostr_fit")
+  n_available <- if (is_bmostr) {
     nrow(model$draws_theta)
   } else {
     nrow(model$draws)
@@ -269,6 +270,71 @@ select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
       mostr_abort("`n_draws` must be a positive integer or NULL.")
     }
     n <- min(as.integer(n_draws), n_available)
+  }
+
+  if (is_bmostr) {
+    C <- as.integer(model$diagnostics$chains %||% 1L)
+    S_c <- as.integer(model$diagnostics$iter_sampling %||% n_available)
+    if (
+      !is.finite(C) ||
+        C < 1L ||
+        !is.finite(S_c) ||
+        S_c < 1L ||
+        C * S_c != n_available
+    ) {
+      C <- 1L
+      S_c <- n_available
+    }
+    if (n == n_available) {
+      idx <- seq_len(n_available)
+      attr(idx, "bmostr_chain_map") <- list(
+        chain = rep(seq_len(C), each = S_c),
+        iteration = rep(seq_len(S_c), times = C),
+        n_chains = C,
+        n_iterations = S_c
+      )
+      return(idx)
+    }
+    if (n >= C) {
+      m <- max(1L, as.integer(floor(n / C)))
+      if (is.null(seed)) {
+        it_pos <- as.integer(unique(round(seq(1, S_c, length.out = m))))
+        n_it <- length(it_pos)
+        idx <- as.integer(unlist(
+          lapply(seq_len(C), function(ch) (ch - 1L) * S_c + it_pos),
+          use.names = FALSE
+        ))
+      } else {
+        idx <- with_local_seed(seed, {
+          as.integer(unlist(
+            lapply(seq_len(C), function(ch) {
+              (ch - 1L) * S_c + sort(sample.int(S_c, m))
+            }),
+            use.names = FALSE
+          ))
+        })
+        n_it <- m
+      }
+      attr(idx, "bmostr_chain_map") <- list(
+        chain = rep(seq_len(C), each = n_it),
+        iteration = rep(seq_len(n_it), times = C),
+        n_chains = C,
+        n_iterations = n_it
+      )
+      return(idx)
+    }
+    idx <- if (is.null(seed)) {
+      as.integer(unique(round(seq(1, n_available, length.out = n))))
+    } else {
+      with_local_seed(seed, sort(sample.int(n_available, n)))
+    }
+    attr(idx, "bmostr_chain_map") <- list(
+      chain = rep.int(1L, length(idx)),
+      iteration = seq_len(length(idx)),
+      n_chains = 1L,
+      n_iterations = length(idx)
+    )
+    return(idx)
   }
 
   if (n == n_available) {
