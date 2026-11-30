@@ -237,27 +237,48 @@ bmostr_ppc_build_observed_grid <- function(
       is_num_time <- !isTRUE(time_info$is_factor) &&
         is.numeric(resolved_times) &&
         is.numeric(fit_t_raw)
-      if (is_num_time) {
-        t_num <- as.double(resolved_times)
-        obs_abs <- which(!is.na(fit_pidx) & !is.na(fit_y) & (fit_y %in% absorb_idx) & is.finite(as.double(fit_t_raw)))
+      is_ranked_factor <- isTRUE(time_info$is_factor) &&
+        length(time_info$levels) > 0L
+
+      if (is_num_time || is_ranked_factor) {
+        # Rank visits on a common ordered scale (numeric time or factor level
+        # index) so absorbing events entered between requested subset visits
+        # (for example `D2` when `times = c("D1", "D3", "D5")`) still carry
+        # forward to all strictly later visits.
+        t_rank_res <- if (is_num_time) {
+          as.double(resolved_times)
+        } else {
+          as.double(match(as.character(resolved_times), time_info$levels))
+        }
+        t_rank_fit <- if (is_num_time) {
+          as.double(fit_t_raw)
+        } else {
+          as.double(match(as.character(fit_t_raw), time_info$levels))
+        }
+        obs_abs <- which(
+          !is.na(fit_pidx) &
+            !is.na(fit_y) &
+            (fit_y %in% absorb_idx) &
+            is.finite(t_rank_fit)
+        )
         if (length(obs_abs) > 0L) {
-          # Order by time so earliest absorbing event wins per patient.
-          ord_a <- order(as.double(fit_t_raw[obs_abs]))
+          # Order by rank so earliest absorbing event wins per patient.
+          ord_a <- order(t_rank_fit[obs_abs])
           obs_abs <- obs_abs[ord_a]
           first_p <- !duplicated(fit_pidx[obs_abs])
           obs_abs <- obs_abs[first_p]
           for (row_a in obs_abs) {
             pi <- fit_pidx[row_a]
-            t_a <- as.double(fit_t_raw[row_a])
+            t_a <- t_rank_fit[row_a]
             st_a <- fit_y[row_a]
-            later <- which(t_num > t_a & is.na(y_grid[pi, ]))
+            later <- which(is.finite(t_rank_res) & t_rank_res > t_a & is.na(y_grid[pi, ]))
             if (length(later) > 0L) {
               y_grid[pi, later] <- st_a
             }
           }
         }
       } else {
-        # Factor / character time: scan `resolved_times` in declared visit order.
+        # Unranked character time: scan `resolved_times` in declared visit order.
         for (pi in seq_len(n_pat)) {
           row_y <- y_grid[pi, ]
           hit_a <- which(!is.na(row_y) & (row_y %in% absorb_idx))
@@ -1343,6 +1364,13 @@ posterior_predict.bmostr_fit <- function(
       time_res <- bmostr_ppc_resolve_times(object, ref_time_data, times, time_var)
       resolved_times <- time_res$times
       time_info <- time_res$time_info
+      warn_skipped_sop_visits(
+        object,
+        ref_time_data,
+        resolved_times,
+        settings,
+        newdata_supplied = FALSE
+      )
 
       obs_grid <- bmostr_ppc_build_observed_grid(
         start_profiles = start_profiles,
@@ -1442,15 +1470,6 @@ posterior_predict.bmostr_fit <- function(
 
     if (is_longitudinal) {
       # Case B: Longitudinal panel data aligned 1-to-1 to the exact rows of `newdata`.
-      if (!time_var %in% names(newdata)) {
-        mostr_abort(
-          "Longitudinal `newdata` (repeated `",
-          id_var,
-          "`) must contain the time column `",
-          time_var,
-          "`."
-        )
-      }
       if (anyNA(newdata[[id_var]])) {
         mostr_abort("`", id_var, "` in `newdata` must not contain missing values.")
       }
@@ -1461,6 +1480,13 @@ posterior_predict.bmostr_fit <- function(
       time_res <- bmostr_ppc_resolve_times(object, newdata, times, time_var)
       resolved_times <- time_res$times
       time_info <- time_res$time_info
+      warn_skipped_sop_visits(
+        object,
+        newdata,
+        resolved_times,
+        settings,
+        newdata_supplied = TRUE
+      )
 
       row_tidx <- bmostr_ppc_match_time(newdata[[time_var]], resolved_times, time_info)
       if (anyNA(row_tidx)) {
@@ -1544,6 +1570,13 @@ posterior_predict.bmostr_fit <- function(
     time_res <- bmostr_ppc_resolve_times(object, ref_time_data, times, time_var)
     resolved_times <- time_res$times
     time_info <- time_res$time_info
+    warn_skipped_sop_visits(
+      object,
+      ref_time_data,
+      resolved_times,
+      settings,
+      newdata_supplied = TRUE
+    )
 
     n_pat <- nrow(start_profiles)
     n_times <- length(resolved_times)

@@ -1,16 +1,20 @@
 # Tests for forward-simulated and one-step `posterior_predict()` on `bmostr_fit`.
 
 # Deterministic zero-RNG helper for CRAN-safe unit tests.
-make_ppc_mock_bmostr <- function() {
+make_ppc_mock_bmostr <- function(factor_time = FALSE) {
   n_pat <- 6L
-  times <- 1:4
-  grid <- expand.grid(time = times, id = seq_len(n_pat))
+  times <- if (isTRUE(factor_time)) paste0("D", 1:4) else 1:4
+  grid <- expand.grid(time = times, id = seq_len(n_pat), stringsAsFactors = FALSE)
   idx <- seq_len(nrow(grid))
   y_val <- ((idx - 1L) %% 4L) + 1L
   yp_val <- ((idx - 1L) %% 3L) + 1L
   df <- data.frame(
     id = grid$id,
-    time = as.numeric(grid$time),
+    time = if (isTRUE(factor_time)) {
+      factor(grid$time, levels = times)
+    } else {
+      as.numeric(grid$time)
+    },
     y = ordered(y_val, levels = 1:4),
     yprev = factor(yp_val, levels = 1:3),
     tx = as.integer(grid$id %% 2L == 0L),
@@ -69,6 +73,24 @@ make_ppc_mock_bmostr <- function() {
       absorb = "4",
       from_fit = c("id_var", "time_var", "p_var", "y_levels", "absorb")
     )
+  )
+  stored <- markov_prepare_stored_data(
+    data = df,
+    formula = ordered(y) ~ yprev + time + tx,
+    subset = NULL,
+    fit_data = df,
+    id_var = "id",
+    time_var = "time",
+    first_followup_time = if (isTRUE(factor_time)) "D1" else 1,
+    starting_profiles = TRUE
+  )
+  fit <- markov_attach_model_data(
+    fit,
+    data = df,
+    id_var = "id",
+    refit_data = stored$refit_data,
+    starting_profile_data = stored$starting_profile_data,
+    starting_profile_metadata = stored$starting_profile_metadata
   )
   list(fit = fit, df = df, X_loc = des$X_loc, Z_npo = des$Z_npo)
 }
@@ -227,7 +249,7 @@ test_that("bmostr_ppc_build_observed_grid() carries absorbing states forward and
     c(4L, 3L, 2L, 2L, 1L, 7L, 8L, 8L, 8L, 8L, 5L, 5L, 6L, 8L, 8L, 8L)
   )
 
-  # Subsetting `times = c(1, 3, 5)` still carries forward id 2's day-2 death!
+  # Subsetting numeric `times = c(1, 3, 5)` carries forward id 2's day-2 death.
   grid_sub <- bmostr_ppc_build_observed_grid(
     start_profiles = start_profiles,
     fit_data = fit_data,
@@ -240,10 +262,72 @@ test_that("bmostr_ppc_build_observed_grid() carries absorbing states forward and
     absorb_idx = 8L
   )
   expect_false(anyNA(grid_sub$y_obs))
-  p2_vals <- grid_sub$y_obs[grid_sub$pat_idx == 2L]
-  expect_equal(p2_vals, c(7L, 8L, 8L))
-  p3_vals <- grid_sub$y_obs[grid_sub$pat_idx == 3L]
-  expect_equal(p3_vals, 5L)
+  expect_equal(grid_sub$y_obs[grid_sub$pat_idx == 2L], c(7L, 8L, 8L))
+  expect_equal(grid_sub$y_obs[grid_sub$pat_idx == 3L], 5L)
+
+  # Subsetting factor `times = c("D1", "D3", "D5")` with levels `D1..D5` also
+  # carries forward id 2's `"D2"` absorbing event to `"D3"` and `"D5"`.
+  fac_levels <- paste0("D", 1:5)
+  start_fac <- start_profiles
+  start_fac$time <- factor("D1", levels = fac_levels)
+  fit_fac <- fit_data
+  fit_fac$time <- factor(paste0("D", fit_data$time), levels = fac_levels)
+  time_info_fac <- list(is_factor = TRUE, levels = fac_levels, ordered = FALSE)
+
+  grid_fac_sub <- bmostr_ppc_build_observed_grid(
+    start_profiles = start_fac,
+    fit_data = fit_fac,
+    resolved_times = factor(c("D1", "D3", "D5"), levels = fac_levels),
+    time_info = time_info_fac,
+    id_var = "id",
+    time_var = "time",
+    yname = "y",
+    ylevels = as.character(1:8),
+    absorb_idx = 8L
+  )
+  expect_false(anyNA(grid_fac_sub$y_obs))
+  expect_equal(grid_fac_sub$y_obs[grid_fac_sub$pat_idx == 2L], c(7L, 8L, 8L))
+  expect_equal(grid_fac_sub$y_obs[grid_fac_sub$pat_idx == 3L], 5L)
+  expect_equal(grid_fac_sub$y_obs[grid_fac_sub$pat_idx == 4L], c(6L, 8L, 8L))
+})
+
+test_that("posterior_predict() warns via warn_skipped_sop_visits() when times skips fitted visits", {
+  mock_num <- make_ppc_mock_bmostr(factor_time = FALSE)
+  fit_num <- mock_num$fit
+  prof <- data.frame(yprev = factor("1", levels = c("1", "2", "3")), tx = 0L)
+
+  # Case A (stored cohort), Case B (longitudinal), Case C (baseline) all warn on skipped visits.
+  expect_warning(
+    posterior_predict(fit_num, times = c(1, 3), n_draws = 2L, seed = 1L),
+    class = "mostr_warning_skipped_visits"
+  )
+  df_skip <- mock_num$df[mock_num$df$time %in% c(1, 3), , drop = FALSE]
+  expect_warning(
+    posterior_predict(fit_num, newdata = df_skip, times = c(1, 3), n_draws = 2L, seed = 1L),
+    class = "mostr_warning_skipped_visits"
+  )
+  expect_warning(
+    posterior_predict(fit_num, newdata = prof, times = c(1, 3), n_draws = 2L, seed = 1L),
+    class = "mostr_warning_skipped_visits"
+  )
+  expect_no_warning(
+    posterior_predict(fit_num, newdata = prof, times = 1:4, n_draws = 2L, seed = 1L)
+  )
+
+  # Factor-time model also warns on skipped factor visits (including baseline newdata without time col).
+  mock_fac <- make_ppc_mock_bmostr(factor_time = TRUE)
+  fit_fac <- mock_fac$fit
+  expect_warning(
+    posterior_predict(fit_fac, times = c("D1", "D3"), n_draws = 2L, seed = 1L),
+    class = "mostr_warning_skipped_visits"
+  )
+  expect_warning(
+    posterior_predict(fit_fac, newdata = prof, times = c("D1", "D3"), n_draws = 2L, seed = 1L),
+    class = "mostr_warning_skipped_visits"
+  )
+  expect_no_warning(
+    posterior_predict(fit_fac, newdata = prof, times = paste0("D", 1:4), n_draws = 2L, seed = 1L)
+  )
 })
 
 # =============================================================================

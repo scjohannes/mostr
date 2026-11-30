@@ -1049,7 +1049,7 @@ get_model_factor_levels <- function(model, varname) {
     model
   }
 
-  if (inherits(model_chk, "mostr_fit")) {
+  if (inherits(model_chk, c("mostr_fit", "bmostr_fit"))) {
     xlevels <- model_chk$xlevels
     if (!is.null(xlevels[[varname]])) {
       return(as.character(xlevels[[varname]]))
