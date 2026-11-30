@@ -82,13 +82,15 @@ plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
   )
 ```
 
-`mostm()` fits the model with one of four engines: `engine = "mostr"` (the
+`mostm()` fits the model with one of five engines: `engine = "mostr"` (the
 default) uses mostr's built-in compiled proportional-odds engine,
 `engine = "orm"` uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`, for
-example for partial proportional-odds models, and `engine = "blrm"` fits a
-Bayesian model with `rmsb::blrm()`. The SOP and diagnostic functions need a
-model fitted with `mostm()`, which stores the patient data they use; a model
-fitted directly with rms, VGAM, or rmsb lacks these data.
+example for partial proportional-odds models, `engine = "bmostr"` fits a
+Bayesian model via `stanli` (with `s()` smooths, non-crossing `non_po = ~ ...`
+terms, and hierarchical random effects), and `engine = "blrm"` fits a Bayesian
+model with `rmsb::blrm()`. The SOP and diagnostic functions need a model fitted
+with `mostm()`, which stores the patient data they use; a model fitted directly
+with rms, VGAM, or rmsb lacks these data.
 
 
 ## Learn More
@@ -106,6 +108,7 @@ get-started guide. The other articles are on the website:
 - [Second-Order SOPs with the orm Engine](https://scjohannes.github.io/mostr/articles/second-order-orm-sops.html)
 - [Many Outcome Levels with a Previous-State Spline](https://scjohannes.github.io/mostr/articles/many-levels-previous-state-spline.html)
 - [Time as a Factor with the orm Engine](https://scjohannes.github.io/mostr/articles/factor-time-orm-sops.html)
+- [Bayesian Transition Models, Diagnostics, and Posterior Predictive Checks with the bmostr Engine](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
 - [Bayesian SOPs with the blrm Engine](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html)
 - [MVN Simulation Versus Bootstrap with the orm Engine](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html)
 - [Fractional Weighted Bootstrap for SOPs](https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html)

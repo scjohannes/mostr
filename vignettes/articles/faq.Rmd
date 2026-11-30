@@ -36,7 +36,8 @@ add confidence intervals, simulate data, plot, and check the model.
 
 ### Can I use a model that I fitted with `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()`?
 
-No. Fit the model with `mostm()` instead, and choose the package with
+No. Fit the model with `mostm()` instead — using the built-in `"mostr"`
+(default) or Bayesian `"bmostr"` engine, or an external engine with
 `engine = "orm"`, `"vglm"`, or `"blrm"`. `mostm()` stores each patient's
 starting row and the data the other functions need, which a model fitted
 directly lacks. Supplying `newdata` does not help:
@@ -46,9 +47,9 @@ direct <- rms::orm(y ~ yprev + time + tx, data = model_data, x = TRUE, y = TRUE)
 avg_sops(direct, newdata = model_data[model_data$time == 1, ], times = 1:14)
 ```
 
-Arguments of the engine's own fitting function can be passed to `mostm()`,
-for example `maxit` for `rms::orm()` or `family` and `constraints` for
-`VGAM::vglm()`; see `?mostm`.
+Engine-specific arguments can be passed to `mostm()`, for example `maxit` for
+`rms::orm()`, `family` and `constraints` for `VGAM::vglm()`, or `prior` and
+Stan sampling options for `engine = "bmostr"`; see `?mostm`.
 
 ### Do I need an rms `datadist`?
 
@@ -78,8 +79,21 @@ would get a different basis there than in the fit, and the probabilities would
 be wrong without any error. This applies to time and to every other
 variable. Use `rms::rcs()` for a spline and `rms::pol()` for a polynomial:
 both keep the knots or terms of the fit. `poly(x, 2, raw = TRUE)` is
-accepted, and the `"vglm"` engine accepts all three, because VGAM keeps the
-fitted basis.
+accepted, and the `"mostr"`, `"bmostr"`, and `"vglm"` engines accept all three,
+because they keep the fitted basis.
+
+### Can I include random effects?
+
+Yes, with the two Bayesian engines. With `engine = "bmostr"` (powered by
+`stanli`), write `lme4`-style uncorrelated random-effect terms directly in
+the formula, such as `(1 | center)`, `(1 | id)`, nested `(1 | center / id)`,
+`(1 + tx || diagnosis)`, or `(0 + tx | diagnosis)`; see
+[the Bayesian bmostr article](bayesian-bmostr.html). With `engine = "blrm"`,
+add a single-level random intercept with `cluster(id)` (or `cluster(site)`);
+see [the Bayesian blrm article](bayesian-rmsb-sops.html). The frequentist
+engines (`"mostr"`, `"orm"`, and `"vglm"`) do not support random-effect terms
+and instead account for repeated observations within patients via
+patient-clustered covariance or patient-level resampling.
 
 ### Where did `time_covariates` go?
 
@@ -223,20 +237,23 @@ example.
 `"delta"` is the fastest and gives the same answer every time.
 [The analytical confidence intervals article](analytical-confidence-intervals.html) explains it, and
 [the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html) compares the other methods. Models
-fitted with `engine = "blrm"` already carry posterior intervals, so
-`inferences()` is not needed for them.
+fitted with `engine = "bmostr"` ([the Bayesian bmostr article](bayesian-bmostr.html))
+or `engine = "blrm"` ([the Bayesian blrm article](bayesian-rmsb-sops.html))
+already carry posterior intervals, so `inferences()` is not needed for them.
 
 ### Why does `inferences(method = "delta")` stop with an error?
 
 The analytical method does not yet cover every model and result. It stops
 with an error, rather than giving a different kind of interval, for
 
-- partial proportional-odds models and second-order models;
+- models fitted with `engine = "mostr"`, partial proportional-odds models, and second-order models;
 - ratios (`comparison = "ratio"`) and `estimand = "time_benefit"`;
 - results averaged within groups (`by`); and
-- Bayesian models from `engine = "blrm"`.
+- Bayesian models from `engine = "bmostr"` or `engine = "blrm"`.
 
-For these, use `method = "mvn"`, `"bootstrap"` or `"fwb"`.
+For frequentist models, use `method = "mvn"`, `"bootstrap"` or `"fwb"`.
+Bayesian models from `engine = "bmostr"` and `engine = "blrm"` already carry
+posterior intervals without `inferences()`.
 
 ### Should I use conditional or unconditional variance?
 
@@ -363,7 +380,12 @@ Draw the same summary from the observed trajectories and from the fitted
 model, and compare them. `plot_transitions()`, `plot_correlation()` and
 `plot_variogram()` accept either the observed trajectories or a fit from
 `mostm()`, and `plot_sops()` accepts either the observed trajectories or the
-result of `avg_sops()`; see [the proportional-odds article](full-po-sops.html). If the observed correlations between days fall
-off more slowly than the model's, a second-order model
-([the second-order article](second-order-orm-sops.html)) may fit better. If effects seem to
-differ between states, see [the partial proportional-odds article](partial-po-vglm-sops.html).
+result of `avg_sops()`; see [the proportional-odds article](full-po-sops.html).
+For Bayesian fits from `engine = "bmostr"`, `posterior_predict()` also
+simulates replicated trajectories for posterior predictive checks; see
+[the Bayesian bmostr article](bayesian-bmostr.html). If the observed
+correlations between days fall off more slowly than the model's, a
+second-order model ([the second-order article](second-order-orm-sops.html))
+may fit better. If effects seem to differ between states, see
+[the penalized splines and non-proportional-odds article](splines-and-non-proportional-odds.html)
+or [the partial proportional-odds article](partial-po-vglm-sops.html).

@@ -256,8 +256,14 @@ unconditional variance, compares treatments for each patient with
 bootstrap, including comparisons within subgroups.
 
 **How do I fit a Bayesian model?**
-[The Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html) uses `engine = "blrm"`, whose results carry
-posterior intervals without an `inferences()` step.
+[The Bayesian bmostr article](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
+uses `engine = "bmostr"`, powered by `stanli` (no C++ compiler required),
+supporting `s()` smooths, non-crossing `non_po = ~ ...` terms, hierarchical
+random effects, `posterior` and `bayesplot` diagnostics, and forward-simulated
+posterior predictive checks with `posterior_predict()`.
+[The Bayesian blrm article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html)
+uses `engine = "blrm"` via `rmsb::blrm()`. Results from both Bayesian engines
+carry posterior intervals without a separate `inferences()` step.
 
 The package website answers
 [frequently asked questions](https://scjohannes.github.io/mostr/articles/faq.html),

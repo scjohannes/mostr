@@ -81,14 +81,15 @@ plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
 
 <img src="man/figures/README-sop-workflow-1.png" alt="Line plot of the probability of each of the eight states on days 1 to 28, with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1, at home without limitations, rises from 0 to about 0.64 under control and 0.76 under treatment by day 28, while the hospital states decline." width="100%" />
 
-`mostm()` fits the model with one of four engines: `engine = "mostr"`
-(the default) uses mostr's built-in compiled proportional-odds engine,
-`engine = "orm"` uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`,
-for example for partial proportional-odds models, and `engine = "blrm"`
-fits a Bayesian model with `rmsb::blrm()`. The SOP and diagnostic
-functions need a model fitted with `mostm()`, which stores the patient
-data they use; a model fitted directly with rms, VGAM, or rmsb lacks
-these data.
+`mostm()` fits the model with one of five engines: `engine = "mostr"` (the
+default) uses mostr's built-in compiled proportional-odds engine,
+`engine = "orm"` uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`, for
+example for partial proportional-odds models, `engine = "bmostr"` fits a
+Bayesian model via `stanli` (with `s()` smooths, non-crossing `non_po = ~ ...`
+terms, and hierarchical random effects), and `engine = "blrm"` fits a Bayesian
+model with `rmsb::blrm()`. The SOP and diagnostic functions need a model fitted
+with `mostm()`, which stores the patient data they use; a model fitted directly
+with rms, VGAM, or rmsb lacks these data.
 
 ## Learn More
 
@@ -105,6 +106,7 @@ get-started guide. The other articles are on the website:
 - [Second-Order SOPs with the orm Engine](https://scjohannes.github.io/mostr/articles/second-order-orm-sops.html)
 - [Many Outcome Levels with a Previous-State Spline](https://scjohannes.github.io/mostr/articles/many-levels-previous-state-spline.html)
 - [Time as a Factor with the orm Engine](https://scjohannes.github.io/mostr/articles/factor-time-orm-sops.html)
+- [Bayesian Transition Models, Diagnostics, and Posterior Predictive Checks with the bmostr Engine](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
 - [Bayesian SOPs with the blrm Engine](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html)
 - [MVN Simulation Versus Bootstrap with the orm Engine](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html)
 - [Fractional Weighted Bootstrap for SOPs](https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html)
