@@ -12,6 +12,32 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-11-30: Deferred multistate calibration plots (Pate et al. 2024 / `calibmsm`)
+
+Deferred built-in multistate calibration plots and `calibmsm` integration recipes for future work rather than adding them alongside `posterior_predict()`.
+
+**Context and considerations for future work.**
+- `sops(fit)` already produces the individual-level predicted state occupancy probabilities $\hat{p}_{ik}(s, t)$ required for moderate multistate calibration assessment as formulated by Pate et al. (2024, *Statistics in Medicine*, `10.1002/sim.10094`) and implemented in `calibmsm` (BLR-IPCW, Aalen-Johansen pseudo-values, and MLR-IPCW).
+- Because `mostr` focuses on discrete-time ordinal Markov transition models, future calibration helpers or `calibmsm` recipes should account for two domain-specific aspects: (1) discrete-time intermittent missingness and right-censoring (where IPCW or visit-level masking must distinguish non-absorbing censoring from carried-forward absorbing states), and (2) ordinal cumulative calibration curves $P(Y_{it} \ge k)$ alongside per-state occupancy probabilities $P(Y_{it} = k)$.
+
+**Rejected options:**
+- Bundling calibration plots or adding `calibmsm` to `Suggests` in this PR: out of scope for Bayesian posterior predictive checking and best designed separately once discrete-time IPCW and cumulative ordinal calibration requirements are settled.
+
+## 2026-11-30: Forward-simulated `posterior_predict()` for `bmostr_fit`
+
+Added the exported S3 generic `posterior_predict()` (`posterior_predict.bmostr_fit()` and `posterior_predict.default()` in `R/bmostr-ppc.R`) so users can run statistically valid Markov posterior predictive checks directly with `bayesplot::ppc_*()` while keeping `bayesplot`, `posterior`, and `stanli` strictly in `Suggests`.
+
+**Why and how the design was chosen.**
+1. **Full forward Markov simulation (`type = "trajectory"`, default) alongside `type = "one_step"`**: One-step conditional draws condition on observed `yprev` and cannot detect cumulative multi-step drift, absorbing-state miscalibration, or within-patient autocorrelation. `type = "trajectory"` rolls the Markov chain forward from each patient's starting profile across `times` (supporting 1st-order `p_var`, 2nd-order `p2_var`, `s()`, `non_po = ~ ...`, time-varying covariates, and all `bmostr` random-effect terms), carrying absorbing states forward with probability 1 once entered, using the exact non-crossing cumulative logit latent-logistic identity $Y = 1 + \sum_{m=1}^{M} \mathbb{I}(L < \eta_m)$, $L \sim \text{Logistic}(0, 1)$, vectorized in BLAS over draws and patients.
+2. **Absorbing-state carry-forward and missing-visit masking (`newdata = NULL`)**: Because `prepare_markov_data()` drops rows after an absorbing state, `bmostr_ppc_build_observed_grid()` reconstructs the known observed trajectory on `times`: directly observed visits in stored `fit_data` keep their observed states, absorbing states entered at $t_a$ are carried forward to every later $t > t_a$ in `times`, and genuinely unobserved non-absorbing visits (intermittent missingness or right-censoring after a non-absorbing state) are masked out so `attr(yrep, "y")` contains zero `NA`s and aligns 1-to-1 with `yrep`. Supplied `newdata` cleanly supports both longitudinal panels (Case B: 1-to-1 row alignment with optional `attr(yrep, "y")`) and baseline-only counterfactual profiles (Case C: `S x (N * T)` in patient-major `(patient, time)` order with `attr(yrep, "y") = NULL`).
+3. **Group-persistent random effects (`re_mode = "marginal"` default vs `"fitted"`)**: Under `re_mode = "marginal"`, one fresh group-level random effect $b_{r,g}^{(s,\text{rep})} \sim \mathcal{N}(0, \sigma_r^{(s)2})$ is drawn per unique group key $g$ (including nested `center:id` via `bmostr_re_group_keys()`, with unique synthetic keys for absent/`NA` grouping columns) per draw $s$ and held constant across all visits $t = 1, \dots, T$. Holding $b_{r,g}^{(s,\text{rep})}$ constant across time preserves realistic within-patient persistence and guarantees Law-of-Large-Numbers convergence of empirical trajectory state proportions to analytical `avg_sops(..., re_mode = "marginal")` (and `"fitted"` to `avg_sops(..., re_mode = "fitted")`).
+4. **Plain integer matrix contract for `bayesplot`**: Returns a plain `S x N_col` integer matrix (`1..K`) carrying `y`, `ylevels`, `newdata`, `type`, `re_mode`, `draw_indices`, `chain`, and `iteration` attributes, accepted directly by `bayesplot::ppc_bars()`, `ppc_bars_grouped()`, `ppc_stat()`, and `ppc_stat_grouped()`. On ACTT-2 (`N = 200, T = 14, S = 200`, `s(time) + non_po = ~ tx`, `absorb = "8"`, R 4.6.2, AMD Ryzen AI 9 HX 370), full forward trajectory simulation ran in `0.78 s` (debug `load_all()` build; `< 1 s` target).
+
+**Rejected options:**
+- Defaulting to `type = "one_step"` (like standard regression `posterior_predict()`): conditions on observed `yprev` at every visit and masks cumulative multi-step Markov misspecification.
+- Drawing independent random effects at each visit $t$ under `re_mode = "marginal"`: destroys within-patient correlation and disagrees with the trajectory-level Gauss-Hermite marginalization used in `avg_sops(..., re_mode = "marginal")`.
+- Leaving post-absorbing visits absent when `newdata = NULL`: would omit dead patients from later-day PPC summaries when `fit_data` came from `prepare_markov_data()`.
+
 ## 2026-11-30: `bayesplot` and `posterior` compatibility for `bmostr_fit` and draw-bearing `mostr` outputs
 
 Added first-class `bayesplot` and `posterior` S3 compatibility (`R/bmostr-bayesplot.R`) for both `bmostr_fit` models and all six draw-bearing downstream result classes (`markov_avg_sops`, `markov_avg_state_time`, `markov_avg_comparisons`, `markov_sops`, `markov_state_time`, `markov_comparisons`), while keeping both `posterior` and `bayesplot` strictly in `Suggests` (`DESCRIPTION`) via R >= 3.6 delayed S3 registration (`@exportS3Method`).

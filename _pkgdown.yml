@@ -56,6 +56,7 @@ reference:
       - plot_correlation
       - plot_variogram
       - plot_lp_difference
+      - posterior_predict
   - title: Simulate trajectories
     desc: >
       Simulate daily ordinal health states from models of published trials,
