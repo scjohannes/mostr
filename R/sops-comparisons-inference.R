@@ -676,7 +676,10 @@ finalize_avg_comparison_draw_inference <- function(
   return_draws,
   metadata
 ) {
-  group_cols <- setdiff(names(draws_df), c("estimate", "draw_id"))
+  group_cols <- setdiff(
+    names(draws_df),
+    c("estimate", "draw_id", ".chain", ".iteration")
+  )
   ci <- compute_ci_from_draws(
     draws_df = draws_df,
     group_cols = group_cols,

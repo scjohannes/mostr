@@ -422,6 +422,49 @@ test_that("output variable naming, multi-chain/1-chain reshaping, and missing-dr
     mostr:::mostr_output_var_names(ind_sop),
     c("state=1 [rowid=1, t=14]", "state=1 [rowid=2, t=14]")
   )
+
+  # 4. time_in_state() handles `.chain` and `.iteration` cleanly on stored draws
+  mk_sop_2ch <- function(with_tx = TRUE) {
+    grid <- if (with_tx) {
+      expand.grid(time = 1:2, state = c("1", "2"), tx = c(0, 1), KEEP.OUT.ATTRS = FALSE)
+    } else {
+      expand.grid(time = 1:2, state = c("1", "2"), KEEP.OUT.ATTRS = FALSE)
+    }
+    grid$estimate <- ifelse(grid$state == "1", 0.4, 0.6)
+    grid$conf.low <- grid$estimate - 0.05
+    grid$conf.high <- grid$estimate + 0.05
+    grid$std.error <- 0.02
+    d_list <- list()
+    k <- 1L
+    for (ch in 1:2) {
+      for (it in 1:4) {
+        di <- grid[, setdiff(names(grid), c("estimate", "conf.low", "conf.high", "std.error")), drop = FALSE]
+        di$draw_id <- (ch - 1L) * 4L + it
+        di$.chain <- ch
+        di$.iteration <- it
+        shift <- 0.01 * ch + 0.005 * it
+        di$estimate <- ifelse(di$state == "1", 0.4 + shift, 0.6 - shift)
+        d_list[[k]] <- di
+        k <- k + 1L
+      }
+    }
+    obj <- structure(grid, class = c("markov_avg_sops", "data.frame"))
+    attr(obj, "method") <- "posterior"
+    attr(obj, "posterior_summary") <- "mean"
+    attr(obj, "conf_level") <- 0.95
+    attr(obj, "draws") <- do.call(rbind, d_list)
+    obj
+  }
+  tis_tx <- time_in_state(mk_sop_2ch(TRUE), state_sets = "1")
+  expect_true(all(c("tx", "total_time", "conf.low", "conf.high", "std.error") %in% names(tis_tx)))
+  expect_equal(nrow(tis_tx), 2L)
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_tx, "draws"))))
+  expect_false(any(c(".chain", ".iteration") %in% names(tis_tx)))
+
+  tis_plain <- time_in_state(mk_sop_2ch(FALSE), state_sets = "1")
+  expect_equal(nrow(tis_plain), 1L)
+  expect_true(all(c("total_time", "conf.low", "conf.high", "std.error") %in% names(tis_plain)))
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_plain, "draws"))))
 })
 
 # =============================================================================
@@ -635,9 +678,29 @@ test_that("bmostr_fit works seamlessly with posterior and bayesplot (model & out
   )
   check_output_posterior(cmp_seed, 2L, 40L, "avg_comparisons subsampled seed=42")
 
-  # avg_sops, avg_state_time (including time_map interpolation), and time_benefit
-  asop <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:2, n_draws = 80L, seed = 42L, return_draws = TRUE)
+  # avg_sops, avg_state_time (including time_map interpolation), time_in_state, and time_benefit
+  asop <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3, n_draws = 80L, seed = 42L, return_draws = TRUE)
   check_output_posterior(asop, 2L, 40L, "avg_sops")
+
+  # time_in_state() on bmostr_fit avg_sops (discrete & time_map, with & without variables)
+  tmap3 <- c("1" = 1, "2" = 2, "3" = 3)
+  tis_avg_disc <- time_in_state(asop, state_sets = c("1", "2"))
+  expect_equal(nrow(tis_avg_disc), 2L)
+  expect_true(all(c("tx", "total_time", "conf.low", "conf.high", "std.error") %in% names(tis_avg_disc)))
+  expect_false(any(c(".chain", ".iteration") %in% names(tis_avg_disc)))
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_avg_disc, "draws"))))
+
+  tis_avg_tmap <- time_in_state(asop, state_sets = c("1", "2"), time_map = tmap3)
+  expect_equal(nrow(tis_avg_tmap), 2L)
+  expect_true(all(is.finite(tis_avg_tmap$total_time)))
+  expect_true(all(is.finite(tis_avg_tmap$std.error)))
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_avg_tmap, "draws"))))
+
+  asop_novar <- avg_sops(fit, times = 1:3, n_draws = 40L, seed = 42L, return_draws = TRUE)
+  tis_avg_novar <- time_in_state(asop_novar, state_sets = c("1", "2"))
+  expect_equal(nrow(tis_avg_novar), 1L)
+  expect_true(all(is.finite(tis_avg_novar$total_time)))
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_avg_novar, "draws"))))
 
   ast <- avg_state_time(
     fit,
@@ -662,10 +725,23 @@ test_that("bmostr_fit works seamlessly with posterior and bayesplot (model & out
   )
   check_output_posterior(tb, 2L, 40L, "avg_comparisons time_benefit")
 
-  # Individual sops, state_time, comparisons
+  # Individual sops, time_in_state on sops (discrete & time_map), state_time, comparisons
   nd2 <- md[md$time == 1, ][1:2, ]
-  s_ind <- sops(fit, newdata = nd2, times = 1:2, n_draws = 80L, seed = 42L, return_draws = TRUE)
+  s_ind <- sops(fit, newdata = nd2, times = 1:3, n_draws = 80L, seed = 42L, return_draws = TRUE)
   check_output_posterior(s_ind, 2L, 40L, "individual sops")
+
+  tis_ind_disc <- time_in_state(s_ind, state_sets = c("1", "2"))
+  expect_equal(nrow(tis_ind_disc), 2L)
+  expect_true(all(is.finite(tis_ind_disc$total_time)))
+  expect_true(all(is.finite(tis_ind_disc$std.error)))
+  expect_false(any(c(".chain", ".iteration") %in% names(tis_ind_disc)))
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_ind_disc, "draws"))))
+
+  tis_ind_tmap <- time_in_state(s_ind, state_sets = c("1", "2"), time_map = tmap3)
+  expect_equal(nrow(tis_ind_tmap), 2L)
+  expect_true(all(is.finite(tis_ind_tmap$total_time)))
+  expect_true(all(is.finite(tis_ind_tmap$std.error)))
+  expect_true(all(c(".chain", ".iteration", "draw_id") %in% names(attr(tis_ind_tmap, "draws"))))
 
   st_ind <- state_time(
     fit,

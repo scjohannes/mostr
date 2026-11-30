@@ -169,7 +169,7 @@ time_in_state_tidy_inference <- function(x, state_sets, real_time, source = x) {
   )
   group_cols <- setdiff(
     names(draw_result),
-    c("draw_id", "total_time", weight_cols)
+    c("draw_id", ".chain", ".iteration", "total_time", weight_cols)
   )
   draws_for_ci <- draw_result
   draws_for_ci$estimate <- draws_for_ci$total_time
