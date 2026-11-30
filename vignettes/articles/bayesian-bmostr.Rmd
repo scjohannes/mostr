@@ -1,0 +1,871 @@
+---
+title: "Bayesian Transition Models, Diagnostics, and Posterior Predictive Checks with the bmostr Engine"
+---
+
+```{r, include = FALSE}
+source("../_setup.R", local = TRUE)
+HAS_BMOSTR <- requireNamespace("stanli", quietly = TRUE) &&
+  requireNamespace("bayesplot", quietly = TRUE) &&
+  requireNamespace("posterior", quietly = TRUE) &&
+  requireNamespace("patchwork", quietly = TRUE)
+```
+
+`mostm(engine = "bmostr")` fits a Bayesian cumulative logit transition model
+using Stan's No-U-Turn Sampler (NUTS) via the `stanli` package. Unlike
+CmdStan- or rstan-based workflows, `stanli` ships a precompiled Stan runtime
+and requires **no C++ compiler or model compilation step**, while still
+giving you full HMC/NUTS sampling.
+
+Compared with the other engines in `mostr`:
+
+* `engine = "mostr"` (the frequentist default) fits the same penalized cubic
+  splines `s()` and guaranteed non-crossing log-spacing `non_po = ~ ...`
+  parameterization by quasi-REML, with uncertainty added afterward by
+  `inferences()`. See
+  [the splines and non-proportional-odds article](splines-and-non-proportional-odds.html).
+* `engine = "blrm"` fits a Bayesian transition model through `rmsb::blrm()`,
+  with partial proportional odds specified via `ppo`/`cppo` and single-level
+  random intercepts via `cluster()`. See
+  [the Bayesian blrm article](bayesian-rmsb-sops.html).
+* `engine = "bmostr"` combines `mostr`'s `s()` smooths and non-crossing
+  `non_po = ~ ...` formulas with full Bayesian inference, opt-in `lme4`-style
+  uncorrelated random effects (`(1 | center)`, `(1 | id)`, nested
+  `(1 | center / id)`, `(1 + tx || diagnosis)`, and `(0 + tx | diagnosis)`),
+  direct `posterior` and `bayesplot` integration, and forward-simulated
+  Markov posterior predictive checks through `posterior_predict()`.
+
+Because posterior draws are stored directly on the fit, `avg_sops()`,
+`avg_state_time()`, and `avg_comparisons()` propagate parameter uncertainty
+automatically — no separate `inferences()` call is needed.
+
+To use `engine = "bmostr"`, install `stanli` from R-universe (once per R
+installation):
+
+```r
+install.packages(
+  "stanli",
+  repos = c("https://seantalts.r-universe.dev", getOption("repos"))
+)
+```
+
+This article walks through a complete Bayesian workflow in three parts:
+
+1. **Fitting, priors, and hierarchical random effects** — inspecting
+   `default_priors()`, overriding priors for specific variables or groups,
+   running a prior predictive check on state occupancy probabilities, and
+   understanding `re_mode = "fitted"` versus `"marginal"`.
+2. **MCMC and marginalized diagnostics** — checking sampler geometry and
+   convergence with `posterior` and `bayesplot` on both model parameters and
+   marginalized clinical contrasts.
+3. **Domain-agnostic Markov posterior predictive checks** — using
+   `posterior_predict()` to check multi-step calibration, transition
+   volatility, dwell time, and between-patient dispersion (including how to
+   detect unmodeled patient-level frailty that average SOP curves hide).
+
+## 1. Fitting, priors, and hierarchical random effects
+
+### Simulating a multi-center, multi-diagnosis trial
+
+We simulate a 200-patient trial followed daily for 10 days across a
+five-state ordinal scale: state `1` is full recovery, states `2`–`4` are
+increasingly severe hospital states, and state `5` is absorbing death.
+Patients are enrolled across 8 centers (`C1`–`C8`) and 6 clinical diagnoses
+(`D1`–`D6`), with genuine nonlinear recovery over time, modest
+non-proportional odds for treatment (`tx`), baseline heterogeneity across
+centers and diagnoses, and treatment-effect heterogeneity across diagnoses.
+
+```{r setup-trial, eval = HAS_BMOSTR}
+library(mostr)
+library(posterior)
+library(bayesplot)
+library(ggplot2)
+library(patchwork)
+
+options(mostr.threads = 4L)
+bayesplot::color_scheme_set("blue")
+
+sim_trial_cohort <- function(
+  n_patients = 200L,
+  times = 1:10,
+  n_centers = 8L,
+  n_diagnoses = 6L,
+  sigma_center = 0.40,
+  sigma_diag_int = 0.35,
+  sigma_diag_tx = 0.50,
+  seed = 2026L
+) {
+  set.seed(seed)
+  K <- 5L
+  M <- K - 1L
+  T_len <- length(times)
+
+  centers <- factor(
+    paste0("C", seq_len(n_centers)),
+    levels = paste0("C", seq_len(n_centers))
+  )
+  diagnoses <- factor(
+    paste0("D", seq_len(n_diagnoses)),
+    levels = paste0("D", seq_len(n_diagnoses))
+  )
+
+  b_center <- rnorm(n_centers, 0, sigma_center)
+  b_diag_int <- rnorm(n_diagnoses, 0, sigma_diag_int)
+  b_diag_tx <- rnorm(n_diagnoses, 0, sigma_diag_tx)
+  b_diag_tx <- b_diag_tx - mean(b_diag_tx)
+
+  pat_center <- sample(seq_len(n_centers), n_patients, replace = TRUE)
+  pat_diag <- sample(seq_len(n_diagnoses), n_patients, replace = TRUE)
+  pat_tx <- sample(rep(c(0L, 1L), length.out = n_patients))
+  y0 <- sample(c(2L, 3L, 4L), n_patients, replace = TRUE, prob = c(0.30, 0.45, 0.25))
+
+  beta_yprev <- c(0.0, 1.8, 3.4, 5.2)
+  alpha_base <- c(-0.2, -2.0, -3.8, -5.6)
+
+  rows <- vector("list", n_patients)
+  for (i in seq_len(n_patients)) {
+    y_vec <- integer(T_len)
+    yp_vec <- integer(T_len)
+    cur <- y0[i]
+    for (ti in seq_len(T_len)) {
+      yp_vec[ti] <- cur
+      if (cur == K) {
+        y_vec[ti] <- K
+        next
+      }
+      t_val <- times[ti]
+      f_time <- -1.1 * log(t_val) + 0.18 * (t_val - 1)
+      tx_i <- pat_tx[i]
+      loc <- beta_yprev[cur] +
+        f_time +
+        (-0.55 + b_diag_tx[pat_diag[i]]) * tx_i +
+        b_center[pat_center[i]] +
+        b_diag_int[pat_diag[i]]
+      npo_shift <- c(-0.40, -0.10, 0.15, 0.40) * tx_i
+      eta <- alpha_base + loc + npo_shift
+      cp <- plogis(eta)
+      probs <- c(1 - cp[1L], cp[1L:(M - 1L)] - cp[2L:M], cp[M])
+      probs <- pmax(probs, 0)
+      probs <- probs / sum(probs)
+      cur <- sample.int(K, size = 1L, prob = probs)
+      y_vec[ti] <- cur
+    }
+    rows[[i]] <- data.frame(
+      id = i,
+      time = times,
+      y = ordered(y_vec, levels = seq_len(K)),
+      yprev = factor(yp_vec, levels = seq_len(K)),
+      tx = pat_tx[i],
+      center = centers[pat_center[i]],
+      diagnosis = diagnoses[pat_diag[i]],
+      stringsAsFactors = FALSE
+    )
+  }
+  do.call(rbind, rows)
+}
+
+raw_trial <- sim_trial_cohort(n_patients = 200L, times = 1:10, seed = 2026L)
+trial_data <- prepare_markov_data(raw_trial, absorb = 5)
+```
+
+### Inspecting and customizing priors
+
+Before sampling, call `default_priors()` with the exact model formula and
+`non_po` specification you plan to fit. It returns a table listing every
+parameter class, exact overridable coefficient name, and default prior:
+
+```{r inspect-priors, eval = HAS_BMOSTR}
+default_priors(
+  ordered(y) ~ yprev + s(time, k = 6) + tx + (1 | center) + (1 + tx || diagnosis),
+  non_po = ~ tx,
+  data = trial_data
+)
+```
+
+Each default prior class is chosen for longitudinal ordinal transition models:
+
+* **`intercept`** (`dirichlet(c)`): Places a symmetric Dirichlet prior on the
+  baseline state probabilities at the centered predictor origin, with
+  concentration $c = 1 / (0.8 + 0.35 \max(K - 3, 0))$ scaling automatically
+  with the number of states $K$. That induces a proper, strictly ordered prior
+  on the baseline thresholds without placing excessive mass at extreme
+  probabilities.
+* **`b_yprev`** (`student_t(3, 0, 10)`): Gives main-effect transitions from
+  the previous state (`yprev`) a wider, heavier-tailed prior than ordinary
+  covariates. Patients in longitudinal trials often remain in their current
+  state from one day to the next, producing large log-odds slopes that a
+  tight normal prior would over-shrink.
+* **`b`** (`normal(0, 5)`): Applies a weakly informative prior to fixed
+  covariates and the unpenalized linear component of each smooth `s()`.
+* **`sds`**, **`sd_non_po`**, and **`sd`** (`exponential(...)`): Apply
+  regularizing positive priors to the standard deviations governing spline
+  curvature (`exponential(1)` for main smooths, `exponential(2)` for smooth
+  interactions), non-proportional-odds log-spacing deviations
+  (`exponential(2)`), and random effects (`exponential(1)` for random
+  intercepts, `exponential(2)` for random slopes). These pull extra curvature,
+  non-proportionality, and subgroup variation gently toward zero unless the
+  data support them.
+
+To override defaults, pass a named list to `prior = list(...)` keyed by
+`class`. Each entry accepts either a single prior string (applied to the
+whole class) or a named character vector targeting individual `coef` names
+from `default_priors()` (with an optional `default = "..."` fallback for the
+rest of that class). Below, we place a clinically skeptical `normal(0, 1)`
+prior on the main treatment log-odds ratio `tx` and tighten the
+between-diagnosis treatment-slope SD `diagnosis:tx` to `exponential(3)`:
+
+```{r custom-priors, eval = HAS_BMOSTR}
+trial_prior <- list(
+  b = c(tx = "normal(0, 1)"),
+  sd = c("diagnosis:tx" = "exponential(3)")
+)
+```
+
+### Prior predictive checks on the probability scale
+
+Log-odds priors interact nonlinearly across thresholds and repeated Markov
+steps, so it is helpful to verify what your priors imply on the state
+occupancy probability scale before conditioning on outcomes. Setting
+`sample_prior = "only"` draws parameters exclusively from the prior and
+returns a standard `bmostr_fit` object that works with `avg_sops()` and
+`plot_sops()`:
+
+```{r prior-predictive, eval = HAS_BMOSTR, fig.alt = "Prior predictive state occupancy probability curves and 95 percent intervals over days 1 to 10 by treatment arm, showing broad, symmetric prior coverage before seeing outcome data."}
+fit_prior <- mostm(
+  ordered(y) ~ yprev + s(time, k = 6) + tx + (1 | center) + (1 + tx || diagnosis),
+  non_po = ~ tx,
+  data = trial_data,
+  id_var = "id",
+  absorb = "5",
+  engine = "bmostr",
+  prior = trial_prior,
+  sample_prior = "only",
+  chains = 2L,
+  iter_warmup = 200L,
+  iter_sampling = 200L,
+  parallel_chains = 2L,
+  seed = 11L
+)
+
+sop_prior <- avg_sops(
+  fit_prior,
+  variables = list(tx = c(0, 1)),
+  times = 1:10,
+  re_mode = "marginal",
+  n_draws = 100L,
+  seed = 11L
+)
+
+plot_sops(
+  sop_prior,
+  geom = "line",
+  facet_var = "tx"
+) +
+  labs(
+    title = "Prior predictive state occupancy probabilities",
+    x = "Day",
+    y = "State occupancy probability"
+  )
+```
+
+Before seeing any outcomes, the two treatment arms have nearly identical
+prior predictive trajectories, with wide 95% intervals spanning plausible
+occupancy probabilities without collapsing onto 0 or 1 at day 1.
+
+### Fitting the hierarchical model
+
+We now condition on the observed transitions. The formula combines:
+
+* a penalized cubic spline `s(time, k = 6)` for nonlinear baseline recovery,
+* guaranteed non-crossing `non_po = ~ tx` so treatment can affect lower and
+  upper thresholds differently without ever producing crossed cut-points, and
+* uncorrelated hierarchical random effects `(1 | center)` and
+  `(1 + tx || diagnosis)` (double-bar `||` specifies independent random
+  intercepts and random treatment slopes across diagnoses).
+
+You can also add patient-level frailty `(1 | id)` or nested random intercepts
+`(1 | center / id)` whenever individual trajectories vary beyond observed
+covariates; Section 3 shows how to diagnose whether `(1 | id)` is needed.
+
+```{r fit-hier, eval = HAS_BMOSTR}
+fit_hier <- mostm(
+  ordered(y) ~ yprev + s(time, k = 6) + tx + (1 | center) + (1 + tx || diagnosis),
+  non_po = ~ tx,
+  data = trial_data,
+  id_var = "id",
+  absorb = "5",
+  engine = "bmostr",
+  prior = trial_prior,
+  chains = 4L,
+  iter_warmup = 500L,
+  iter_sampling = 400L,
+  parallel_chains = 4L,
+  adapt_delta = 0.98,
+  seed = 2026L
+)
+fit_hier
+```
+
+The printed summary reports clean HMC convergence (zero divergent
+transitions, zero max-treedepth hits, $\max \hat{R} \le 1.01$, and healthy
+bulk ESS) along with posterior medians for the smoothing, non-PO, and
+hierarchical SD parameters.
+
+### `re_mode = "fitted"` versus `re_mode = "marginal"`
+
+When predicting from a hierarchical `bmostr` model, you choose how random
+effects enter the Markov transitions via `re_mode`:
+
+* **`re_mode = "fitted"` (default)**: uses each observed group's posterior
+  random-effect draws (`center`, `diagnosis`, `id`, etc.). If `newdata`
+  contains an unseen level (such as a new hospital center `"C_NEW"`),
+  `mostr` never silently sets its random effect to zero — it automatically
+  integrates over $\mathcal{N}(0, \sigma_r^2)$ using 9-point Gauss–Hermite
+  quadrature.
+* **`re_mode = "marginal"`**: integrates out nuisance random effects via
+  9-point Gauss–Hermite quadrature even for observed groups, answering what
+  is expected for a typical newly sampled center or patient. Crucially, when
+  you condition on a subgroup through `by` (for example `by = "diagnosis"` in
+  `avg_comparisons()`), `mostr` keeps the conditioned `by` subgroup's fitted
+  random effects while integrating out all remaining nuisance random effects
+  (here, `center`).
+
+We can compare both modes directly on day-10 state occupancy probabilities:
+
+```{r re-mode-compare, eval = HAS_BMOSTR}
+sop_fitted <- avg_sops(
+  fit_hier,
+  variables = list(tx = c(0, 1)),
+  times = 1:10,
+  re_mode = "fitted",
+  n_draws = 300L,
+  seed = 2026L
+)
+sop_marginal <- avg_sops(
+  fit_hier,
+  variables = list(tx = c(0, 1)),
+  times = 1:10,
+  re_mode = "marginal",
+  n_draws = 300L,
+  seed = 2026L
+)
+
+rbind(
+  transform(
+    as.data.frame(sop_fitted)[sop_fitted$time == 10 & sop_fitted$state %in% c("1", "5"),
+      c("tx", "state", "estimate", "conf.low", "conf.high")],
+    re_mode = "fitted"
+  ),
+  transform(
+    as.data.frame(sop_marginal)[sop_marginal$time == 10 & sop_marginal$state %in% c("1", "5"),
+      c("tx", "state", "estimate", "conf.low", "conf.high")],
+    re_mode = "marginal"
+  )
+)
+```
+
+Notice how the two modes differ: under `re_mode = "fitted"`, predictions
+condition on the 8 enrolled centers and 6 diagnoses (for example, day-10
+state-1 probability under `tx = 0` is `0.43`, 95% CI `[0.36, 0.49]`), whereas
+`re_mode = "marginal"` integrates out center and diagnosis variation via
+Gauss–Hermite quadrature (`0.41`, 95% CI `[0.27, 0.53]`), producing wider
+intervals appropriate for a newly sampled center and slightly attenuated
+marginal probabilities due to averaging over the nonlinear logit link.
+
+## 2. MCMC and marginalized diagnostics (`bayesplot` + `posterior`)
+
+`bmostr_fit` objects implement S3 methods for `as.array()`, `as.matrix()`,
+`posterior::as_draws*()`, `bayesplot::nuts_params()`, and
+`bayesplot::log_posterior()`. You can pass `fit_hier` directly into
+`posterior` and `bayesplot` functions without extracting internal slots.
+
+### Parameter-level convergence and NUTS geometry
+
+`as_draws(fit_hier)` exposes readable parameter names, including derived
+baseline thresholds `Intercept[y>=...]`, fixed slopes, smoothing SDs
+(`sds[...]`), non-PO SDs (`sd_non_po[...]`), hierarchical SDs (`sd[...]`),
+and group-level effects (`r_center[...]`, `r_diagnosis:tx[...]`).
+
+```{r posterior-summary-fit, eval = HAS_BMOSTR}
+key_pars <- c(
+  "Intercept[y>=2]",
+  "Intercept[y>=5]",
+  "tx",
+  "sds[s(time, k = 6)]",
+  "sd_non_po[tx]",
+  "sd[center:(Intercept)]",
+  "sd[diagnosis:(Intercept)]",
+  "sd[diagnosis:tx]"
+)
+
+fit_summary <- as.data.frame(
+  posterior::summarise_draws(
+    posterior::subset_draws(as_draws(fit_hier), variable = key_pars)
+  )
+)
+fit_summary[, -1L] <- round(fit_summary[, -1L], 3L)
+fit_summary[, c("variable", "median", "sd", "q5", "q95", "rhat", "ess_bulk", "ess_tail")]
+```
+
+Visual trace and rank-overlay plots verify that all four chains explore the
+same stationary distribution cleanly across both fixed effects and
+hierarchical SDs:
+
+```{r mcmc-trace-rank, eval = HAS_BMOSTR, fig.height = 6.2, fig.alt = "Four-chain MCMC trace plots on top and rank-overlay histograms on the bottom for treatment slope, center SD, diagnosis treatment-slope SD, and non-PO SD, showing well-mixed chains with no drift."}
+diag_pars <- c(
+  "tx",
+  "sd[center:(Intercept)]",
+  "sd[diagnosis:tx]",
+  "sd_non_po[tx]"
+)
+
+p_trace <- bayesplot::mcmc_trace(fit_hier, pars = diag_pars) +
+  labs(title = "Trace plots across 4 chains")
+p_rank <- bayesplot::mcmc_rank_overlay(fit_hier, pars = diag_pars) +
+  labs(title = "Rank-overlay histograms")
+
+p_trace / p_rank
+```
+
+To inspect HMC geometry directly, extract sampler parameters with
+`bayesplot::nuts_params(fit_hier)` and log-posterior values with
+`bayesplot::log_posterior(fit_hier)`:
+
+```{r nuts-geometry, eval = HAS_BMOSTR, fig.height = 4.2, fig.alt = "NUTS energy diagnostic histograms by chain showing strong overlap between marginal energy and energy transition distributions."}
+np_hier <- bayesplot::nuts_params(fit_hier)
+lp_hier <- bayesplot::log_posterior(fit_hier)
+
+bayesplot::mcmc_nuts_energy(np_hier) +
+  labs(title = "NUTS energy diagnostics across chains")
+```
+
+```{r nuts-divergence, eval = HAS_BMOSTR, fig.height = 4.2, fig.alt = "NUTS acceptance statistic and log-posterior divergence diagnostic plot showing zero divergent transitions."}
+bayesplot::mcmc_nuts_divergence(np_hier, lp_hier)
+```
+
+Overlapping marginal energy and energy-transition histograms in
+`mcmc_nuts_energy()` and zero divergent points in `mcmc_nuts_divergence()`
+confirm well-behaved Hamiltonian exploration across the hierarchical
+posterior.
+
+### Diagnostics directly on marginalized clinical estimands
+
+Even when regression coefficients mix well, clinical decisions rest on
+nonlinear Markov summaries such as differences in expected time in state
+($\Delta\text{TIS}$). Every draw-bearing `mostr` summary (`avg_sops()`,
+`avg_state_time()`, `avg_comparisons()` with `return_draws = TRUE`) preserves
+balanced multi-chain `.chain` and `.iteration` structure for `bmostr_fit`
+models and implements the same `posterior` and `bayesplot` methods.
+
+Below, we compute the treatment difference in expected days spent recovered
+(state `1`) over days 1–10 separately for each diagnosis, using
+`re_mode = "marginal"` so nuisance center effects are integrated out while
+each diagnosis retains its fitted subgroup random intercept and treatment
+slope:
+
+```{r marginalized-comparisons, eval = HAS_BMOSTR}
+cmp_diag <- avg_comparisons(
+  fit_hier,
+  variables = list(tx = c(0, 1)),
+  by = "diagnosis",
+  estimand = "time_in_state",
+  state_sets = list(recovered = "1"),
+  times = 1:10,
+  re_mode = "marginal",
+  n_draws = 600L,
+  seed = 2026L,
+  return_draws = TRUE
+)
+
+cmp_summary <- as.data.frame(posterior::summarise_draws(cmp_diag))
+cmp_summary[, -1L] <- round(cmp_summary[, -1L], 3L)
+cmp_summary[, c("variable", "mean", "sd", "q5", "q95", "rhat", "ess_bulk", "ess_tail")]
+```
+
+Because `cmp_diag` keeps all four chains aligned across draws,
+`posterior::summarise_draws(cmp_diag)` computes multi-chain $\hat{R}$, bulk
+ESS, and tail ESS directly on each subgroup's $\Delta\text{TIS}$ estimand.
+We can also pass `cmp_diag` straight into `bayesplot::mcmc_trace()` and
+`bayesplot::mcmc_areas()`:
+
+```{r marginalized-plots, eval = HAS_BMOSTR, fig.height = 6.2, fig.alt = "MCMC trace plots and posterior density areas of the treatment difference in expected recovered days across diagnoses D1 through D6."}
+p_cmp_trace <- bayesplot::mcmc_trace(cmp_diag) +
+  labs(title = "Chain mixing of marginalized subgroup treatment effects")
+p_cmp_areas <- bayesplot::mcmc_areas(
+  cmp_diag,
+  prob = 0.80,
+  prob_outer = 0.95
+) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "grey40") +
+  labs(
+    title = "Treatment difference in expected days recovered (state 1, days 1-10)",
+    x = "Difference in expected days (tx = 1 minus tx = 0)"
+  )
+
+p_cmp_trace / p_cmp_areas
+```
+
+Partial pooling across diagnoses shrinks extreme subgroup estimates toward
+the overall treatment benefit while still clearly separating diagnoses with
+large gains (such as `D1`) from those with smaller or uncertain effects
+(such as `D2`).
+
+## 3. Domain-agnostic Markov posterior predictive checks
+
+Good MCMC convergence confirms that Stan sampled the model's posterior
+accurately — it does not tell you whether the model describes the observed
+patient trajectories.
+
+For a Markov transition model, the primary posterior predictive check is
+**full forward trajectory simulation** (`posterior_predict(fit, type = "trajectory")`,
+the default):
+
+* Starting only from each patient's baseline state $Y_{i0}$ and covariates,
+  `posterior_predict()` simulates every follow-up visit $t = 1, \dots, T$ in
+  sequence, feeding each simulated state forward as the next visit's
+  previous state.
+* Conditional one-step checks (`type = "one_step"`) condition on the observed
+  previous state at every day, so they can look calibrated even when small
+  transition errors compound over follow-up or when unmodeled patient
+  heterogeneity distorts entire trajectories.
+* Because `prepare_markov_data()` drops rows after a patient enters an
+  absorbing state, `posterior_predict()` automatically reconstructs those
+  known post-absorbing visits by carrying the absorbing state forward on
+  `times`, while masking any genuinely unobserved non-absorbing visits
+  (intermittent missingness or right-censoring). As a result,
+  `attr(yrep, "y")` and `yrep` align column-for-column with zero `NA`s and
+  pass directly into `bayesplot::ppc_*()`.
+
+We draw 200 forward-simulated cohort replicates from `fit_hier` under
+`re_mode = "marginal"` (drawing fresh center and diagnosis random effects
+per replicate, held constant across each patient's 10 visits):
+
+```{r ppc-draw-hier, eval = HAS_BMOSTR}
+yrep_hier <- posterior_predict(
+  fit_hier,
+  n_draws = 200L,
+  re_mode = "marginal",
+  seed = 101L
+)
+y_obs <- attr(yrep_hier, "y")
+nd_obs <- attr(yrep_hier, "newdata")
+```
+
+### Recipe 1: State distribution across follow-up
+
+`bayesplot::ppc_bars_grouped()` compares observed state counts against
+posterior predictive medians and 90% intervals at selected follow-up days:
+
+```{r ppc-recipe1, eval = HAS_BMOSTR, fig.alt = "Grouped posterior predictive bar plots on days 1, 3, 6, and 10 comparing observed ordinal state counts with replicated intervals across states 1 through 5."}
+sel_days <- nd_obs$time %in% c(1, 3, 6, 10)
+bayesplot::ppc_bars_grouped(
+  y = y_obs[sel_days],
+  yrep = yrep_hier[, sel_days, drop = FALSE],
+  group = factor(paste("Day", nd_obs$time[sel_days]), levels = paste("Day", c(1, 3, 6, 10)))
+) +
+  labs(
+    title = "Observed vs. replicated state counts across follow-up",
+    x = "Ordinal state",
+    y = "Number of patients"
+  )
+```
+
+Observed counts fall comfortably inside the replicated intervals at early,
+middle, and late follow-up, including both recovery (state `1`) and
+cumulative absorbing mortality (state `5`).
+
+### Recipe 2: Trajectory volatility (mean transitions per patient)
+
+Marginal state counts can match even if a model produces trajectories that
+oscillate too rapidly or get stuck too early. A simple, domain-agnostic
+check is the **mean number of state transitions per patient** across
+follow-up:
+
+```{r ppc-recipe2, eval = HAS_BMOSTR, fig.alt = "Posterior predictive histogram of mean state transitions per patient with the observed value near the center of the distribution."}
+pat_cols <- split(seq_len(ncol(yrep_hier)), nd_obs$id)
+
+mean_transitions <- function(x) {
+  mean(vapply(pat_cols, function(idx) {
+    sum(diff(x[idx]) != 0L)
+  }, integer(1)))
+}
+
+bayesplot::ppc_stat(y_obs, yrep_hier, stat = mean_transitions) +
+  labs(
+    title = "PPC: Mean number of state transitions per patient",
+    x = "Mean transitions over days 1-10"
+  )
+```
+
+### Recipe 3: Dwell time (mean longest consecutive stay)
+
+Another domain-agnostic trajectory summary is the **mean longest consecutive
+stay in the same state** (across any state). Unlike disease-specific
+endpoints, this works on any ordinal scale regardless of state labels:
+
+```{r ppc-recipe3, eval = HAS_BMOSTR, fig.alt = "Posterior predictive histogram of mean longest consecutive stay in the same state with the observed value well inside the predictive distribution."}
+mean_longest_stay <- function(x) {
+  mean(vapply(pat_cols, function(idx) {
+    max(rle(x[idx])$lengths)
+  }, integer(1)))
+}
+
+bayesplot::ppc_stat(y_obs, yrep_hier, stat = mean_longest_stay) +
+  labs(
+    title = "PPC: Mean longest consecutive stay in any state",
+    x = "Mean longest run (days)"
+  )
+```
+
+### Recipe 4: Between-patient dispersion and catching unmodeled `(1 | id)` frailty
+
+A subtle failure mode in longitudinal Markov models is **unmodeled
+patient-level frailty**: some patients consistently do better or worse than
+their previous state and measured covariates predict throughout follow-up.
+Remarkably, a pure first-order Markov model *without* `(1 | id)` can still
+reproduce the cohort-average SOP curves almost without bias — yet fail badly
+on between-patient variability of individual outcomes.
+
+To see this clearly, we simulate a 160-patient, 12-day, 4-state cohort
+(state `4` absorbing) with genuine patient-level frailty
+($b_i \sim \mathcal{N}(0, 1.2^2)$) and fit two `bmostr` models: a pure
+Markov model without `(1 | id)` and a frailty Markov model with `+ (1 | id)`.
+
+```{r frailty-sim-and-fit, eval = HAS_BMOSTR}
+sim_frailty_cohort <- function(
+  n_patients = 160L,
+  times = 1:12,
+  sigma_id = 1.2,
+  seed = 7L
+) {
+  set.seed(seed)
+  K <- 4L
+  M <- K - 1L
+  T_len <- length(times)
+
+  pat_tx <- sample(rep(c(0L, 1L), length.out = n_patients))
+  pat_b <- rnorm(n_patients, 0, sigma_id)
+  y0 <- sample(c(2L, 3L), n_patients, replace = TRUE, prob = c(0.60, 0.40))
+
+  beta_yprev <- c(0.0, 0.65, 1.30)
+  alpha_base <- c(0.0, -1.35, -3.60)
+
+  rows <- vector("list", n_patients)
+  for (i in seq_len(n_patients)) {
+    y_vec <- integer(T_len)
+    yp_vec <- integer(T_len)
+    cur <- y0[i]
+    for (ti in seq_len(T_len)) {
+      yp_vec[ti] <- cur
+      if (cur == K) {
+        y_vec[ti] <- K
+        next
+      }
+      t_val <- times[ti]
+      loc <- beta_yprev[cur] - 0.30 * log(t_val) - 0.45 * pat_tx[i] + pat_b[i]
+      eta <- alpha_base + loc
+      cp <- plogis(eta)
+      probs <- c(1 - cp[1L], cp[1L:(M - 1L)] - cp[2L:M], cp[M])
+      probs <- pmax(probs, 0)
+      probs <- probs / sum(probs)
+      cur <- sample.int(K, size = 1L, prob = probs)
+      y_vec[ti] <- cur
+    }
+    rows[[i]] <- data.frame(
+      id = i,
+      time = times,
+      y = ordered(y_vec, levels = seq_len(K)),
+      yprev = factor(yp_vec, levels = seq_len(K)),
+      tx = pat_tx[i],
+      stringsAsFactors = FALSE
+    )
+  }
+  do.call(rbind, rows)
+}
+
+raw_frailty <- sim_frailty_cohort(n_patients = 160L, times = 1:12, sigma_id = 1.2, seed = 7L)
+frailty_data <- prepare_markov_data(raw_frailty, absorb = 4)
+
+fit_markov <- mostm(
+  ordered(y) ~ yprev + log(time) + tx,
+  data = frailty_data,
+  id_var = "id",
+  absorb = "4",
+  engine = "bmostr",
+  chains = 4L,
+  iter_warmup = 400L,
+  iter_sampling = 400L,
+  parallel_chains = 4L,
+  adapt_delta = 0.95,
+  seed = 7L
+)
+
+fit_frailty <- mostm(
+  ordered(y) ~ yprev + log(time) + tx + (1 | id),
+  data = frailty_data,
+  id_var = "id",
+  absorb = "4",
+  engine = "bmostr",
+  chains = 4L,
+  iter_warmup = 500L,
+  iter_sampling = 400L,
+  parallel_chains = 4L,
+  adapt_delta = 0.95,
+  seed = 7L
+)
+
+fit_frailty
+```
+
+Both fits mix cleanly with zero divergences and $\max \hat{R} \le 1.01$, and
+`fit_frailty` recovers the patient-level frailty standard deviation
+(`sd[id:(Intercept)]` posterior median near `1.11`, close to the true `1.2`).
+
+#### Credible ribbon (`avg_sops()`) versus predictive ribbon (`posterior_predict()`)
+
+Before checking dispersion, it helps to contrast two ribbons that users
+often confuse:
+
+* The **95% credible ribbon** from `avg_sops()` reflects *parameter
+  uncertainty only* — how uncertain we are about the true underlying
+  population probability curve. An observed finite-sample cohort curve can
+  naturally step near or slightly outside it due to binomial/trajectory
+  sampling noise even when the model is well calibrated.
+* The **95% predictive ribbon** from `posterior_predict()` combines parameter
+  uncertainty *and* finite-sample patient stochasticity across replicated
+  cohorts of the same size ($N = 160$), so it is noticeably wider and is the
+  right band for comparing against an observed sample curve.
+
+```{r credible-vs-predictive, eval = HAS_BMOSTR, fig.width = 9, fig.height = 4.2, fig.alt = "Side-by-side comparison of the narrower avg_sops credible ribbon and the wider posterior_predict predictive ribbon for state 1 occupancy under the pure Markov fit, both closely tracking the observed cohort curve."}
+sop_markov <- as.data.frame(
+  avg_sops(fit_markov, times = 1:12, n_draws = 300L, seed = 7L)
+)
+yrep_markov <- posterior_predict(
+  fit_markov,
+  n_draws = 300L,
+  re_mode = "marginal",
+  seed = 7L
+)
+yrep_frailty <- posterior_predict(
+  fit_frailty,
+  n_draws = 300L,
+  re_mode = "marginal",
+  seed = 7L
+)
+
+y_fr <- attr(yrep_markov, "y")
+nd_fr <- attr(yrep_markov, "newdata")
+
+obs_s1 <- data.frame(
+  time = 1:12,
+  obs = vapply(1:12, function(tt) mean(y_fr[nd_fr$time == tt] == 1L), numeric(1))
+)
+
+cred_df <- sop_markov[sop_markov$state == "1", c("time", "estimate", "conf.low", "conf.high")]
+
+pred_mat <- sapply(1:12, function(tt) {
+  cols <- which(nd_fr$time == tt)
+  rowMeans(yrep_markov[, cols, drop = FALSE] == 1L)
+})
+pred_df <- data.frame(
+  time = 1:12,
+  estimate = colMeans(pred_mat),
+  conf.low = apply(pred_mat, 2L, quantile, probs = 0.025),
+  conf.high = apply(pred_mat, 2L, quantile, probs = 0.975)
+)
+
+ribbon_df <- rbind(
+  transform(cred_df, band = "avg_sops(): 95% credible ribbon"),
+  transform(pred_df, band = "posterior_predict(): 95% predictive ribbon")
+)
+ribbon_df$band <- factor(
+  ribbon_df$band,
+  levels = c(
+    "avg_sops(): 95% credible ribbon",
+    "posterior_predict(): 95% predictive ribbon"
+  )
+)
+
+ggplot(ribbon_df, aes(x = time)) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), fill = "#6baed6", alpha = 0.35) +
+  geom_line(aes(y = estimate), color = "#08519c", linewidth = 0.9) +
+  geom_line(data = obs_s1, aes(y = obs), color = "black", linewidth = 0.8, linetype = "dashed") +
+  geom_point(data = obs_s1, aes(y = obs), color = "black", size = 1.8) +
+  facet_wrap(~ band) +
+  scale_x_continuous(breaks = seq(2, 12, by = 2)) +
+  labs(
+    title = "Pure Markov fit (no random effects): credible vs. predictive bands for state 1",
+    subtitle = "Solid blue: model mean; shaded band: 95% interval; dashed black: observed cohort proportion",
+    x = "Day",
+    y = "Proportion in state 1"
+  )
+```
+
+Notice two lessons at once from this figure: the predictive ribbon is
+substantially wider than the credible ribbon (because it includes finite
+cohort variation), **and** the pure Markov model already tracks the observed
+marginal state-1 occupancy curve closely from day 1 through day 12. Judging
+only from average SOP curves, you would not suspect any missing patient
+heterogeneity.
+
+#### Catching unmodeled frailty with between-patient dispersion of time in state
+
+Now compare both models on the **between-patient standard deviation of
+individual days spent in state 1** across the 12-day follow-up:
+
+```{r ppc-frailty-dispersion, eval = HAS_BMOSTR, fig.width = 9, fig.height = 4.2, fig.alt = "Side-by-side posterior predictive histograms of the between-patient SD of days in state 1. Under the pure Markov model, the observed SD sits far in the right tail; under the frailty model with (1 | id), the observed SD sits near the center."}
+pat_fr <- split(seq_len(ncol(yrep_markov)), nd_fr$id)
+
+sd_days_state1 <- function(x) {
+  tis <- vapply(pat_fr, function(idx) sum(x[idx] == 1L), integer(1))
+  stats::sd(tis)
+}
+
+obs_sd <- sd_days_state1(y_fr)
+rep_sd_markov <- apply(yrep_markov, 1L, sd_days_state1)
+rep_sd_frailty <- apply(yrep_frailty, 1L, sd_days_state1)
+
+c(
+  observed_sd = obs_sd,
+  markov_rep_mean = mean(rep_sd_markov),
+  markov_p_ge_obs = mean(rep_sd_markov >= obs_sd),
+  frailty_rep_mean = mean(rep_sd_frailty),
+  frailty_p_ge_obs = mean(rep_sd_frailty >= obs_sd)
+)
+
+xlim_sd <- range(c(obs_sd, rep_sd_markov, rep_sd_frailty)) + c(-0.1, 0.1)
+
+p_disp_m <- bayesplot::ppc_stat(y_fr, yrep_markov, stat = sd_days_state1) +
+  coord_cartesian(xlim = xlim_sd) +
+  labs(
+    title = "Pure Markov (no patient RE)",
+    x = "Between-patient SD of days in state 1"
+  )
+p_disp_f <- bayesplot::ppc_stat(y_fr, yrep_frailty, stat = sd_days_state1) +
+  coord_cartesian(xlim = xlim_sd) +
+  labs(
+    title = "Frailty Markov (+ (1 | id))",
+    x = "Between-patient SD of days in state 1"
+  )
+
+p_disp_m + p_disp_f
+```
+
+The contrast is immediate:
+
+* **Pure Markov (no `(1 | id)`)**: systematically **underpredicts**
+  between-patient dispersion (`mean = 3.68` days versus `observed = 4.15`
+  days; posterior predictive $P(T(y^{\text{rep}}) \ge T(y)) < 0.01$),
+  because without a persistent patient-level shift, simulated trajectories
+  average out too quickly across patients.
+* **Frailty Markov (`+ (1 | id)`)**: brings the observed between-patient SD
+  right into the middle of the posterior predictive distribution
+  (`mean = 4.15` days; $P(T(y^{\text{rep}}) \ge T(y)) \approx 0.52$).
+
+### Custom study-specific callbacks
+
+The recipes above are completely domain-agnostic and work on any ordinal
+scale. Whenever a study has a specific clinical milestone — such as final-day
+mortality (`function(x) mean(x[nd$time == max(nd$time)] == K)`), proportion
+ever reaching recovery, or a subgroup-specific time-in-state summary — pass
+any custom `stat = function(x) ...` callback directly to
+`bayesplot::ppc_stat()` using the same `y_obs` and `yrep` matrix.

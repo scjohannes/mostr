@@ -121,6 +121,7 @@ articles:
       - articles/mvn-vs-bootstrap-orm-sops
       - articles/fractional-weighted-bootstrap-sops
       - articles/bayesian-rmsb-sops
+      - articles/bayesian-bmostr
   - title: Help
     navbar: Help
     desc: >

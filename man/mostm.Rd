@@ -29,8 +29,8 @@ example \code{ordered(y) ~ yprev + splines::ns(time, 4) + tx}. Offsets are not
 supported. For the \code{"orm"} and \code{"blrm"} engines, categorical predictors,
 including time, must be factor or character columns of \code{data} rather
 than converted with \code{factor()} inside the formula; for factor time, also
-set \code{first_followup_time}. Random-effect terms are available only for the
-\code{"blrm"} engine; see "Random effects" below. Stratification terms,
+set \code{first_followup_time}. Random-effect terms are available for the
+\code{"bmostr"} and \code{"blrm"} engines; see "Random effects" below. Stratification terms,
 \code{strat(g)} or \code{rms::strat(g)}, are errors for every engine: they give
 each stratum its own baseline hazard in a Cox model fitted with
 \code{\link[rms:cph]{rms::cph()}} and have no meaning for an ordinal model. Enter \code{g} as an
@@ -261,7 +261,10 @@ times, and comparisons automatically use fitted random-effect draws for
 observed levels and integrate out unseen or nuisance random effects via
 9-point Gauss-Hermite quadrature (pass \code{re_mode = "marginal"} or
 \code{include_re = FALSE} to marginalize nuisance random effects while keeping
-conditioned \code{by} subgroup effects at their fitted draws).
+conditioned \code{by} subgroup effects at their fitted draws). See
+\href{https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html}{the Bayesian bmostr article}
+for worked examples of priors, MCMC diagnostics, and posterior predictive
+checks.
 \item \code{"blrm"} fits a Bayesian model with \code{\link[rmsb:blrm]{rmsb::blrm()}}, which samples from the
 posterior distribution with Stan. This engine needs the rmsb package.
 For a partial proportional odds model, name the predictors whose effect
@@ -464,18 +467,29 @@ A random effect is a shift on the log-odds scale that belongs to one patient
 and applies at all of that patient's visits. It describes patients who do
 better or worse throughout than their previous state and covariates predict.
 
-Only \code{engine = "blrm"} supports random effects. For a random intercept for
-each patient, add \code{cluster(id)} to the formula, where \code{id} is the column that
+Only the Bayesian engines (\code{"bmostr"} and \code{"blrm"}) support random effects:
+\itemize{
+\item For \code{engine = "bmostr"}, write lme4-style uncorrelated random-effect terms
+directly in \code{formula}, such as \code{(1 | center)}, \code{(1 | id)}, nested
+\code{(1 | center / id)}, \code{(1 + tx || diagnosis)}, or \code{(0 + tx | diagnosis)}.
+Posterior SOPs, state times, and comparisons use fitted random-effect draws
+for observed groups by default (\code{re_mode = "fitted"}) and integrate out
+unseen or nuisance groups via 9-point Gauss-Hermite quadrature
+(\code{re_mode = "marginal"}). See
+\href{https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html}{the Bayesian bmostr article}.
+\item For \code{engine = "blrm"}, add \code{cluster(id)} to the formula for a random
+intercept per patient, where \code{id} is the column that
 identifies patients, and attach rms and rmsb with \code{library()} so that
 \code{cluster()} can be found. Write the term without a package prefix:
 \code{\link[rmsb:blrm]{rmsb::blrm()}} would fit \code{rms::cluster(id)} as an ordinary predictor, a
 straight-line effect of the ID number, so \code{mostm()} stops with an error. To
 include each patient's estimated random effect in predictions, use
 \code{include_re = TRUE} in \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}}; see
-\href{https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html}{the Bayesian article}.
+\href{https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html}{the Bayesian blrm article}.
 With \code{cluster()} on another variable, such as \code{cluster(site)}, each value of
 that variable has one random effect, and \code{include_re = TRUE} gives each
 prediction row the random effect of its value of that variable.
+}
 
 With \code{engine = "mostr"}, \code{"orm"}, or \code{"vglm"}, \code{cluster()} and \code{mix_re()}
 terms are errors, although \code{\link[rms:orm]{rms::orm()}} can fit them from rms version 8.2

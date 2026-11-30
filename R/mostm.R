@@ -58,7 +58,10 @@
 #'   observed levels and integrate out unseen or nuisance random effects via
 #'   9-point Gauss-Hermite quadrature (pass `re_mode = "marginal"` or
 #'   `include_re = FALSE` to marginalize nuisance random effects while keeping
-#'   conditioned `by` subgroup effects at their fitted draws).
+#'   conditioned `by` subgroup effects at their fitted draws). See
+#'   [the Bayesian bmostr article](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
+#'   for worked examples of priors, MCMC diagnostics, and posterior predictive
+#'   checks.
 #' * `"blrm"` fits a Bayesian model with [rmsb::blrm()], which samples from the
 #'   posterior distribution with Stan. This engine needs the rmsb package.
 #'   For a partial proportional odds model, name the predictors whose effect
@@ -93,8 +96,8 @@
 #'   supported. For the `"orm"` and `"blrm"` engines, categorical predictors,
 #'   including time, must be factor or character columns of `data` rather
 #'   than converted with `factor()` inside the formula; for factor time, also
-#'   set `first_followup_time`. Random-effect terms are available only for the
-#'   `"blrm"` engine; see "Random effects" below. Stratification terms,
+#'   set `first_followup_time`. Random-effect terms are available for the
+#'   `"bmostr"` and `"blrm"` engines; see "Random effects" below. Stratification terms,
 #'   `strat(g)` or `rms::strat(g)`, are errors for every engine: they give
 #'   each stratum its own baseline hazard in a Cox model fitted with
 #'   [rms::cph()] and have no meaning for an ordinal model. Enter `g` as an
@@ -392,18 +395,28 @@
 #' and applies at all of that patient's visits. It describes patients who do
 #' better or worse throughout than their previous state and covariates predict.
 #'
-#' Only `engine = "blrm"` supports random effects. For a random intercept for
-#' each patient, add `cluster(id)` to the formula, where `id` is the column that
-#' identifies patients, and attach rms and rmsb with `library()` so that
-#' `cluster()` can be found. Write the term without a package prefix:
-#' [rmsb::blrm()] would fit `rms::cluster(id)` as an ordinary predictor, a
-#' straight-line effect of the ID number, so `mostm()` stops with an error. To
-#' include each patient's estimated random effect in predictions, use
-#' `include_re = TRUE` in [sops()] or [avg_sops()]; see
-#' [the Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html).
-#' With `cluster()` on another variable, such as `cluster(site)`, each value of
-#' that variable has one random effect, and `include_re = TRUE` gives each
-#' prediction row the random effect of its value of that variable.
+#' Only the Bayesian engines (`"bmostr"` and `"blrm"`) support random effects:
+#'
+#' * For `engine = "bmostr"`, write lme4-style uncorrelated random-effect terms
+#'   directly in `formula`, such as `(1 | center)`, `(1 | id)`, nested
+#'   `(1 | center / id)`, `(1 + tx || diagnosis)`, or `(0 + tx | diagnosis)`.
+#'   Posterior SOPs, state times, and comparisons use fitted random-effect draws
+#'   for observed groups by default (`re_mode = "fitted"`) and integrate out
+#'   unseen or nuisance groups via 9-point Gauss-Hermite quadrature
+#'   (`re_mode = "marginal"`). See
+#'   [the Bayesian bmostr article](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html).
+#' * For `engine = "blrm"`, add `cluster(id)` to the formula for a random
+#'   intercept per patient, where `id` is the column that
+#'   identifies patients, and attach rms and rmsb with `library()` so that
+#'   `cluster()` can be found. Write the term without a package prefix:
+#'   [rmsb::blrm()] would fit `rms::cluster(id)` as an ordinary predictor, a
+#'   straight-line effect of the ID number, so `mostm()` stops with an error. To
+#'   include each patient's estimated random effect in predictions, use
+#'   `include_re = TRUE` in [sops()] or [avg_sops()]; see
+#'   [the Bayesian blrm article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html).
+#'   With `cluster()` on another variable, such as `cluster(site)`, each value of
+#'   that variable has one random effect, and `include_re = TRUE` gives each
+#'   prediction row the random effect of its value of that variable.
 #'
 #' With `engine = "mostr"`, `"orm"`, or `"vglm"`, `cluster()` and `mix_re()`
 #' terms are errors, although [rms::orm()] can fit them from rms version 8.2

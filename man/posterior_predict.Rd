@@ -146,6 +146,11 @@ many forward trajectories converges to the analytical marginal state
 occupancy probabilities returned by \code{avg_sops(..., re_mode = "marginal")};
 under \code{re_mode = "fitted"}, they converge to
 \code{avg_sops(..., re_mode = "fitted")}.
+
+See \href{https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html}{the Bayesian bmostr article}
+for worked posterior predictive check recipes, including multi-step
+calibration, transition volatility, dwell time, and detecting unmodeled
+patient-level frailty.
 }
 \examples{
 \donttest{
@@ -166,7 +171,7 @@ if (requireNamespace("stanli", quietly = TRUE) &&
   )
 
   # Forward-simulated trajectory PPC (default)
-  yrep <- posterior_predict(fit, n_draws = 100, seed = 42)
+  yrep <- posterior_predict(fit, n_draws = 100, seed = 1)
   y <- attr(yrep, "y")
   nd <- attr(yrep, "newdata")
 

@@ -1179,6 +1179,11 @@ bmostr_ppc_simulate_one_step <- function(
 #' under `re_mode = "fitted"`, they converge to
 #' `avg_sops(..., re_mode = "fitted")`.
 #'
+#' See [the Bayesian bmostr article](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
+#' for worked posterior predictive check recipes, including multi-step
+#' calibration, transition volatility, dwell time, and detecting unmodeled
+#' patient-level frailty.
+#'
 #' @seealso [mostm()], [avg_sops()], [bmostr_fit-methods],
 #'   [plot_transitions()], [plot_correlation()]
 #'
@@ -1201,7 +1206,7 @@ bmostr_ppc_simulate_one_step <- function(
 #'   )
 #'
 #'   # Forward-simulated trajectory PPC (default)
-#'   yrep <- posterior_predict(fit, n_draws = 100, seed = 42)
+#'   yrep <- posterior_predict(fit, n_draws = 100, seed = 1)
 #'   y <- attr(yrep, "y")
 #'   nd <- attr(yrep, "newdata")
 #'
