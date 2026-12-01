@@ -226,7 +226,10 @@ inferences_simulation_fast <- function(
   conf_level,
   conf_type,
   return_draws,
-  return_matrix_only = FALSE
+  return_matrix_only = FALSE,
+  newdata_supplied = NULL,
+  base_newdata = NULL,
+  model_full = NULL
 ) {
   if (!mostr_use_fast_path()) {
     return(NULL)
@@ -248,6 +251,20 @@ inferences_simulation_fast <- function(
   D <- nrow(beta_draws)
   n_threads <- mostr_resolve_threads(workers = workers, use_option = FALSE)
   max_plan_bytes <- execution_plan_max_bytes()
+  model_full <- model_full %||% attr(object, "model") %||% model_chk
+  nd_supplied <- if (!is.null(newdata_supplied)) {
+    isTRUE(newdata_supplied)
+  } else {
+    isTRUE(attr(object, "newdata_supplied"))
+  }
+  base_nd <- base_newdata %||% attr(object, "newdata_orig")
+  start_context <- markov_start_prediction_context(
+    model = model_full,
+    newdata_pred = newdata_pred,
+    settings = settings,
+    newdata_supplied = nd_supplied,
+    base_newdata = base_nd
+  )
 
   if (is_avg) {
     # `newdata_pred` holds `n_cf` stacked blocks of `n_each` baseline profiles.
@@ -275,7 +292,8 @@ inferences_simulation_fast <- function(
         baseline_1,
         settings,
         extra_keep_cols = unique(c(by, settings$p_var)),
-        exclude_cols = setdiff(var_names, unique(c(by, settings$p_var)))
+        exclude_cols = setdiff(var_names, unique(c(by, settings$p_var))),
+        start_context = start_context
       )
       if (is.null(dedup_base)) {
         return(NULL)
@@ -315,6 +333,20 @@ inferences_simulation_fast <- function(
     newdata_u_cf <- prepare_prediction_rows(model_chk, newdata_u_cf, settings)
     validate_fast_previous_state_support(model_chk, settings)
 
+    mix_spec <- markov_prepare_mixed_start_u(
+      model = model_full,
+      newdata_u = newdata_u_cf,
+      settings = settings,
+      start_context = start_context,
+      orig_row_idx = idx_cf
+    )
+    p0_weights <- markov_resolve_mixed_p0_weights(
+      model = model_full,
+      mix_spec = mix_spec,
+      theta_draws = t(beta_draws),
+      n_threads = n_threads
+    )
+
     by_totals <- as.numeric(tabulate(
       rep(by_setup$u_to_by, times = base_counts),
       nbins = n_by
@@ -339,7 +371,8 @@ inferences_simulation_fast <- function(
         times = times,
         settings = settings,
         profile_counts = prof_counts,
-        rows_prepared = TRUE
+        rows_prepared = TRUE,
+        mix_spec = mix_spec
       )
     } else {
       compile_sop_factorized_plan(
@@ -348,7 +381,8 @@ inferences_simulation_fast <- function(
         times = times,
         settings = settings,
         profile_counts = prof_counts,
-        rows_prepared = TRUE
+        rows_prepared = TRUE,
+        mix_spec = mix_spec
       )
     }
     if (is.null(plan)) {
@@ -400,6 +434,7 @@ inferences_simulation_fast <- function(
         n_cf = 0L,
         tb_rt = list(),
         skip_draws = rep(FALSE, D),
+        p0_weights = p0_weights,
         n_threads = n_threads
       )
       r_npo$cross_visit <- integer(D)
@@ -448,11 +483,11 @@ inferences_simulation_fast <- function(
         tb_rt = list(),
         rcs_stat_updates = list(),
         rcs_time_updates = list(),
-        miss_u_idx = integer(),
-        X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-        X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-        p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-        start_state_idx = integer(),
+        miss_u_idx = plan$miss_u_idx %||% integer(),
+        X_init_po_mix = plan$X_init_po_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+        X_init_npo_mix = plan$X_init_npo_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+        p0_weights = p0_weights,
+        start_state_idx = plan$start_state_idx %||% integer(),
         n_threads = n_threads
       )
     }
@@ -464,6 +499,16 @@ inferences_simulation_fast <- function(
     }
 
     if (isTRUE(return_matrix_only)) {
+      miss_u_base <- if (!is.null(mix_spec)) {
+        mix_spec$miss_u_idx[mix_spec$miss_u_idx <= U_base]
+      } else {
+        integer()
+      }
+      p0_weights_base <- if (length(miss_u_base) > 0L) {
+        p0_weights[seq_len(mix_spec$S * length(miss_u_base)), , drop = FALSE]
+      } else {
+        NULL
+      }
       return(list(
         draw_mat = res$values,
         w_base = w_base,
@@ -476,7 +521,10 @@ inferences_simulation_fast <- function(
         y_levels = settings$y_levels,
         settings = settings,
         n_successful = D,
-        n_threads = n_threads
+        n_threads = n_threads,
+        miss_u_base_idx = as.integer(miss_u_base),
+        p0_weights_base = p0_weights_base,
+        start_labels = if (!is.null(mix_spec)) mix_spec$start_labels
       ))
     }
 
@@ -501,13 +549,31 @@ inferences_simulation_fast <- function(
         object,
         seq_len(D)
       )
+      if (!is.null(start_context) && identical(start_context$mode, "updated")) {
+        anchor_base <- baseline_rows_for_anchor(object)
+        anchor_list <- lapply(seq_len(D), function(d) {
+          empirical_baseline_anchor_from_data(
+            x = object,
+            baseline = anchor_base,
+            baseline_time = 0,
+            model = set_coef(model_full, beta_draws[d, ])
+          )
+        })
+        attr(final_result, "baseline_anchor_draws") <-
+          combine_baseline_anchor_draws(anchor_list, seq_len(D))
+      }
     }
     return(final_result)
   }
 
   # Individual `sops()` MVN path (`output_mode = 1L` on deduplicated profiles).
   dedup <- if (nrow(newdata_pred) > 1L) {
-    deduplicate_sop_profiles(model_chk, newdata_pred, settings)
+    deduplicate_sop_profiles(
+      model_chk,
+      newdata_pred,
+      settings,
+      start_context = start_context
+    )
   } else {
     NULL
   }
@@ -518,9 +584,24 @@ inferences_simulation_fast <- function(
     newdata_pred
   }
   prof_counts <- if (has_dedup) dedup$counts else rep.int(1L, nrow(newdata_u))
+  orig_row_idx <- if (has_dedup) dedup$first_idx else seq_len(nrow(newdata_u))
 
   newdata_u_prep <- prepare_prediction_rows(model_chk, newdata_u, settings)
   validate_fast_previous_state_support(model_chk, settings)
+
+  mix_spec <- markov_prepare_mixed_start_u(
+    model = model_full,
+    newdata_u = newdata_u_prep,
+    settings = settings,
+    start_context = start_context,
+    orig_row_idx = orig_row_idx
+  )
+  p0_weights <- markov_resolve_mixed_p0_weights(
+    model = model_full,
+    mix_spec = mix_spec,
+    theta_draws = t(beta_draws),
+    n_threads = n_threads
+  )
 
   is_nonpo <- mostr_is_nonpo_fit(model_chk)
   plan <- if (is_nonpo) {
@@ -530,7 +611,8 @@ inferences_simulation_fast <- function(
       times = times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
   } else {
     compile_sop_factorized_plan(
@@ -539,7 +621,8 @@ inferences_simulation_fast <- function(
       times = times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
   }
   if (is.null(plan) || (!is_nonpo && factorized_plan_bytes(plan) > max_plan_bytes)) {
@@ -596,6 +679,7 @@ inferences_simulation_fast <- function(
       n_cf = 0L,
       tb_rt = list(),
       skip_draws = rep(FALSE, D),
+      p0_weights = p0_weights,
       n_threads = n_threads
     )
     r_npo$cross_visit <- integer(D)
@@ -644,11 +728,11 @@ inferences_simulation_fast <- function(
       tb_rt = list(),
       rcs_stat_updates = list(),
       rcs_time_updates = list(),
-      miss_u_idx = integer(),
-      X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      start_state_idx = integer(),
+      miss_u_idx = plan$miss_u_idx %||% integer(),
+      X_init_po_mix = plan$X_init_po_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+      X_init_npo_mix = plan$X_init_npo_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+      p0_weights = p0_weights,
+      start_state_idx = plan$start_state_idx %||% integer(),
       n_threads = n_threads
     )
   }
@@ -743,6 +827,14 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
   )
   resolved_times <- time_res$times
 
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = setup$newdata_pred,
+    settings = settings,
+    newdata_supplied = isTRUE(setup$newdata_supplied),
+    base_newdata = setup$newdata_orig %||% setup$baseline_data
+  )
+
   baseline_data <- setup$baseline_data
   if (nrow(baseline_data) > 1L) {
     dedup_base <- deduplicate_sop_profiles(
@@ -753,7 +845,8 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
       exclude_cols = setdiff(
         names(setup$variables),
         unique(c(setup$by, settings$p_var))
-      )
+      ),
+      start_context = start_context
     )
     if (is.null(dedup_base)) {
       return(NULL)
@@ -796,6 +889,29 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
     return(NULL)
   }
 
+  D <- nrow(beta_draws)
+  n_threads <- mostr_resolve_threads(workers = workers, use_option = FALSE)
+
+  orig_row_idx <- as.integer(unlist(
+    lapply(seq_len(n_cf), function(cf_i) {
+      (cf_i - 1L) * nrow(baseline_data) + first_idx
+    }),
+    use.names = FALSE
+  ))
+  mix_spec <- markov_prepare_mixed_start_u(
+    model = model,
+    newdata_u = newdata_u_cf,
+    settings = settings,
+    start_context = start_context,
+    orig_row_idx = orig_row_idx
+  )
+  p0_weights <- markov_resolve_mixed_p0_weights(
+    model = model,
+    mix_spec = mix_spec,
+    theta_draws = t(beta_draws),
+    n_threads = n_threads
+  )
+
   by_totals <- as.numeric(tabulate(
     rep(by_setup$u_to_by, times = base_counts),
     nbins = n_by
@@ -812,7 +928,8 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
       times = resolved_times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
   } else {
     compile_sop_factorized_plan(
@@ -821,7 +938,8 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
       times = resolved_times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
   }
   if (is.null(plan) || (!is_nonpo && factorized_plan_bytes(plan) > execution_plan_max_bytes())) {
@@ -837,9 +955,6 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
     return(NULL)
   }
 
-  D <- nrow(beta_draws)
-  n_threads <- mostr_resolve_threads(workers = workers, use_option = FALSE)
-
   res <- if (is_nonpo) {
     r_npo <- run_sop_nonpo_batch(
       plan = plan,
@@ -851,6 +966,7 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
       n_cf = as.integer(n_cf),
       tb_rt = tb_rt,
       skip_draws = rep(FALSE, D),
+      p0_weights = p0_weights,
       n_threads = n_threads
     )
     r_npo$cross_visit <- integer(D)
@@ -899,11 +1015,11 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
       tb_rt = tb_rt,
       rcs_stat_updates = list(),
       rcs_time_updates = list(),
-      miss_u_idx = integer(),
-      X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      start_state_idx = integer(),
+      miss_u_idx = plan$miss_u_idx %||% integer(),
+      X_init_po_mix = plan$X_init_po_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+      X_init_npo_mix = plan$X_init_npo_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+      p0_weights = p0_weights,
+      start_state_idx = plan$start_state_idx %||% integer(),
       n_threads = n_threads
     )
   }
@@ -1029,6 +1145,14 @@ comparison_simulation_draws_fast <- function(
   n_threads <- mostr_resolve_threads(workers = workers, use_option = FALSE)
   max_plan_bytes <- execution_plan_max_bytes()
 
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = setup$newdata_pred,
+    settings = settings,
+    newdata_supplied = isTRUE(setup$newdata_supplied),
+    base_newdata = setup$newdata_orig %||% setup$baseline_data
+  )
+
   # Deduplicate baseline profiles when possible so `profile_rows_from_stacked_sops`
   # only reduces `U_base` unique profiles per draw instead of all `n_each`.
   n_cf <- setup$n_cf
@@ -1046,7 +1170,8 @@ comparison_simulation_draws_fast <- function(
       baseline_1,
       settings,
       extra_keep_cols = unique(c(settings$p_var)),
-      exclude_cols = setdiff(var_names, settings$p_var)
+      exclude_cols = setdiff(var_names, settings$p_var),
+      start_context = start_context
     )
     if (!is.null(dedup_base) && dedup_base$n_unique < n_each) {
       # Verify `var_names` are constant within each counterfactual block.
@@ -1083,6 +1208,20 @@ comparison_simulation_draws_fast <- function(
   validate_fast_previous_state_support(model_fast, settings)
   prof_counts <- rep.int(as.integer(base_counts), times = n_cf)
 
+  mix_spec <- markov_prepare_mixed_start_u(
+    model = model,
+    newdata_u = newdata_u_cf_prep,
+    settings = settings,
+    start_context = start_context,
+    orig_row_idx = idx_cf
+  )
+  p0_weights <- markov_resolve_mixed_p0_weights(
+    model = model,
+    mix_spec = mix_spec,
+    theta_draws = t(beta_draws),
+    n_threads = n_threads
+  )
+
   is_nonpo <- mostr_is_nonpo_fit(model_fast)
   plan <- if (is_nonpo) {
     compile_sop_nonpo_plan(
@@ -1091,7 +1230,8 @@ comparison_simulation_draws_fast <- function(
       times = setup$times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
   } else {
     compile_sop_factorized_plan(
@@ -1100,7 +1240,8 @@ comparison_simulation_draws_fast <- function(
       times = setup$times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
   }
   if (is.null(plan) || (!is_nonpo && factorized_plan_bytes(plan) > max_plan_bytes)) {
@@ -1138,6 +1279,12 @@ comparison_simulation_draws_fast <- function(
 
   row_expand <- NULL
   if (can_dedup_base) {
+    p0_pt <- markov_resolve_mixed_p0_weights(
+      model = model,
+      mix_spec = mix_spec,
+      theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+      n_threads = 1L
+    )
     # Map every row of `object` to its corresponding row in `u_template` using
     # `rowid` / `rowidcf` (mapped to `1..U_base` via `base_map`) + key cols.
     u_vals0 <- if (is_nonpo) {
@@ -1145,13 +1292,15 @@ comparison_simulation_draws_fast <- function(
         plan = plan,
         theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
         output_mode = 1L,
+        p0_weights = p0_pt,
         n_threads = 1L
       )$values)
     } else {
       as.double(run_sop_factorized_point(
         plan = plan,
         Gamma = get_effective_coefs(model_fast),
-        output_mode = 1L
+        output_mode = 1L,
+        p0_weights = p0_pt
       ))
     }
     u_arr0 <- array(
@@ -1220,6 +1369,7 @@ comparison_simulation_draws_fast <- function(
       n_cf = 0L,
       tb_rt = list(),
       skip_draws = rep(FALSE, D),
+      p0_weights = p0_weights,
       n_threads = n_threads
     )
     r_npo$cross_visit <- integer(D)
@@ -1268,11 +1418,11 @@ comparison_simulation_draws_fast <- function(
       tb_rt = list(),
       rcs_stat_updates = list(),
       rcs_time_updates = list(),
-      miss_u_idx = integer(),
-      X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-      start_state_idx = integer(),
+      miss_u_idx = plan$miss_u_idx %||% integer(),
+      X_init_po_mix = plan$X_init_po_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+      X_init_npo_mix = plan$X_init_npo_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+      p0_weights = p0_weights,
+      start_state_idx = plan$start_state_idx %||% integer(),
       n_threads = n_threads
     )
   }
@@ -1284,13 +1434,23 @@ comparison_simulation_draws_fast <- function(
   state_labs <- as_state_labels(settings$y_levels)
   arr_dims <- c(plan$U, plan$T, plan$K)
   arr_dn <- list(NULL, plan$times, state_labs)
+  need_draw_model <- isTRUE(reducer$real_time) &&
+    !is.null(start_context) &&
+    identical(start_context$mode, "updated")
   vals_u_list <- vector("list", D)
   for (d in seq_len(D)) {
     arr_d <- array(res$values[d, ], dim = arr_dims, dimnames = arr_dn)
+    model_d <- if (need_draw_model) set_coef(model, beta_draws[d, ]) else NULL
     vals_u_list[[d]] <- if (can_dedup_base) {
-      profile_rows_from_stacked_sops(arr_d, setup_u, reducer, args)$estimate
+      profile_rows_from_stacked_sops(
+        arr_d,
+        setup_u,
+        reducer,
+        args,
+        model = model_d %||% model
+      )$estimate
     } else {
-      reduce_draw(arr_d)
+      reduce_draw(arr_d, model = model_d %||% model)
     }
   }
   values_mat <- do.call(rbind, vals_u_list)
@@ -1469,7 +1629,68 @@ reduce_mvn_avg_sops_batch_to_metric <- function(
       start_labels <- as_state_labels(batch$baseline_u[[p_var]])
       u_to_by <- batch$by_setup$u_to_by
       U_base <- nrow(batch$baseline_u)
-      if (!is.null(W_base) && is.matrix(W_base) && ncol(W_base) == D && D > 1L) {
+      if (anyNA(batch$baseline_u[[p_var]])) {
+        miss_u <- batch$miss_u_base_idx
+        p0_b <- batch$p0_weights_base
+        s_labs <- batch$start_labels
+        if (is.null(p0_b) || !length(miss_u) || !length(s_labs)) {
+          return(NULL)
+        }
+        w_base <- if (!is.null(W_base)) {
+          as.double(if (is.matrix(W_base)) W_base[, 1L] else W_base)
+        } else {
+          batch$w_base
+        }
+        S <- length(s_labs)
+        per_draw_p0 <- is.matrix(p0_b) && ncol(p0_b) == D && D > 1L
+        if (per_draw_p0) {
+          anchor_draw_mat <- matrix(0, nrow = D, ncol = G * n_sets)
+          for (s_i in seq_len(n_sets)) {
+            set_labs <- as_state_labels(state_sets[[s_i]])
+            sh_known <- numeric(n_by)
+            in_known <- !is.na(batch$baseline_u[[p_var]]) & (start_labels %in% set_labs)
+            for (u in which(in_known)) {
+              sh_known[u_to_by[u]] <- sh_known[u_to_by[u]] + w_base[u]
+            }
+            sh_d <- matrix(sh_known, nrow = n_by, ncol = D)
+            in_s <- which(s_labs %in% set_labs)
+            if (length(in_s) > 0L) {
+              for (im in seq_along(miss_u)) {
+                u <- miss_u[im]
+                rows_im <- (im - 1L) * S + in_s
+                sh_d[u_to_by[u], ] <- sh_d[u_to_by[u], ] +
+                  w_base[u] * colSums(p0_b[rows_im, , drop = FALSE])
+              }
+            }
+            sh_t <- t(sh_d)
+            s_off <- (s_i - 1L) * G
+            for (cf_i in seq_len(n_cf)) {
+              g_cols <- s_off + ((cf_i - 1L) * n_by + 1L):(cf_i * n_by)
+              anchor_draw_mat[, g_cols] <- sh_t
+            }
+          }
+        } else {
+          p0_col <- as.double(p0_b[, 1L])
+          anchor_mat <- matrix(0, nrow = G, ncol = n_sets)
+          for (s_i in seq_len(n_sets)) {
+            set_labs <- as_state_labels(state_sets[[s_i]])
+            sh_by <- numeric(n_by)
+            in_known <- !is.na(batch$baseline_u[[p_var]]) & (start_labels %in% set_labs)
+            for (u in which(in_known)) {
+              sh_by[u_to_by[u]] <- sh_by[u_to_by[u]] + w_base[u]
+            }
+            in_s <- which(s_labs %in% set_labs)
+            if (length(in_s) > 0L) {
+              for (im in seq_along(miss_u)) {
+                u <- miss_u[im]
+                rows_im <- (im - 1L) * S + in_s
+                sh_by[u_to_by[u]] <- sh_by[u_to_by[u]] + w_base[u] * sum(p0_col[rows_im])
+              }
+            }
+            anchor_mat[, s_i] <- rep.int(sh_by, times = n_cf)
+          }
+        }
+      } else if (!is.null(W_base) && is.matrix(W_base) && ncol(W_base) == D && D > 1L) {
         anchor_draw_mat <- matrix(0, nrow = D, ncol = G * n_sets)
         for (s_i in seq_len(n_sets)) {
           in_set <- start_labels %in% as_state_labels(state_sets[[s_i]])
@@ -1912,7 +2133,10 @@ inferences_mvn_avg_state_time_fast <- function(
     conf_level = conf_level,
     conf_type = conf_type,
     return_draws = FALSE,
-    return_matrix_only = TRUE
+    return_matrix_only = TRUE,
+    newdata_supplied = isTRUE(attr(object, "newdata_supplied")),
+    base_newdata = attr(object, "newdata_orig"),
+    model_full = model
   )
   if (is.null(batch)) {
     mvn_restore_rng_state(rng_state)
@@ -2044,7 +2268,10 @@ inferences_mvn_avg_comparisons_linear_fast <- function(
     conf_level = conf_level,
     conf_type = conf_type,
     return_draws = FALSE,
-    return_matrix_only = TRUE
+    return_matrix_only = TRUE,
+    newdata_supplied = isTRUE(attr(object, "newdata_supplied")),
+    base_newdata = attr(object, "newdata_orig"),
+    model_full = model
   )
   if (is.null(batch)) {
     mvn_restore_rng_state(rng_state)

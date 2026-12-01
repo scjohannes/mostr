@@ -420,7 +420,8 @@ validate_mostm_absorb <- function(
   data,
   rows,
   p_var,
-  p2_var
+  p2_var,
+  response = NULL
 ) {
   if (!is.null(absorb) && !length(absorb)) {
     absorb <- NULL
@@ -432,8 +433,9 @@ validate_mostm_absorb <- function(
     )
   }
   # A response that can't be evaluated here also fails the fit, which then
-  # gives the engine's own error.
-  response <- mostm_validate_absorb_response(formula, data)
+  # gives the engine's own error. With `Ocens()` the caller supplies the
+  # exactly observed states.
+  response <- response %||% mostm_validate_absorb_response(formula, data)
   if (length(formula) != 3L || NROW(response) != nrow(data)) {
     return(absorb)
   }

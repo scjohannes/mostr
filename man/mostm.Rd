@@ -20,7 +20,10 @@ mostm(
   weights = NULL,
   subset = NULL,
   type = c("HC0", "HC1"),
-  cadjust = NULL
+  cadjust = NULL,
+  missing_states = NULL,
+  start_states = NULL,
+  start_formula = ~1
 )
 }
 \arguments{
@@ -180,6 +183,39 @@ positive weight and \eqn{p} is the number of model coefficients.}
 \eqn{n} is the number of patients? \code{NULL} (the default) applies this
 correction. It is independent of \code{type}, so \code{type = "HC1"} with
 \code{cadjust = TRUE} applies both factors.}
+
+\item{missing_states}{What to do with visits whose state is not observed:
+a missing state, a missing previous state, or a range of states given
+with \code{Ocens(lower, upper)}. \code{"average"} sums over all sequences of states
+the patient could have passed through at those visits; it is available
+for \code{engine = "mostr"} and \code{engine = "bmostr"} and is their default.
+\code{"drop"} leaves out every row with a missing state or previous state.
+The \code{"orm"}, \code{"vglm"}, and \code{"blrm"} engines can only drop these rows
+(when \code{missing_states = "drop"} is explicitly requested for plain \code{NA}
+states). The argument has no effect when every state is observed. See
+"Unobserved states" below.}
+
+\item{start_states}{Optional vector of non-absorbing state labels that a
+patient whose first previous state (\code{p_var} on their first row) is
+missing can have started in, for example \code{start_states = 1:3}. When
+\code{NULL} (the default), a patient's leading rows before their first
+recorded state are dropped. When given, each such patient enters the
+likelihood as a weighted sum over \code{start_states}, and enters \code{\link[=sops]{sops()}},
+\code{\link[=avg_sops]{avg_sops()}}, and the other prediction functions as a weighted mix whose
+weights are updated by the patient's follow-up record (for stored
+patients) or predicted from \code{start_formula} (for supplied \code{newdata}).
+Available for \code{engine = "mostr"} and \code{engine = "bmostr"} with
+\code{missing_states = "average"}. See "Unknown starting states" below.}
+
+\item{start_formula}{One-sided formula for the starting-state weights used
+with \code{start_states}, such as \code{~ 1} (the default, equal weights from the
+recorded starting-state frequencies with 0.5 smoothing inside
+\code{start_states}) or \code{~ age + site} or \code{~ s(age) + site} (a case-weighted
+proportional-odds model of the recorded starting state on baseline
+covariates fitted with automatic REML penalisation). Supplying
+\code{start_formula} without \code{start_states} is an error. Covariates must be
+baseline values known before the first visit and time-invariant within
+each patient. See "Unknown starting states" below.}
 }
 \value{
 The fitted model, with the data needed by the state occupancy and
@@ -305,6 +341,46 @@ predictor of the model, the time, and the previous state; the response may
 be missing. A fitted patient without a complete starting row is an error
 when predictions are made: a later row is never used instead. Patients
 without any fitted transition are not part of the fitted cohort.
+}
+
+\subsection{Unobserved states}{
+
+When a patient's state is not recorded at some visits, keep one row per
+visit in time order with \code{NA} at unobserved visits and \code{NA} in \code{p_var} on
+the row after each unobserved or interval-censored visit (do not carry the
+last observed state forward). With \code{missing_states = "average"} (the default
+for \code{engine = "mostr"} and \code{engine = "bmostr"}), each run of visits touching
+an unobserved state contributes the exact sum of transition probabilities
+over all permitted state sequences:
+\itemize{
+\item Plain \code{NA} between two recorded visits permits all non-absorbing states.
+\item Plain \code{NA} after a patient's last recorded visit permits all states and is
+trimmed without biasing toward survival.
+\item Interval-censored states can be written on the left-hand side as
+\code{Ocens(lower, upper)}, where \code{lower} and \code{upper} are columns of \code{data}
+(both factors with identical levels, or both numeric with optional
+\code{-Inf} / \code{Inf} open ends; both \code{NA} marks an unrecorded visit).
+}
+
+For \code{engine = "mostr"}, unobserved states work with proportional-odds
+models, penalized splines \code{s()}, guaranteed non-crossing \code{non_po = ~ ...},
+irregular visit schedules with zero fully observed transitions, and
+patient-clustered standard errors. Second-order models (\code{p2_var}) cannot be
+combined with unobserved states.
+}
+
+\subsection{Unknown starting states}{
+
+When a patient's first row has a missing previous state (\code{p_var}),
+\code{start_states} names the non-absorbing states they could have started in
+(covering every recorded starting state). Starting-state weights \eqn{w_{ij}}
+are estimated once from patients with a recorded starting state (using
+Dirichlet(0.5)-smoothed frequencies under \code{start_formula = ~ 1}, or a
+case-weighted REML-penalized proportional-odds model under covariate
+\code{start_formula} including optional \code{s()} smooths) and held fixed during the
+transition fit. Downstream predictions on the stored cohort update each
+patient's weights by their own follow-up record; predictions on user-supplied
+\code{newdata} use the prior weights \eqn{w_{ij}}.
 }
 
 \subsection{Patients left out of the fit}{

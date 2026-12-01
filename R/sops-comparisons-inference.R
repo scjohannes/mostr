@@ -198,6 +198,14 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
     return(fast_res)
   }
 
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = setup$newdata_pred,
+    settings = setup$settings,
+    newdata_supplied = setup$newdata_supplied,
+    base_newdata = setup$newdata_orig %||% setup$baseline_data
+  )
+
   analysis_fn <- function(i) {
     model_i <- set_coef(model, beta_draws[i, ])
     sops_array <- tryCatch(
@@ -205,7 +213,8 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
         model = model_i,
         newdata = setup$newdata_pred,
         times = setup$times,
-        settings = setup$settings
+        settings = setup$settings,
+        .start_context = start_context
       ),
       error = function(e) {
         rethrow_crossed_thresholds(e)
@@ -224,7 +233,8 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
       time_unit = args$time_unit,
       time_map = args$time_map,
       baseline_time = args$baseline_time,
-      target_times = args$target_times
+      target_times = args$target_times,
+      model = model_i
     )
     draw_i$draw_id <- i
     draw_i
@@ -318,6 +328,9 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
   }
 
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
+    if (method == "bootstrap") {
+      boot_data[[setup$settings$id_var]] <- boot_data$new_id
+    }
     m_boot <- if (
       method == "fwb" && !is.null(orm_fwb_ctx) && !is.null(fwb_weights)
     ) {
@@ -402,6 +415,18 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
     boot_setup$n_each <- nrow(baseline_data)
     boot_setup$settings <- boot_settings
 
+    start_context <- markov_start_prediction_context(
+      model = m_boot,
+      newdata_pred = newdata_cf,
+      settings = boot_settings,
+      newdata_supplied = newdata_supplied,
+      base_newdata = if (newdata_supplied) {
+        setup$newdata_orig %||% baseline_data
+      } else {
+        baseline_data
+      }
+    )
+
     if (
       mostr_use_fast_path() &&
         length(boot_result$missing_states) == 0L &&
@@ -418,7 +443,8 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
             baseline_time = args$baseline_time,
             target_times = args$target_times,
             time_unit = args$time_unit,
-            weights = baseline_weights
+            weights = baseline_weights,
+            start_context = start_context
           )
         ),
         error = function(e) {
@@ -440,7 +466,8 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
         model = m_boot,
         newdata = newdata_cf,
         times = setup$times,
-        settings = boot_settings
+        settings = boot_settings,
+        .start_context = start_context
       ),
       error = function(e) {
         rethrow_crossed_thresholds(e)
@@ -468,7 +495,8 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       time_unit = args$time_unit,
       time_map = args$time_map,
       baseline_time = args$baseline_time,
-      target_times = args$target_times
+      target_times = args$target_times,
+      model = m_boot
     )
   }
 
@@ -497,7 +525,8 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       id_var = setup$settings$id_var,
       response_col = bootstrap_response_column(model),
       previous_cols = previous_cols,
-      p2_var = setup$settings$p2_var
+      p2_var = setup$settings$p2_var,
+      model = model
     )
     check_bootstrap_constraint_outcomes(
       boot_ids,
@@ -595,7 +624,8 @@ reduce_time_benefit_array_for_setup <- function(
   time_unit,
   time_map = NULL,
   baseline_time = 0,
-  target_times = NULL
+  target_times = NULL,
+  model = NULL
 ) {
   args <- list(
     estimand = "time_benefit",
@@ -609,7 +639,8 @@ reduce_time_benefit_array_for_setup <- function(
       sops_array,
       setup = setup,
       reducer = profile_array_reducer("comparison", args),
-      args = args
+      args = args,
+      model = model
     ),
     setup = setup,
     weights = weights
@@ -620,7 +651,7 @@ reduce_time_benefit_array_for_setup <- function(
   out
 }
 
-time_benefit_sops_from_array <- function(sops_array, setup) {
+time_benefit_sops_from_array <- function(sops_array, setup, model = NULL) {
   newdata <- setup$newdata_pred
   if (is.null(newdata)) {
     mostr_abort(
@@ -640,6 +671,9 @@ time_benefit_sops_from_array <- function(sops_array, setup) {
   attr(out, "newdata_orig") <- setup$newdata_orig %||% setup$baseline_data
   attr(out, "newdata_pred") <- newdata
   attr(out, "newdata_supplied") <- setup$newdata_supplied
+  if (!is.null(model)) {
+    attr(out, "model") <- model
+  }
   class(out) <- c("markov_sops", class(out))
   out
 }

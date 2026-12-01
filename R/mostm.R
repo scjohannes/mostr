@@ -230,6 +230,36 @@
 #'   \eqn{n} is the number of patients? `NULL` (the default) applies this
 #'   correction. It is independent of `type`, so `type = "HC1"` with
 #'   `cadjust = TRUE` applies both factors.
+#' @param missing_states What to do with visits whose state is not observed:
+#'   a missing state, a missing previous state, or a range of states given
+#'   with `Ocens(lower, upper)`. `"average"` sums over all sequences of states
+#'   the patient could have passed through at those visits; it is available
+#'   for `engine = "mostr"` and `engine = "bmostr"` and is their default.
+#'   `"drop"` leaves out every row with a missing state or previous state.
+#'   The `"orm"`, `"vglm"`, and `"blrm"` engines can only drop these rows
+#'   (when `missing_states = "drop"` is explicitly requested for plain `NA`
+#'   states). The argument has no effect when every state is observed. See
+#'   "Unobserved states" below.
+#' @param start_states Optional vector of non-absorbing state labels that a
+#'   patient whose first previous state (`p_var` on their first row) is
+#'   missing can have started in, for example `start_states = 1:3`. When
+#'   `NULL` (the default), a patient's leading rows before their first
+#'   recorded state are dropped. When given, each such patient enters the
+#'   likelihood as a weighted sum over `start_states`, and enters [sops()],
+#'   [avg_sops()], and the other prediction functions as a weighted mix whose
+#'   weights are updated by the patient's follow-up record (for stored
+#'   patients) or predicted from `start_formula` (for supplied `newdata`).
+#'   Available for `engine = "mostr"` and `engine = "bmostr"` with
+#'   `missing_states = "average"`. See "Unknown starting states" below.
+#' @param start_formula One-sided formula for the starting-state weights used
+#'   with `start_states`, such as `~ 1` (the default, equal weights from the
+#'   recorded starting-state frequencies with 0.5 smoothing inside
+#'   `start_states`) or `~ age + site` or `~ s(age) + site` (a case-weighted
+#'   proportional-odds model of the recorded starting state on baseline
+#'   covariates fitted with automatic REML penalisation). Supplying
+#'   `start_formula` without `start_states` is an error. Covariates must be
+#'   baseline values known before the first visit and time-invariant within
+#'   each patient. See "Unknown starting states" below.
 #'
 #' @details
 #' ## Starting rows
@@ -243,6 +273,43 @@
 #' be missing. A fitted patient without a complete starting row is an error
 #' when predictions are made: a later row is never used instead. Patients
 #' without any fitted transition are not part of the fitted cohort.
+#'
+#' ## Unobserved states
+#'
+#' When a patient's state is not recorded at some visits, keep one row per
+#' visit in time order with `NA` at unobserved visits and `NA` in `p_var` on
+#' the row after each unobserved or interval-censored visit (do not carry the
+#' last observed state forward). With `missing_states = "average"` (the default
+#' for `engine = "mostr"` and `engine = "bmostr"`), each run of visits touching
+#' an unobserved state contributes the exact sum of transition probabilities
+#' over all permitted state sequences:
+#'
+#' * Plain `NA` between two recorded visits permits all non-absorbing states.
+#' * Plain `NA` after a patient's last recorded visit permits all states and is
+#'   trimmed without biasing toward survival.
+#' * Interval-censored states can be written on the left-hand side as
+#'   `Ocens(lower, upper)`, where `lower` and `upper` are columns of `data`
+#'   (both factors with identical levels, or both numeric with optional
+#'   `-Inf` / `Inf` open ends; both `NA` marks an unrecorded visit).
+#'
+#' For `engine = "mostr"`, unobserved states work with proportional-odds
+#' models, penalized splines `s()`, guaranteed non-crossing `non_po = ~ ...`,
+#' irregular visit schedules with zero fully observed transitions, and
+#' patient-clustered standard errors. Second-order models (`p2_var`) cannot be
+#' combined with unobserved states.
+#'
+#' ## Unknown starting states
+#'
+#' When a patient's first row has a missing previous state (`p_var`),
+#' `start_states` names the non-absorbing states they could have started in
+#' (covering every recorded starting state). Starting-state weights \eqn{w_{ij}}
+#' are estimated once from patients with a recorded starting state (using
+#' Dirichlet(0.5)-smoothed frequencies under `start_formula = ~ 1`, or a
+#' case-weighted REML-penalized proportional-odds model under covariate
+#' `start_formula` including optional `s()` smooths) and held fixed during the
+#' transition fit. Downstream predictions on the stored cohort update each
+#' patient's weights by their own follow-up record; predictions on user-supplied
+#' `newdata` use the prior weights \eqn{w_{ij}}.
 #'
 #' ## Patients left out of the fit
 #'
@@ -545,8 +612,12 @@ mostm <- function(
   weights = NULL,
   subset = NULL,
   type = c("HC0", "HC1"),
-  cadjust = NULL
+  cadjust = NULL,
+  missing_states = NULL,
+  start_states = NULL,
+  start_formula = ~1
 ) {
+  start_formula_supplied <- !missing(start_formula)
   model_call <- match.call()
   refit_args <- markov_capture_refit_args(
     model_call,
@@ -717,6 +788,22 @@ mostm <- function(
     }
   }
 
+  # Which visits have an unobserved state: a missing state, a missing previous
+  # state, or a range of states given with `Ocens()`.
+  fitted_rows <- mostm_subset_row_index(subset_rows, nrow(data))
+  ranges <- mostm_state_ranges(formula, data, engine)
+  unobserved <- !is.null(ranges) &&
+    markov_has_unobserved_states(ranges, data[[p_var]], fitted_rows)
+  missing_states <- mostm_missing_states_method(
+    missing_states,
+    engine,
+    unobserved
+  )
+  use_paths <- unobserved && identical(missing_states, "average")
+  if (use_paths || !is.null(start_states)) {
+    mostm_check_path_fit_args(engine, refit_args, p2_var)
+  }
+
   # Bootstrap refits reuse the checked absorbing states and gap column; a
   # resample without a death would otherwise fail the check that `absorb`
   # names states of the response.
@@ -725,11 +812,39 @@ mostm <- function(
       absorb,
       formula = formula,
       data = data,
-      rows = mostm_subset_row_index(subset_rows, nrow(data)),
+      rows = fitted_rows,
       p_var = p_var,
-      p2_var = p2_var
+      p2_var = p2_var,
+      response = if (isTRUE(ranges$ocens)) markov_exact_states(ranges)
     )
     validate_mostm_gap_var(gap_var, data, id_var, time_var)
+  }
+
+  start_spec <- validate_mostm_start_states(
+    start_states = start_states,
+    start_formula = start_formula,
+    start_formula_supplied = start_formula_supplied,
+    engine = engine,
+    missing_states = missing_states,
+    ranges = ranges,
+    data = data,
+    fitted_rows = fitted_rows,
+    absorb = absorb,
+    id_var = id_var,
+    time_var = time_var,
+    p_var = p_var,
+    coefficients_only = coefficients_only
+  )
+  start_info <- if (!is.null(start_spec)) {
+    markov_fit_start_weights(
+      spec = start_spec,
+      data = data,
+      fitted_rows = fitted_rows,
+      id_var = id_var,
+      time_var = time_var,
+      p_var = p_var,
+      prior_weight_column = prior_weight_column
+    )
   }
 
   setup <- list(
@@ -745,32 +860,73 @@ mostm <- function(
       character()
     }
   )
+  # The engines never see a range of states directly: mostr reads `Ocens()`
+  # itself, and without the path likelihood only the exact states are fitted.
+  if (isTRUE(ranges$ocens) && !use_paths) {
+    setup <- markov_observed_transition_setup(setup, ranges)
+  }
+  path <- list(
+    id_var = id_var,
+    time_var = time_var,
+    p_var = p_var,
+    absorb = absorb,
+    start_states = if (!is.null(start_spec)) start_spec$start_pos,
+    start_info = start_info
+  )
   use_mostr_nonpo <- engine == "mostr" &&
     (!is.null(non_po) || formula_has_smooth_special(formula))
-  fitted <- switch(
-    engine,
-    mostr = if (use_mostr_nonpo) {
-      mostm_fit_mostr_nonpo(
+  fitted <- if (use_paths) {
+    switch(
+      engine,
+      mostr = if (use_mostr_nonpo) {
+        mostm_fit_mostr_nonpo_paths(
+          setup,
+          ranges = ranges,
+          path = path,
+          non_po = non_po,
+          id_var = id_var,
+          ...,
+          coefficients_only = coefficients_only
+        )
+      } else {
+        mostm_fit_mostr_paths(
+          setup,
+          ranges = ranges,
+          path = path,
+          ...,
+          coefficients_only = coefficients_only
+        )
+      },
+      bmostr = mostr_abort(
+        "Intermittent missingness for engine = 'bmostr' is not yet wired."
+      )
+    )
+  } else {
+    switch(
+      engine,
+      mostr = if (use_mostr_nonpo) {
+        mostm_fit_mostr_nonpo(
+          setup,
+          non_po = non_po,
+          id_var = id_var,
+          ...,
+          coefficients_only = coefficients_only
+        )
+      } else {
+        mostm_fit_mostr(setup, ..., coefficients_only = coefficients_only)
+      },
+      orm = mostm_fit_orm(setup, ...),
+      vglm = mostm_fit_vglm(setup, ...),
+      blrm = mostm_fit_blrm(setup, ...),
+      bmostr = mostm_fit_bmostr(
         setup,
         non_po = non_po,
-        id_var = id_var,
-        ...,
-        coefficients_only = coefficients_only
+        p_var = p_var,
+        p2_var = p2_var,
+        ...
       )
-    } else {
-      mostm_fit_mostr(setup, ..., coefficients_only = coefficients_only)
-    },
-    orm = mostm_fit_orm(setup, ...),
-    vglm = mostm_fit_vglm(setup, ...),
-    blrm = mostm_fit_blrm(setup, ...),
-    bmostr = mostm_fit_bmostr(
-      setup,
-      non_po = non_po,
-      p_var = p_var,
-      p2_var = p2_var,
-      ...
     )
-  )
+  }
 
   fit_data <- fitted$fit_data
   stored <- markov_prepare_stored_data(
@@ -781,7 +937,8 @@ mostm <- function(
     id_var = id_var,
     time_var = time_var,
     first_followup_time = first_followup_time,
-    starting_profiles = !coefficients_only
+    starting_profiles = !coefficients_only,
+    fitted_ids = fitted$fitted_ids
   )
   # Bootstrap refits store no starting profiles, so they find no dropped
   # patients and stay silent.
@@ -806,6 +963,7 @@ mostm <- function(
       if (is.null(y_levels)) "y_levels"
     )
   )
+  final_start_info <- fitted$start_info %||% start_info
   attach_data <- function(model) {
     model <- markov_attach_model_data(
       model,
@@ -817,6 +975,9 @@ mostm <- function(
       refit_args = refit_args,
       prior_weight_column = prior_weight_column
     )
+    if (!is.null(final_start_info)) {
+      attr(model, "markov_start_states") <- final_start_info
+    }
     model <- markov_set_settings(model, settings)
     markov_set_engine(model, engine)
   }
@@ -833,12 +994,21 @@ mostm <- function(
 
   robust <- switch(
     engine,
-    mostr = robcov_mostr(
-      fit,
-      cluster = fit_data[[id_var]],
-      type = type,
-      cadjust = cadjust
-    ),
+    mostr = if (markov_is_path_fit(fit)) {
+      robcov_mostr_paths(
+        fit,
+        cluster = fit_data[[id_var]],
+        type = type,
+        cadjust = cadjust
+      )
+    } else {
+      robcov_mostr(
+        fit,
+        cluster = fit_data[[id_var]],
+        type = type,
+        cadjust = cadjust
+      )
+    },
     orm = robcov_orm(
       fit,
       cluster = fit_data[[id_var]],
@@ -853,6 +1023,74 @@ mostm <- function(
     )
   )
   attach_data(robust)
+}
+
+# The response as a range of states per row (`markov_state_ranges()`), or NULL
+# when it can't be read here; the engine then reports the problem itself.
+mostm_state_ranges <- function(formula, data, engine) {
+  if (length(formula) != 3L) {
+    return(NULL)
+  }
+  ocens <- markov_is_ocens_call(formula[[2L]])
+  if (ocens && !engine %in% c("mostr", "bmostr")) {
+    mostr_abort(
+      "A range of states, `Ocens(lower, upper)`, is available only for ",
+      "`engine = \"mostr\"` and `engine = \"bmostr\"`, not `engine = \"",
+      engine,
+      "\"`."
+    )
+  }
+  if (ocens) {
+    return(markov_state_ranges(formula, data, environment(formula)))
+  }
+  tryCatch(
+    markov_state_ranges(formula, data, environment(formula)),
+    error = function(e) NULL
+  )
+}
+
+# How unobserved states are handled. `orm`, `vglm`, and `blrm` can only drop
+# incomplete rows (biasing the fit when some states such as death are always
+# recorded), so users must explicitly request `missing_states = "drop"` or
+# switch to `engine = "mostr"` or `engine = "bmostr"`.
+mostm_missing_states_method <- function(missing_states, engine, unobserved) {
+  if (!is.null(missing_states)) {
+    if (
+      !is.character(missing_states) ||
+        length(missing_states) != 1L ||
+        !missing_states %in% c("average", "drop")
+    ) {
+      mostr_abort(
+        "`missing_states` must be \"average\" or \"drop\"."
+      )
+    }
+  }
+  if (!engine %in% c("mostr", "bmostr")) {
+    if (identical(missing_states, "average")) {
+      mostr_abort(
+        "`missing_states = \"average\"` is available only for ",
+        "`engine = \"mostr\"` and `engine = \"bmostr\"`, not `engine = \"",
+        engine,
+        "\"`."
+      )
+    }
+    if (unobserved && is.null(missing_states)) {
+      mostr_abort(
+        "Some visits have a missing state or a missing previous state. ",
+        "`engine = \"",
+        engine,
+        "\"` can only leave these rows out, which biases ",
+        "the fit when some states are always recorded: if a death is always ",
+        "known but other states are sometimes missing, deaths are ",
+        "over-represented among the fitted rows. Use `engine = \"mostr\"` or ",
+        "`engine = \"bmostr\"`, which sum over the states the patient can ",
+        "have been in, or set `missing_states = \"drop\"` to leave the ",
+        "rows out."
+      )
+    }
+    return("drop")
+  }
+  missing_states %||% "average"
 }
 
 # Patients with no row left in the fit are silently absent from every result

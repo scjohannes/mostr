@@ -1084,6 +1084,14 @@ robcov_mostr <- function(
   type = c("HC0", "HC1"),
   cadjust = NULL
 ) {
+  if (markov_is_path_fit(fit)) {
+    return(robcov_mostr_paths(
+      fit,
+      cluster = cluster,
+      type = type,
+      cadjust = cadjust
+    ))
+  }
   coefficients <- validate_robcov_mostr_fit(fit)
   type <- match.arg(type)
   n <- nrow(fit$x)
@@ -1399,10 +1407,11 @@ model.frame.mostr_fit <- function(formula, ...) {
 #' @export
 model.matrix.mostr_fit <- function(object, newdata = NULL, ...) {
   if (is.null(newdata)) {
-    return(cbind("(Intercept)" = 1, object$x))
+    return(cbind("(Intercept)" = rep(1, nrow(object$x)), object$x))
   }
   if (mostr_is_nonpo_fit(object)) {
-    return(cbind("(Intercept)" = 1, mostr_nonpo_eval_design(object, newdata)$X_loc))
+    X_loc <- mostr_nonpo_eval_design(object, newdata)$X_loc
+    return(cbind("(Intercept)" = rep(1, nrow(X_loc)), X_loc))
   }
   mostr_model_matrix(object, newdata = newdata, include_intercept = TRUE)
 }
@@ -1430,7 +1439,7 @@ predict.mostr_fit <- function(
     return(probs)
   }
   X <- if (is.null(newdata)) {
-    cbind("(Intercept)" = 1, object$x)
+    cbind("(Intercept)" = rep(1, nrow(object$x)), object$x)
   } else {
     mostr_model_matrix(object, newdata = newdata, include_intercept = TRUE)
   }

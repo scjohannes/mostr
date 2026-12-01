@@ -972,6 +972,18 @@ inferences_simulation <- function(
     return(fast_res)
   }
 
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = newdata_pred,
+    settings = settings,
+    newdata_supplied = isTRUE(attr(object, "newdata_supplied")),
+    base_newdata = attr(object, "newdata_orig")
+  )
+  plan_newdata <- if (!is.null(start_context)) {
+    markov_expand_start_rows(newdata_pred, start_context, settings$p_var)
+  } else {
+    newdata_pred
+  }
   execution_plan <- NULL
   if (
     inherits(model_chk, c("mostr_fit", "vglm", "orm")) &&
@@ -981,7 +993,7 @@ inferences_simulation <- function(
     execution_plan <- tryCatch(
       compile_sop_execution_plan(
         model = model_chk,
-        newdata = newdata_pred,
+        newdata = plan_newdata,
         times = times,
         settings = settings
       ),
@@ -997,10 +1009,23 @@ inferences_simulation <- function(
   # coefficients for the compiled plan or as a model with them set.
   if (!is.null(execution_plan)) {
     draw_coefs <- function(i) {
-      get_effective_coefs(model_chk, beta = beta_draws[i, ])
+      list(
+        beta = beta_draws[i, ],
+        effective = get_effective_coefs(model_chk, beta = beta_draws[i, ])
+      )
     }
     draw_sops <- function(coefs_i) {
-      run_sop_execution_plan(execution_plan, coefs_i)
+      raw <- run_sop_execution_plan(execution_plan, coefs_i$effective)
+      if (!is.null(start_context)) {
+        markov_collapse_start_sops(
+          raw,
+          model = model,
+          context = start_context,
+          theta = coefs_i$beta
+        )
+      } else {
+        raw
+      }
     }
     failed <- "markov_msm_run"
   } else {
@@ -1010,10 +1035,21 @@ inferences_simulation <- function(
         model = coefs_i,
         newdata = newdata_pred,
         times = times,
-        settings = settings
+        settings = settings,
+        .start_context = start_context
       )
     }
     failed <- "soprob_markov"
+  }
+
+  need_draw_anchors <- is_avg &&
+    isTRUE(return_draws) &&
+    !is.null(start_context) &&
+    identical(start_context$mode, "updated")
+  anchor_baseline <- if (need_draw_anchors) {
+    baseline_rows_for_anchor(object)
+  } else {
+    NULL
   }
 
   analysis_fn <- function(i) {
@@ -1046,7 +1082,21 @@ inferences_simulation <- function(
       # One row per profile: the array as a data frame.
       array_to_df_individual(sops_array, times, y_levels, newdata_pred)
     }
-    pack_sop_draw_result(result, group_cols, object_keys)
+    packed <- pack_sop_draw_result(result, group_cols, object_keys)
+    if (need_draw_anchors) {
+      model_i <- if (inherits(coefs_i, "list") && !is.null(coefs_i$beta)) {
+        set_coef(model, coefs_i$beta)
+      } else {
+        coefs_i
+      }
+      attr(packed, "baseline_anchor") <- empirical_baseline_anchor_from_data(
+        x = object,
+        baseline = anchor_baseline,
+        baseline_time = 0,
+        model = model_i
+      )
+    }
+    packed
   }
 
   # --- 5. Apply Across All Draws ---
@@ -1063,6 +1113,15 @@ inferences_simulation <- function(
 
   if (length(sim_results) == 0) {
     mostr_abort("All simulation draws failed.")
+  }
+
+  baseline_anchor_draws <- if (need_draw_anchors) {
+    combine_baseline_anchor_draws(
+      lapply(sim_results, attr, "baseline_anchor"),
+      successful_ids
+    )
+  } else {
+    NULL
   }
 
   draw_values <- do.call(rbind, sim_results)
@@ -1090,6 +1149,9 @@ inferences_simulation <- function(
       object,
       successful_ids
     )
+    if (!is.null(baseline_anchor_draws)) {
+      attr(final_result, "baseline_anchor_draws") <- baseline_anchor_draws
+    }
   }
 
   final_result

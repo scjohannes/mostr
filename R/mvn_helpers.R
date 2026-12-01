@@ -296,6 +296,25 @@ get_vcov_robust <- function(
     return(model$var)
   }
 
+  # --- Case 2b: mostr_fit with unobserved states ---
+  # Its covariance comes from patient-level path-likelihood scores
+  # (`robcov_mostr_paths()`). Custom `cluster` is refused because patient
+  # clustering is fixed by `id_var` in the path likelihood.
+  if (inherits(model, "mostr_fit") && markov_is_path_fit(model)) {
+    if (!is.null(cluster)) {
+      stop_path_fit_cluster()
+    }
+    stored <- orm_robust_metadata(model)
+    return(
+      robcov_mostr_paths(
+        model,
+        cluster = stored$cluster,
+        type = if (type_missing) stored$type %||% type else type,
+        cadjust = if (cadjust_missing) stored$cadjust %||% TRUE else cadjust
+      )$var
+    )
+  }
+
   # --- Case 3: No clustering requested ---
   if (is.null(cluster)) {
     if (inherits(model, "mostr_fit")) {

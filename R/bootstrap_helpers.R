@@ -721,15 +721,46 @@ bootstrap_analysis_wrapper <- function(
 
   # A sample can lack a state as an outcome or as a previous state. Its
   # refit's outcome states are those of the response, and each previous-state
-  # column keeps the states it holds, all under their original labels.
-  present <- drop_absent_states(
-    data = boot_data,
-    factor_cols = factor_cols,
-    response_col = response_col,
-    original_data = original_data,
-    y_levels = y_levels,
-    absorb = absorb
-  )
+  # column keeps the states it holds, all under their original labels. For an
+  # `Ocens(lower, upper)` fit there is no single response column: the outcome
+  # states are the states observed with equal bounds (`markov_exact_states()`),
+  # and factor bound columns must keep the same levels (`markov_state_labels()`).
+  ocens_formula <- if (!length(response_col)) bootstrap_ocens_formula(model)
+  if (!is.null(ocens_formula)) {
+    ocens_col <- ".mostr_ocens_exact"
+    boot_data[[ocens_col]] <- bootstrap_ocens_exact_states(
+      ocens_formula,
+      boot_data
+    )
+    if (!is.null(original_data)) {
+      original_data[[ocens_col]] <- bootstrap_ocens_exact_states(
+        ocens_formula,
+        original_data
+      )
+    }
+    present <- drop_absent_states(
+      data = boot_data,
+      factor_cols = factor_cols,
+      response_col = ocens_col,
+      original_data = original_data,
+      y_levels = y_levels,
+      absorb = absorb
+    )
+    present$data[[ocens_col]] <- NULL
+    present$data <- drop_absent_ocens_factor_levels(
+      ocens_formula,
+      present$data
+    )
+  } else {
+    present <- drop_absent_states(
+      data = boot_data,
+      factor_cols = factor_cols,
+      response_col = response_col,
+      original_data = original_data,
+      y_levels = y_levels,
+      absorb = absorb
+    )
+  }
 
   boot_data <- present$data
   boot_ylevels <- present$ylevels
@@ -852,13 +883,72 @@ bootstrap_refit_model <- function(model) {
   model
 }
 
+# The `Ocens(lower, upper) ~ ...` formula of a fit whose response is a range of
+# states, or NULL. The engines never see `Ocens()` directly
+# (`markov_observed_transition_setup()` replaces the response in `sformula`),
+# so the original formula is read from the stored `mostm()` arguments.
+bootstrap_ocens_formula <- function(model) {
+  formula <- markov_model_refit_args(model)[["formula"]]
+  if (
+    inherits(formula, "formula") &&
+      length(formula) == 3L &&
+      markov_is_ocens_call(formula[[2L]])
+  ) {
+    return(formula)
+  }
+  NULL
+}
+
+bootstrap_ocens_exact_states <- function(formula, data) {
+  markov_exact_states(markov_state_ranges(formula, data, environment(formula)))
+}
+
+# Factor bound columns of `Ocens(lower, upper)` must carry identical level
+# vectors (`markov_state_labels()`), so levels absent from both bounds are
+# dropped from both together rather than from each column on its own.
+drop_absent_ocens_factor_levels <- function(formula, data) {
+  lhs <- formula[[2L]]
+  cols <- vapply(
+    list(lhs[[2L]], lhs[[3L]]),
+    function(expr) if (is.name(expr)) as.character(expr) else "",
+    character(1)
+  )
+  if (!all(nzchar(cols)) || !all(cols %in% names(data))) {
+    return(data)
+  }
+  if (!is.factor(data[[cols[1L]]]) || !is.factor(data[[cols[2L]]])) {
+    return(data)
+  }
+  all_levels <- levels(data[[cols[1L]]])
+  used <- unique(c(
+    as.character(data[[cols[1L]]]),
+    as.character(data[[cols[2L]]])
+  ))
+  kept <- all_levels[all_levels %in% used]
+  if (identical(kept, all_levels)) {
+    return(data)
+  }
+  for (col in unique(cols)) {
+    data[[col]] <- factor(
+      as.character(data[[col]]),
+      levels = kept,
+      ordered = is.ordered(data[[col]])
+    )
+  }
+  data
+}
+
 # The data column holding the fitted model's response, for example `state` in
-# `ordered(state) ~ yprev + time`. A bootstrap refit drops a state that its
-# resample lacks from the levels of this column and of the previous-state
-# columns.
+# `ordered(state) ~ yprev + time`, or `character()` when the response is
+# `Ocens(lower, upper)` (`bootstrap_ocens_formula()`). A bootstrap refit drops
+# a state that its resample lacks from the levels of this column and of the
+# previous-state columns.
 # Every `mostm()` fit has a readable formula; `"y"` is used only for objects
 # without one, such as the stand-in models of the package tests.
 bootstrap_response_column <- function(model) {
+  if (!is.null(bootstrap_ocens_formula(model))) {
+    return(character())
+  }
   model_chk <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
   formula <- tryCatch(
     if (isS4(model_chk)) {

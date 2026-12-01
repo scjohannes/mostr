@@ -215,7 +215,8 @@ inferences_bootstrap <- function(
         x = object,
         baseline = baseline_boot,
         baseline_time = 0,
-        weights = baseline_weights
+        weights = baseline_weights,
+        model = m_boot
       )
 
       # Create counterfactual datasets for each variable value
@@ -235,6 +236,17 @@ inferences_bootstrap <- function(
       y_levels = state_factor(boot_ylevels),
       absorb = boot_absorb
     )
+    start_context <- markov_start_prediction_context(
+      model = m_boot,
+      newdata_pred = newdata_cf,
+      settings = boot_settings,
+      newdata_supplied = newdata_supplied,
+      base_newdata = if (newdata_supplied) {
+        attr(object, "newdata_orig")
+      } else {
+        baseline_boot
+      }
+    )
     boot_avg <- NULL
     if (
       !newdata_supplied &&
@@ -253,7 +265,8 @@ inferences_bootstrap <- function(
             by = by,
             times = times,
             settings = boot_settings,
-            weights = baseline_weights
+            weights = baseline_weights,
+            start_context = start_context
           )
         ),
         error = function(e) {
@@ -274,7 +287,8 @@ inferences_bootstrap <- function(
           model = m_boot,
           newdata = newdata_cf,
           times = times,
-          settings = boot_settings
+          settings = boot_settings,
+          .start_context = start_context
         ),
         error = function(e) {
           rethrow_crossed_thresholds(e)
@@ -394,7 +408,8 @@ inferences_bootstrap <- function(
       id_var = id_var,
       response_col = bootstrap_response_column(model),
       previous_cols = previous_cols,
-      p2_var = settings$p2_var
+      p2_var = settings$p2_var,
+      model = model
     )
     check_bootstrap_constraint_outcomes(
       boot_ids,
@@ -584,16 +599,25 @@ inferences_bootstrap_sops_fwb <- function(
       return(NULL)
     }
 
+    boot_settings <- markov_settings_update(
+      settings,
+      y_levels = state_factor(boot_ylevels),
+      absorb = boot_absorb
+    )
+    start_context <- markov_start_prediction_context(
+      model = m_boot,
+      newdata_pred = prediction_data,
+      settings = boot_settings,
+      newdata_supplied = newdata_supplied,
+      base_newdata = attr(object, "newdata_orig")
+    )
     sops_array <- tryCatch(
       predict_markov_sops(
         model = m_boot,
         newdata = prediction_data,
         times = times,
-        settings = markov_settings_update(
-          settings,
-          y_levels = state_factor(boot_ylevels),
-          absorb = boot_absorb
-        )
+        settings = boot_settings,
+        .start_context = start_context
       ),
       error = function(e) {
         rethrow_crossed_thresholds(e)
@@ -886,10 +910,21 @@ check_bootstrap_second_order_outcomes <- function(
   id_var,
   response_col,
   previous_cols,
-  p2_var
+  p2_var,
+  model = NULL
 ) {
   if (is.null(p2_var)) {
     return(invisible(NULL))
+  }
+  if (!length(response_col) && !is.null(model)) {
+    ocens_formula <- bootstrap_ocens_formula(model)
+    if (!is.null(ocens_formula)) {
+      response_col <- ".mostr_ocens_exact"
+      refit_data[[response_col]] <- bootstrap_ocens_exact_states(
+        ocens_formula,
+        refit_data
+      )
+    }
   }
   previous_cols <- intersect(previous_cols, names(refit_data))
   states <- unique(unlist(

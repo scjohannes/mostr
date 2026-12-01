@@ -21,7 +21,8 @@ deduplicate_sop_profiles <- function(
   data,
   settings,
   extra_keep_cols = character(),
-  exclude_cols = character()
+  exclude_cols = character(),
+  start_context = NULL
 ) {
   if (!mostr_use_fast_path()) {
     return(NULL)
@@ -41,7 +42,14 @@ deduplicate_sop_profiles <- function(
   key_cols <- setdiff(key_cols, c(settings$time_var, settings$gap_var))
   key_cols <- intersect(key_cols, names(data))
 
-  if (length(key_cols) == 0L) {
+  start_key <- markov_start_dedup_key(
+    model = model,
+    data = data,
+    settings = settings,
+    start_context = start_context
+  )
+
+  if (length(key_cols) == 0L && is.null(start_key)) {
     n <- nrow(data)
     return(list(
       first_idx = 1L,
@@ -53,7 +61,7 @@ deduplicate_sop_profiles <- function(
     ))
   }
 
-  cols <- vector("list", length(key_cols))
+  cols <- vector("list", length(key_cols) + as.integer(!is.null(start_key)))
   for (i in seq_along(key_cols)) {
     v <- data[[key_cols[i]]]
     if (!is.null(dim(v)) || is.list(v)) {
@@ -66,6 +74,9 @@ deduplicate_sop_profiles <- function(
     } else {
       return(NULL)
     }
+  }
+  if (!is.null(start_key)) {
+    cols[[length(key_cols) + 1L]] <- as.integer(start_key)
   }
 
   res <- cpp_dedup_profiles(cols)
@@ -238,7 +249,8 @@ compile_sop_factorized_plan <- function(
   times,
   settings,
   profile_counts = NULL,
-  rows_prepared = FALSE
+  rows_prepared = FALSE,
+  mix_spec = NULL
 ) {
   if (!mostr_use_fast_path()) {
     return(NULL)
@@ -254,6 +266,9 @@ compile_sop_factorized_plan <- function(
   is_vglm <- inherits(model, "vglm") && methods::is(model, "vglm")
   if (!is_mostr && !is_orm && !is_vglm) {
     return(NULL)
+  }
+  if (!is.null(mix_spec)) {
+    newdata_u <- mix_spec$newdata_u_safe
   }
   if (!rows_prepared) {
     newdata_u <- prepare_prediction_rows(model, newdata_u, settings)
@@ -356,6 +371,32 @@ compile_sop_factorized_plan <- function(
 
   X_init_po <- if (n_po > 0L) X_init[, po_cols, drop = FALSE] else matrix(numeric(0), nrow = U, ncol = 0L)
   X_init_npo <- if (n_npo > 0L) X_init[, npo_cols, drop = FALSE] else matrix(numeric(0), nrow = U, ncol = 0L)
+
+  miss_u_idx <- integer()
+  X_init_po_mix <- matrix(numeric(0), nrow = 0L, ncol = 0L)
+  X_init_npo_mix <- matrix(numeric(0), nrow = 0L, ncol = 0L)
+  start_state_idx <- integer()
+  if (!is.null(mix_spec)) {
+    mix_rows <- if (isTRUE(rows_prepared)) {
+      mix_spec$mix_rows_base
+    } else {
+      prepare_prediction_rows(model, mix_spec$mix_rows_base, settings)
+    }
+    X_init_mix <- eval_design(visit_rows(mix_rows, 1L))
+    U_mix <- nrow(X_init_mix)
+    miss_u_idx <- as.integer(mix_spec$miss_u_idx)
+    X_init_po_mix <- if (n_po > 0L) {
+      X_init_mix[, po_cols, drop = FALSE]
+    } else {
+      matrix(numeric(0), nrow = U_mix, ncol = 0L)
+    }
+    X_init_npo_mix <- if (n_npo > 0L) {
+      X_init_mix[, npo_cols, drop = FALSE]
+    } else {
+      matrix(numeric(0), nrow = U_mix, ncol = 0L)
+    }
+    start_state_idx <- as.integer(mix_spec$start_state_idx)
+  }
 
   # Map each full-X column index to its 1-based position in po_cols or npo_cols.
   po_pos <- stats::setNames(seq_len(n_po), as.character(po_cols))
@@ -786,6 +827,10 @@ compile_sop_factorized_plan <- function(
       bprev_prev_idx = as.integer(bprev_prev_idx),
       X_init_po = X_init_po,
       X_init_npo = X_init_npo,
+      miss_u_idx = miss_u_idx,
+      X_init_po_mix = X_init_po_mix,
+      X_init_npo_mix = X_init_npo_mix,
+      start_state_idx = start_state_idx,
       X_pat_po = X_pat_po,
       X_pat_npo = X_pat_npo,
       X_stat_po = X_stat_po,
@@ -1213,11 +1258,11 @@ run_sop_factorized_point <- function(
   row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
   n_cf = 0L,
   tb_rt = list(),
-  miss_u_idx = integer(),
-  X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-  X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  miss_u_idx = plan$miss_u_idx %||% integer(),
+  X_init_po_mix = plan$X_init_po_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+  X_init_npo_mix = plan$X_init_npo_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
   p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-  start_state_idx = integer()
+  start_state_idx = plan$start_state_idx %||% integer()
 ) {
   coefs <- gamma_to_factorized_coefs(Gamma, plan)
   storage.mode(X_init_po_mix) <- "double"
@@ -1389,7 +1434,8 @@ avg_sops_point_factorized <- function(
   by,
   times,
   settings,
-  weights = NULL
+  weights = NULL,
+  start_context = NULL
 ) {
   if (!mostr_use_fast_path()) {
     return(NULL)
@@ -1427,7 +1473,8 @@ avg_sops_point_factorized <- function(
     base_with_obs,
     settings,
     extra_keep_cols = unique(c(by, settings$p_var)),
-    exclude_cols = setdiff(names(variables), unique(c(by, settings$p_var)))
+    exclude_cols = setdiff(names(variables), unique(c(by, settings$p_var))),
+    start_context = start_context
   )
   if (is.null(dedup_base)) {
     return(NULL)
@@ -1449,6 +1496,26 @@ avg_sops_point_factorized <- function(
   )
   newdata_u_cf <- prepare_prediction_rows(model_fast, newdata_u_cf, settings)
   validate_fast_previous_state_support(model_fast, settings)
+
+  orig_row_idx <- as.integer(unlist(
+    lapply(seq_len(n_cf), function(cf_i) {
+      (cf_i - 1L) * nrow(baseline_data) + dedup_base$first_idx
+    }),
+    use.names = FALSE
+  ))
+  mix_spec <- markov_prepare_mixed_start_u(
+    model = model,
+    newdata_u = newdata_u_cf,
+    settings = settings,
+    start_context = start_context,
+    orig_row_idx = orig_row_idx
+  )
+  p0_weights <- markov_resolve_mixed_p0_weights(
+    model = model,
+    mix_spec = mix_spec,
+    theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+    n_threads = 1L
+  )
 
   # Normalized fixed weights per unique (cf, baseline_u) row.
   if (is.null(weights)) {
@@ -1490,7 +1557,8 @@ avg_sops_point_factorized <- function(
       times = times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
     if (is.null(plan_npo)) {
       return(NULL)
@@ -1502,6 +1570,7 @@ avg_sops_point_factorized <- function(
       n_groups = G,
       row_group = row_group,
       row_weights = row_weights,
+      p0_weights = p0_weights,
       n_threads = 1L
     )
     if (any(res$error_code != 0L)) {
@@ -1524,7 +1593,8 @@ avg_sops_point_factorized <- function(
     times = times,
     settings = settings,
     profile_counts = prof_counts,
-    rows_prepared = TRUE
+    rows_prepared = TRUE,
+    mix_spec = mix_spec
   )
   if (is.null(plan)) {
     return(NULL)
@@ -1536,7 +1606,8 @@ avg_sops_point_factorized <- function(
     output_mode = 0L,
     n_groups = G,
     row_group = row_group,
-    row_weights = row_weights
+    row_weights = row_weights,
+    p0_weights = p0_weights
   )
 
   format_grouped_sops_point_df(
@@ -1560,7 +1631,8 @@ avg_time_benefit_point_factorized <- function(
   baseline_time,
   target_times,
   time_unit,
-  weights = NULL
+  weights = NULL,
+  start_context = NULL
 ) {
   if (!mostr_use_fast_path()) {
     return(NULL)
@@ -1605,7 +1677,8 @@ avg_time_benefit_point_factorized <- function(
     baseline_data,
     settings,
     extra_keep_cols = unique(c(setup$by, settings$p_var)),
-    exclude_cols = setdiff(names(setup$variables), unique(c(setup$by, settings$p_var)))
+    exclude_cols = setdiff(names(setup$variables), unique(c(setup$by, settings$p_var))),
+    start_context = start_context
   )
   if (is.null(dedup_base)) {
     return(NULL)
@@ -1642,6 +1715,26 @@ avg_time_benefit_point_factorized <- function(
     return(NULL)
   }
 
+  orig_row_idx <- as.integer(unlist(
+    lapply(seq_len(n_cf), function(cf_i) {
+      (cf_i - 1L) * nrow(baseline_data) + dedup_base$first_idx
+    }),
+    use.names = FALSE
+  ))
+  mix_spec <- markov_prepare_mixed_start_u(
+    model = model,
+    newdata_u = newdata_u_cf,
+    settings = settings,
+    start_context = start_context,
+    orig_row_idx = orig_row_idx
+  )
+  p0_weights <- markov_resolve_mixed_p0_weights(
+    model = model,
+    mix_spec = mix_spec,
+    theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+    n_threads = 1L
+  )
+
   if (is.null(weights)) {
     by_totals <- as.numeric(tabulate(
       rep(by_setup$u_to_by, times = dedup_base$counts),
@@ -1677,7 +1770,8 @@ avg_time_benefit_point_factorized <- function(
       times = resolved_times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
     if (is.null(plan_npo)) {
       return(NULL)
@@ -1691,6 +1785,7 @@ avg_time_benefit_point_factorized <- function(
       row_weights = row_weights,
       n_cf = n_cf,
       tb_rt = tb_rt,
+      p0_weights = p0_weights,
       n_threads = 1L
     )
     if (any(res$error_code != 0L)) {
@@ -1705,7 +1800,8 @@ avg_time_benefit_point_factorized <- function(
       times = resolved_times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
     if (is.null(plan)) {
       return(NULL)
@@ -1719,7 +1815,8 @@ avg_time_benefit_point_factorized <- function(
       row_group = by_setup$u_to_by,
       row_weights = row_weights,
       n_cf = n_cf,
-      tb_rt = tb_rt
+      tb_rt = tb_rt,
+      p0_weights = p0_weights
     )
   }
 

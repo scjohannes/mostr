@@ -179,15 +179,28 @@ clear_comparison_inference <- function(object) {
 profile_draw_reducer <- function(object, setup) {
   args <- attr(object, "comparison_args")
   reducer <- profile_array_reducer(profile_result_kind(object), args)
-  function(sops_array) {
-    profile_rows_from_stacked_sops(sops_array, setup, reducer, args)$estimate
+  default_model <- attr(object, "model")
+  function(sops_array, model = NULL) {
+    profile_rows_from_stacked_sops(
+      sops_array,
+      setup,
+      reducer,
+      args,
+      model = model %||% default_model
+    )$estimate
   }
 }
 
 # One stacked SOP array [scenario x profile, time, state] reduced to one row
 # per profile by `reducer` (`profile_array_reducer()`); `args` holds the
 # `time_map`, `baseline_time` and `target_times` of a real-time reduction.
-profile_rows_from_stacked_sops <- function(sops_array, setup, reducer, args) {
+profile_rows_from_stacked_sops <- function(
+  sops_array,
+  setup,
+  reducer,
+  args,
+  model = NULL
+) {
   if (!reducer$real_time) {
     return(reducer$reduce_array(
       stacked_to_counterfactual_array(
@@ -198,15 +211,22 @@ profile_rows_from_stacked_sops <- function(sops_array, setup, reducer, args) {
       setup = setup
     ))
   }
-  # Interpolation needs each row's starting state only; the other profile
-  # columns would be copied into every interpolated row.
+  # Interpolation needs each row's starting state only; when any starting state
+  # is missing, keep all profile columns so `empirical_baseline_anchor()` can
+  # read `id_var` or `start_formula` covariates.
   slim_setup <- setup
-  slim_setup$newdata_pred <- setup$newdata_pred[,
-    intersect(setup$settings$p_var, names(setup$newdata_pred)),
-    drop = FALSE
-  ]
+  p_var <- setup$settings$p_var
+  has_miss_start <- !is.null(p_var) &&
+    p_var %in% names(setup$newdata_pred) &&
+    anyNA(setup$newdata_pred[[p_var]])
+  if (!has_miss_start) {
+    slim_setup$newdata_pred <- setup$newdata_pred[,
+      intersect(p_var, names(setup$newdata_pred)),
+      drop = FALSE
+    ]
+  }
   tidy <- profile_tidy_reducer(
-    time_benefit_sops_from_array(sops_array, slim_setup),
+    time_benefit_sops_from_array(sops_array, slim_setup, model = model),
     setup = setup,
     reducer = reducer,
     time_map = args$time_map,
@@ -234,12 +254,23 @@ stacked_to_counterfactual_array <- function(sops_array, n_cf, n_each) {
 # Draws are reduced without their row labels, so first check that reducing
 # the fitted model's predictions reproduces the stored estimates.
 check_comparison_replay <- function(object, setup, reduce_draw, model) {
-  replayed <- reduce_draw(predict_markov_sops(
+  start_context <- markov_start_prediction_context(
     model = model,
-    newdata = setup$newdata_pred,
-    times = setup$times,
-    settings = setup$settings
-  ))
+    newdata_pred = setup$newdata_pred,
+    settings = setup$settings,
+    newdata_supplied = setup$newdata_supplied,
+    base_newdata = setup$newdata_orig %||% setup$baseline_data
+  )
+  replayed <- reduce_draw(
+    predict_markov_sops(
+      model = model,
+      newdata = setup$newdata_pred,
+      times = setup$times,
+      settings = setup$settings,
+      .start_context = start_context
+    ),
+    model = model
+  )
   stored <- object$estimate
   # Each draw goes through the same reducer, which drops row labels, so check
   # that a replay at the fitted coefficients rebuilds the stored rows in order.
@@ -262,6 +293,22 @@ check_comparison_replay <- function(object, setup, reduce_draw, model) {
 
 # Returns a function from a coefficient vector to the stacked SOP array.
 comparison_coefficient_predictor <- function(model, setup) {
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = setup$newdata_pred,
+    settings = setup$settings,
+    newdata_supplied = setup$newdata_supplied,
+    base_newdata = setup$newdata_orig %||% setup$baseline_data
+  )
+  plan_newdata <- if (!is.null(start_context)) {
+    markov_expand_start_rows(
+      setup$newdata_pred,
+      start_context,
+      setup$settings$p_var
+    )
+  } else {
+    setup$newdata_pred
+  }
   model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
   if (
     inherits(model_plan, c("mostr_fit", "vglm", "orm")) &&
@@ -271,7 +318,7 @@ comparison_coefficient_predictor <- function(model, setup) {
     plan <- tryCatch(
       compile_sop_execution_plan(
         model = model_plan,
-        newdata = setup$newdata_pred,
+        newdata = plan_newdata,
         times = setup$times,
         settings = setup$settings
       ),
@@ -282,10 +329,20 @@ comparison_coefficient_predictor <- function(model, setup) {
     )
     if (!is.null(plan)) {
       return(function(beta) {
-        run_sop_execution_plan(
+        raw <- run_sop_execution_plan(
           plan,
           get_effective_coefs(model_plan, beta = beta)
         )
+        if (!is.null(start_context)) {
+          markov_collapse_start_sops(
+            raw,
+            model = model,
+            context = start_context,
+            theta = beta
+          )
+        } else {
+          raw
+        }
       })
     }
   }
@@ -294,7 +351,8 @@ comparison_coefficient_predictor <- function(model, setup) {
       model = set_coef(model, beta),
       newdata = setup$newdata_pred,
       times = setup$times,
-      settings = setup$settings
+      settings = setup$settings,
+      .start_context = start_context
     )
   }
 }
@@ -327,6 +385,10 @@ comparison_simulation_draws <- function(
   }
 
   predict_array <- comparison_coefficient_predictor(model, setup)
+  p_var <- setup$settings$p_var
+  has_miss_start <- !is.null(p_var) &&
+    p_var %in% names(setup$newdata_pred) &&
+    anyNA(setup$newdata_pred[[p_var]])
 
   analysis_fn <- function(i) {
     sops_array <- tryCatch(
@@ -346,7 +408,8 @@ comparison_simulation_draws <- function(
     if (is.null(sops_array)) {
       return(NULL)
     }
-    reduce_draw(sops_array)
+    model_i <- if (has_miss_start) set_coef(model, beta_draws[i, ]) else model
+    reduce_draw(sops_array, model = model_i)
   }
   results <- apply_sop_simulation_draws(
     n_draws = nrow(beta_draws),
@@ -444,16 +507,25 @@ comparison_fwb_draws <- function(
       )
       return(NULL)
     }
+    boot_settings <- markov_settings_update(
+      setup$settings,
+      y_levels = state_factor(boot_result$ylevels),
+      absorb = boot_result$absorb
+    )
+    start_context <- markov_start_prediction_context(
+      model = boot_result$model,
+      newdata_pred = setup$newdata_pred,
+      settings = boot_settings,
+      newdata_supplied = setup$newdata_supplied,
+      base_newdata = setup$newdata_orig %||% setup$baseline_data
+    )
     sops_array <- tryCatch(
       predict_markov_sops(
         model = boot_result$model,
         newdata = setup$newdata_pred,
         times = setup$times,
-        settings = markov_settings_update(
-          setup$settings,
-          y_levels = state_factor(boot_result$ylevels),
-          absorb = boot_result$absorb
-        )
+        settings = boot_settings,
+        .start_context = start_context
       ),
       error = function(e) {
         rethrow_crossed_thresholds(e)
@@ -465,7 +537,7 @@ comparison_fwb_draws <- function(
       return(NULL)
     }
     list(
-      estimate = reduce_draw(sops_array),
+      estimate = reduce_draw(sops_array, model = boot_result$model),
       weight = if (!is.null(weight_col)) {
         fwb_baseline_weights(
           fwb_weights,

@@ -23,6 +23,9 @@ mostr_can_fast_bootstrap <- function(model) {
   if (!isTRUE(getOption("mostr.fast_bootstrap", TRUE))) {
     return(FALSE)
   }
+  if (markov_is_path_fit(model) || !is.null(markov_start_states_info(model))) {
+    return(FALSE)
+  }
   inherits(model, "mostr_fit") &&
     !mostr_is_nonpo_fit(model) &&
     identical(model$family, "logistic") &&
@@ -36,6 +39,9 @@ mostr_can_fast_nonpo_bootstrap <- function(model) {
     return(FALSE)
   }
   if (!isTRUE(getOption("mostr.fast_bootstrap", TRUE))) {
+    return(FALSE)
+  }
+  if (markov_is_path_fit(model) || !is.null(markov_start_states_info(model))) {
     return(FALSE)
   }
   mostr_is_nonpo_fit(model) &&

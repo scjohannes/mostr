@@ -293,7 +293,8 @@ state_distribution_anchor <- function(
   baseline_time,
   baseline,
   p_var,
-  weights = NULL
+  weights = NULL,
+  model = NULL
 ) {
   weights <- validate_sops_weights(weights, nrow(baseline))
   n_out <- max(1L, nrow(combos)) * length(states)
@@ -337,12 +338,40 @@ state_distribution_anchor <- function(
       if (!is.finite(weight_total) || weight_total <= 0) {
         mostr_abort("Baseline-anchor weights must have a positive finite sum.")
       }
-      vapply(
-        seq_along(states),
-        function(state) sum(weights_i[state_idx == state], na.rm = TRUE),
-        numeric(1)
-      ) /
-        weight_total
+      miss_start <- is.na(baseline_i[[p_var]])
+      anchor_model <- model %||% attr(x, "model")
+      if (any(miss_start) && !is.null(anchor_model)) {
+        settings_x <- markov_result_settings(x)
+        newdata_supplied_x <- isTRUE(attr(x, "newdata_supplied"))
+        w_miss <- if (
+          !newdata_supplied_x &&
+            !is.null(settings_x$id_var) &&
+            settings_x$id_var %in% names(baseline_i)
+        ) {
+          markov_start_updated_weights(
+            anchor_model,
+            as.character(baseline_i[[settings_x$id_var]][miss_start])
+          )
+        } else {
+          markov_start_prior_weights(anchor_model, baseline_i[miss_start, , drop = FALSE])
+        }
+        p0 <- matrix(0, nrow = nrow(baseline_i), ncol = length(states))
+        known_pos <- which(!miss_start & !is.na(state_idx))
+        if (length(known_pos)) {
+          p0[cbind(known_pos, state_idx[known_pos])] <- 1
+        }
+        col_match <- match(colnames(w_miss), states)
+        valid_col <- !is.na(col_match)
+        p0[which(miss_start), col_match[valid_col]] <- w_miss[, valid_col, drop = FALSE]
+        as.numeric(crossprod(p0, weights_i)) / weight_total
+      } else {
+        vapply(
+          seq_along(states),
+          function(state) sum(weights_i[state_idx == state], na.rm = TRUE),
+          numeric(1)
+        ) /
+          weight_total
+      }
     }
     rows <- row:(row + length(states) - 1L)
 
@@ -381,7 +410,8 @@ empirical_baseline_anchor_from_data <- function(
   baseline,
   baseline_time,
   weights = NULL,
-  states = NULL
+  states = NULL,
+  model = NULL
 ) {
   p_var <- markov_result_settings(x)$p_var
   if (!p_var %in% names(baseline)) {
@@ -415,7 +445,8 @@ empirical_baseline_anchor_from_data <- function(
     baseline_time = baseline_time,
     baseline = baseline,
     p_var = p_var,
-    weights = weights
+    weights = weights,
+    model = model
   )
 }
 
@@ -467,6 +498,37 @@ empirical_baseline_anchor <- function(x, baseline_time, states = NULL) {
   anchor$estimate <- as.numeric(
     as.character(anchor$state) == as.character(anchor[[p_var]])
   )
+  miss_start <- is.na(anchor[[p_var]])
+  if (any(miss_start)) {
+    anchor_model <- attr(x, "model")
+    if (
+      !is.null(anchor_model) &&
+        !is.null(markov_start_states_info(anchor_model))
+    ) {
+      settings_x <- markov_result_settings(x)
+      newdata_supplied_x <- isTRUE(attr(x, "newdata_supplied"))
+      miss_rows <- anchor[miss_start, , drop = FALSE]
+      w_miss <- if (
+        !newdata_supplied_x &&
+          !is.null(settings_x$id_var) &&
+          settings_x$id_var %in% names(miss_rows)
+      ) {
+        markov_start_updated_weights(
+          anchor_model,
+          as.character(miss_rows[[settings_x$id_var]])
+        )
+      } else {
+        markov_start_prior_weights(anchor_model, miss_rows)
+      }
+      st_idx <- match(as.character(miss_rows$state), colnames(w_miss))
+      est <- rep(0, nrow(miss_rows))
+      ok <- !is.na(st_idx)
+      if (any(ok)) {
+        est[ok] <- w_miss[cbind(which(ok), st_idx[ok])]
+      }
+      anchor$estimate[miss_start] <- est
+    }
+  }
   if ("conf.low" %in% names(anchor)) {
     anchor$conf.low <- anchor$estimate
   }

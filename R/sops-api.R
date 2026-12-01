@@ -301,6 +301,7 @@ sops_impl <- function(
   conf_level = 0.95,
   return_draws = FALSE,
   .re_mode = NULL,
+  .start_context = NULL,
   ...
 ) {
   variables <- resolve_prediction_variables(
@@ -360,8 +361,18 @@ sops_impl <- function(
   # once for the estimates, every replay, and the draws.
   newdata <- drop_markov_internal_columns(newdata)
   newdata <- ensure_markov_rowid(newdata)
+  base_newdata <- newdata
   if (length(variables) > 0L) {
     newdata <- stack_prediction_profiles(newdata, variables)
+  }
+  if (is.null(.start_context)) {
+    .start_context <- markov_start_prediction_context(
+      model = model,
+      newdata_pred = newdata,
+      settings = settings,
+      newdata_supplied = newdata_supplied,
+      base_newdata = base_newdata
+    )
   }
 
   if (is.null(settings$y_levels)) {
@@ -413,7 +424,8 @@ sops_impl <- function(
     model = model,
     newdata = newdata,
     times = times,
-    settings = settings
+    settings = settings,
+    .start_context = .start_context
   )
 
   # --- 3. Tidy the Output ---
@@ -964,6 +976,7 @@ avg_sops_impl <- function(
   conf_level = 0.95,
   return_draws = FALSE,
   .re_mode = NULL,
+  .start_context = NULL,
   ...
 ) {
   var_list <- resolve_prediction_variables(
@@ -1101,6 +1114,13 @@ avg_sops_impl <- function(
     default = "unique"
   )
   resolved_times <- time_res$times
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = newdata_expanded,
+    settings = settings,
+    newdata_supplied = newdata_supplied,
+    base_newdata = baseline_data
+  )
   result <- if (length(list(...)) == 0L) {
     avg_sops_point_factorized(
       model = model,
@@ -1110,7 +1130,8 @@ avg_sops_impl <- function(
       variables = var_list,
       by = by,
       times = resolved_times,
-      settings = settings
+      settings = settings,
+      start_context = start_context
     )
   } else {
     NULL
@@ -1121,6 +1142,7 @@ avg_sops_impl <- function(
       newdata = newdata_expanded,
       times = resolved_times,
       settings = settings,
+      .start_context = start_context,
       ...
     )
     result <- marginalize_sops_array(

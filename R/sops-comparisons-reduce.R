@@ -482,6 +482,13 @@ avg_comparison_time_benefit_point <- function(
   time_unit,
   ...
 ) {
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = setup$newdata_pred,
+    settings = setup$settings,
+    newdata_supplied = setup$newdata_supplied,
+    base_newdata = setup$baseline_data
+  )
   if (!is_bayesian_markov_model(model) && length(list(...)) == 0L) {
     fast_tb <- avg_time_benefit_point_factorized(
       model = model,
@@ -490,7 +497,8 @@ avg_comparison_time_benefit_point <- function(
       time_map = time_map,
       baseline_time = baseline_time,
       target_times = target_times,
-      time_unit = time_unit
+      time_unit = time_unit,
+      start_context = start_context
     )
     if (!is.null(fast_tb)) {
       return(fast_tb)
@@ -508,8 +516,10 @@ avg_comparison_time_benefit_point <- function(
     posterior_summary = posterior_summary,
     conf_level = conf_level,
     return_draws = is_bayesian_markov_model(model) || isTRUE(return_draws),
+    .start_context = start_context,
     ...
   )
+  attr(ind, "newdata_supplied") <- setup$newdata_supplied
 
   # Each profile's time benefit, as in `comparisons()`, then the average over
   # the profiles.

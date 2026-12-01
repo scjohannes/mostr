@@ -1984,10 +1984,14 @@ compile_sop_nonpo_plan <- function(
   times,
   settings,
   profile_counts = rep.int(1L, nrow(newdata_u)),
-  rows_prepared = FALSE
+  rows_prepared = FALSE,
+  mix_spec = NULL
 ) {
   if (!(mostr_is_nonpo_fit(model) || inherits(model, "bmostr_fit")) || !is.null(settings$p2_var)) {
     return(NULL)
+  }
+  if (!is.null(mix_spec)) {
+    newdata_u <- mix_spec$newdata_u_safe
   }
   if (!isTRUE(rows_prepared)) {
     newdata_u <- prepare_prediction_rows(model, newdata_u, settings)
@@ -2028,6 +2032,31 @@ compile_sop_nonpo_plan <- function(
   )
   des1 <- mostr_nonpo_eval_design(model, d1)
 
+  # Optional zero-expansion t = 0 mix design for missing-start profiles.
+  miss_u_idx <- integer()
+  X_loc_init_mix <- matrix(numeric(0), nrow = 0L, ncol = 0L)
+  Z_npo_init_mix <- matrix(numeric(0), nrow = 0L, ncol = 0L)
+  start_state_idx <- integer()
+  if (!is.null(mix_spec)) {
+    mix_rows <- if (isTRUE(rows_prepared)) {
+      mix_spec$mix_rows_base
+    } else {
+      prepare_prediction_rows(model, mix_spec$mix_rows_base, settings)
+    }
+    d1_mix <- assign_sop_visit(
+      mix_rows,
+      settings = settings,
+      times = resolved_times,
+      index = 1L,
+      time_info = time_info
+    )
+    des1_mix <- mostr_nonpo_eval_design(model, d1_mix)
+    miss_u_idx <- as.integer(mix_spec$miss_u_idx)
+    X_loc_init_mix <- des1_mix$X_loc
+    Z_npo_init_mix <- des1_mix$Z_npo
+    start_state_idx <- as.integer(mix_spec$start_state_idx)
+  }
+
   # Visits 2..T (`O * U` rows per visit, origin outer, profile inner).
   X_loc_trans <- vector("list", max(0L, T_len - 1L))
   Z_npo_trans <- vector("list", max(0L, T_len - 1L))
@@ -2059,6 +2088,10 @@ compile_sop_nonpo_plan <- function(
     Z_npo_init = des1$Z_npo,
     X_loc_trans = X_loc_trans,
     Z_npo_trans = Z_npo_trans,
+    miss_u_idx = miss_u_idx,
+    X_loc_init_mix = X_loc_init_mix,
+    Z_npo_init_mix = Z_npo_init_mix,
+    start_state_idx = start_state_idx,
     term_z_start = spec$term_z_start,
     term_z_len = spec$term_z_len,
     term_B_list = spec$term_B_list,
@@ -2087,11 +2120,11 @@ run_sop_nonpo_batch <- function(
   n_cf = 0L,
   tb_rt = list(),
   skip_draws = rep(FALSE, ncol(theta_draws)),
-  miss_u_idx = integer(),
-  X_loc_init_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
-  Z_npo_init_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  miss_u_idx = plan$miss_u_idx %||% integer(),
+  X_loc_init_mix = plan$X_loc_init_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
+  Z_npo_init_mix = plan$Z_npo_init_mix %||% matrix(numeric(0), nrow = 0L, ncol = 0L),
   p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
-  start_state_idx = integer(),
+  start_state_idx = plan$start_state_idx %||% integer(),
   n_threads = 1L
 ) {
   if (!is.matrix(theta_draws)) {

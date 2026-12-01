@@ -111,6 +111,8 @@ predict_markov_sops <- function(
   ...
 ) {
   dots <- list(...)
+  start_context <- dots$.start_context
+  dots$.start_context <- NULL
   if (inherits(model, "bmostr_fit")) {
     draw_indices <- dots$.draw_indices %||%
       select_posterior_draws(model, n_draws, seed)
@@ -127,22 +129,54 @@ predict_markov_sops <- function(
       cond_vars = dots$.cond_vars %||% character(0)
     ))
   }
+  if (is.null(start_context)) {
+    start_context <- markov_start_prediction_context(
+      model = model,
+      newdata_pred = newdata,
+      settings = settings,
+      newdata_supplied = TRUE
+    )
+  }
   # The public SOP functions already refused absorbing starts among the user's
   # profiles; this also covers direct calls and `variables` that set the
   # previous state.
   stop_absorbing_start(newdata, settings, source = "rows")
   newdata <- prepare_prediction_rows(model, newdata, settings)
   run_r_engine <- function() {
-    soprob_markov_r_engine(
-      model = model,
-      newdata = newdata,
-      times = times,
-      settings = settings,
-      include_re = include_re,
-      n_draws = n_draws,
-      seed = seed,
-      ...
+    r_newdata <- if (!is.null(start_context)) {
+      prepare_prediction_rows(
+        model,
+        markov_expand_start_rows(newdata, start_context, settings$p_var),
+        settings
+      )
+    } else {
+      newdata
+    }
+    arr <- do.call(
+      soprob_markov_r_engine,
+      c(
+        list(
+          model = model,
+          newdata = r_newdata,
+          times = times,
+          settings = settings,
+          include_re = include_re,
+          n_draws = n_draws,
+          seed = seed
+        ),
+        dots
+      )
     )
+    if (!is.null(start_context)) {
+      markov_collapse_start_sops(
+        arr = arr,
+        model = model,
+        context = start_context,
+        theta = get_coef(model)
+      )
+    } else {
+      arr
+    }
   }
   model_fast <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
   vglm_fast <- inherits(model_fast, "vglm") &&
@@ -173,17 +207,37 @@ predict_markov_sops <- function(
     if (!use_fast_path || !is.null(settings$p2_var) || length(dots) > 0L) {
       return(run_r_engine())
     }
-    dedup <- deduplicate_sop_profiles(model_fast, newdata, settings)
+    dedup <- deduplicate_sop_profiles(
+      model_fast,
+      newdata,
+      settings,
+      start_context = start_context
+    )
     has_dedup <- !is.null(dedup) && dedup$n_unique < nrow(newdata)
     newdata_u <- if (has_dedup) newdata[dedup$first_idx, , drop = FALSE] else newdata
     prof_counts <- if (has_dedup) dedup$counts else rep.int(1L, nrow(newdata_u))
+    orig_row_idx <- if (has_dedup) dedup$first_idx else seq_len(nrow(newdata_u))
+    mix_spec <- markov_prepare_mixed_start_u(
+      model = model,
+      newdata_u = newdata_u,
+      settings = settings,
+      start_context = start_context,
+      orig_row_idx = orig_row_idx
+    )
+    p0_weights <- markov_resolve_mixed_p0_weights(
+      model = model,
+      mix_spec = mix_spec,
+      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      n_threads = 1L
+    )
     plan_npo <- compile_sop_nonpo_plan(
       model = model_fast,
       newdata_u = newdata_u,
       times = times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
     if (is.null(plan_npo)) {
       return(run_r_engine())
@@ -192,6 +246,7 @@ predict_markov_sops <- function(
       plan = plan_npo,
       theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
       output_mode = 1L,
+      p0_weights = p0_weights,
       n_threads = 1L
     )
     if (any(res$error_code != 0L)) {
@@ -213,15 +268,34 @@ predict_markov_sops <- function(
   validate_fast_previous_state_support(model_fast, settings)
   use_fast_path <- mostr_use_fast_path()
   dedup <- if (use_fast_path) {
-    deduplicate_sop_profiles(model_fast, newdata, settings)
+    deduplicate_sop_profiles(
+      model_fast,
+      newdata,
+      settings,
+      start_context = start_context
+    )
   } else {
     NULL
   }
   has_dedup <- !is.null(dedup) && dedup$n_unique < nrow(newdata)
   newdata_u <- if (has_dedup) newdata[dedup$first_idx, , drop = FALSE] else newdata
   prof_counts <- if (has_dedup) dedup$counts else rep.int(1L, nrow(newdata_u))
+  orig_row_idx <- if (has_dedup) dedup$first_idx else seq_len(nrow(newdata_u))
 
   if (use_fast_path) {
+    mix_spec <- markov_prepare_mixed_start_u(
+      model = model,
+      newdata_u = newdata_u,
+      settings = settings,
+      start_context = start_context,
+      orig_row_idx = orig_row_idx
+    )
+    p0_weights <- markov_resolve_mixed_p0_weights(
+      model = model,
+      mix_spec = mix_spec,
+      theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+      n_threads = 1L
+    )
     max_plan_bytes <- execution_plan_max_bytes()
     fact_plan <- compile_sop_factorized_plan(
       model = model_fast,
@@ -229,7 +303,8 @@ predict_markov_sops <- function(
       times = times,
       settings = settings,
       profile_counts = prof_counts,
-      rows_prepared = TRUE
+      rows_prepared = TRUE,
+      mix_spec = mix_spec
     )
     if (!is.null(fact_plan)) {
       fact_bytes <- (length(fact_plan$X_init_po) +
@@ -252,7 +327,8 @@ predict_markov_sops <- function(
       vals <- run_sop_factorized_point(
         fact_plan,
         get_effective_coefs(model_fast),
-        output_mode = 1L
+        output_mode = 1L,
+        p0_weights = p0_weights
       )
       out_u <- array(
         as.double(vals),
@@ -270,6 +346,43 @@ predict_markov_sops <- function(
 
   # General stacked fallback (second-order p2_var, strata, 3-way interactions,
   # or when `options(mostr.fast_path = FALSE)` selects the reference path).
+  if (!is.null(start_context)) {
+    exp_data <- prepare_prediction_rows(
+      model,
+      markov_expand_start_rows(newdata, start_context, settings$p_var),
+      settings
+    )
+    fallback_condition <- NULL
+    plan <- tryCatch(
+      compile_sop_execution_plan(
+        model = model_fast,
+        newdata = exp_data,
+        times = times,
+        settings = settings,
+        rows_prepared = TRUE
+      ),
+      mostr_execution_plan_too_large = function(e) {
+        fallback_condition <<- e
+        NULL
+      }
+    )
+    if (is.null(plan)) {
+      notify_sop_r_engine_fallback(conditionMessage(fallback_condition))
+      return(run_r_engine())
+    }
+    out <- run_sop_execution_plan(plan, get_effective_coefs(model_fast))
+    dimnames(out) <- list(
+      NULL,
+      plan$times,
+      as_state_labels(settings$y_levels)
+    )
+    return(markov_collapse_start_sops(
+      arr = out,
+      model = model,
+      context = start_context,
+      theta = get_coef(model)
+    ))
+  }
   use_dedup_stacked <- use_fast_path && has_dedup && (mostr_fast || orm_fast)
   plan_data <- if (use_dedup_stacked) newdata_u else newdata
   fallback_condition <- NULL
@@ -437,6 +550,9 @@ stop_missing_predictors <- function(
   used <- markov_model_variables(model)
   if (is.null(used) || !is.data.frame(data) || nrow(data) == 0L) {
     return(invisible(NULL))
+  }
+  if (!is.null(markov_start_states_info(model))) {
+    set_columns <- c(set_columns, settings$p_var)
   }
   columns <- setdiff(
     intersect(used, names(data)),

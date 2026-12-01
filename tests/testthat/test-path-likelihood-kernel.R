@@ -373,6 +373,7 @@ test_that("cpp_path_loglik is bit-exact across 1T vs 4T OpenMP", {
 # 2. cpp_mostr_path_fit() vs stats::optim() on plain-R oracle
 # -----------------------------------------------------------------------------
 test_that("cpp_mostr_path_fit matches stats::optim on plain-R oracle (unpenalized, penalized, n_obs = 0)", {
+  skip_on_cran() # Slow stats::optim() oracle comparison (> 0.3s); fast kernel checks run on CRAN.
   fx <- make_kernel_fixture(n_obs = 10L, m_stretch = 4L, additive = FALSE, max_len = 2L)
   th0 <- c(1.0, 0.0, -1.0, 0.0, 0.0, 0.0)
 
@@ -488,6 +489,7 @@ test_that("cpp_mostr_path_fit matches stats::optim on plain-R oracle (unpenalize
 #    Both s()-only (q_tot == 0) AND general non_po (q_tot > 0), including n_obs == 0
 # -----------------------------------------------------------------------------
 test_that("cpp_mostr_nonpo_path_eval matches plain-R oracle (s()-only and general non_po, n_obs >= 0)", {
+  skip_on_cran() # Slow finite-difference oracle (> 0.3s); fast kernel checks run on CRAN.
   kmid <- 2L
   B1 <- matrix(c(1, 0, 0, 1), nrow = 2L, ncol = 2L)
   B2 <- matrix(c(1, -1), nrow = 2L, ncol = 1L)
@@ -600,6 +602,7 @@ test_that("cpp_mostr_nonpo_path_eval matches plain-R oracle (s()-only and genera
 })
 
 test_that("cpp_mostr_nonpo_path_eval is bit-exact 1T == 4T and REML fit matches oracle optim", {
+  skip_on_cran() # Slow REML + stats::optim() oracle (> 0.3s); fast kernel checks run on CRAN.
   # 1T == 4T bit-exactness with m = 80 stretches (>= 64 -> 4 chunks)
   fx_big <- make_kernel_fixture(n_obs = 600L, m_stretch = 80L, additive = FALSE)
   kmid <- 2L

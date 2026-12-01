@@ -288,6 +288,12 @@ markov_model_data <- function(model) {
 # state never occurs there: a patient in it has no further transition, so the
 # model has no linear predictor for it as a previous state.
 markov_fitted_previous_states <- function(model, p_var) {
+  # A fit with unobserved states has seen more previous states than its
+  # stored fully-observed rows show (`markov_path_support()`).
+  support <- markov_path_fit_info(model)$support
+  if (!is.null(support)) {
+    return(support$previous_states)
+  }
   model_data <- markov_model_data(model)
   if (is.null(model_data) || !p_var %in% names(model_data)) {
     return(NULL)
@@ -416,7 +422,19 @@ markov_validate_starting_profiles <- function(
       "."
     )
   }
-  incomplete <- !stats::complete.cases(profiles[, required, drop = FALSE])
+  # When the fit was given `start_states`, a stored starting profile may have
+  # a missing previous state (`p_var`); predictions mix over `start_states`
+  # using weights updated by its follow-up record.
+  allow_missing_start <- !is.null(markov_start_states_info(model))
+  start_p_var <- if (allow_missing_start) {
+    markov_model_settings(model)$p_var
+  }
+  complete_required <- if (!is.null(start_p_var)) {
+    setdiff(required, start_p_var)
+  } else {
+    required
+  }
+  incomplete <- !stats::complete.cases(profiles[, complete_required, drop = FALSE])
   if (any(incomplete)) {
     mostr_abort(
       "Fitted patient(s) have incomplete starting-profile predictors: ",
@@ -431,12 +449,22 @@ markov_validate_starting_profiles <- function(
     metadata$predictor_variables %||% character(),
     names(profiles)[vapply(profiles, is.factor, logical(1))]
   )
+  path_support <- markov_path_fit_info(model)$support$factors
   for (variable in factor_predictors) {
-    if (is.null(fitting_data) || !variable %in% names(fitting_data)) {
+    supported <- if (variable %in% names(path_support)) {
+      path_support[[variable]]
+    } else if (!is.null(fitting_data) && variable %in% names(fitting_data)) {
+      unique(as.character(fitting_data[[variable]]))
+    }
+    if (is.null(supported)) {
       next
     }
-    supported <- unique(as.character(fitting_data[[variable]]))
-    unsupported <- !as.character(profiles[[variable]]) %in% supported
+    vals <- profiles[[variable]]
+    unsupported <- if (identical(variable, start_p_var)) {
+      !is.na(vals) & !as.character(vals) %in% supported
+    } else {
+      !as.character(vals) %in% supported
+    }
     if (any(unsupported)) {
       mostr_abort(
         "Fitted patient(s) have unsupported factor value(s) for starting ",
@@ -568,7 +596,8 @@ markov_prepare_stored_data <- function(
   id_var,
   time_var,
   first_followup_time,
-  starting_profiles = TRUE
+  starting_profiles = TRUE,
+  fitted_ids = NULL
 ) {
   source <- markov_subset_source_data(data, subset)
   refit_data <- source$data
@@ -584,27 +613,28 @@ markov_prepare_stored_data <- function(
     first_followup_time
   )
 
-  fit_id_col <- fit_data[[id_var]]
   refit_id_col <- refit_data[[id_var]]
-  fitted_raw_ids <- unique(fit_id_col)
-  fitted_ids <- as.character(fitted_raw_ids)
-  if (anyNA(fitted_ids) || any(fitted_ids == "")) {
-    mostr_abort("Fitted patient IDs must be non-missing and non-empty.")
-  }
-  # The fitted cohort is the patients with at least one row in the fit. A
-  # patient whose every row the engine dropped (a model variable is missing on
-  # each) is left out of the stored data as well, so that bootstrap resamples,
-  # and the cohort each draw standardises over, hold the same patients as the
-  # point estimate. Bootstrap refits are unchanged: the engine dropped these
-  # rows anyway. Patients excluded by `subset` were removed above and are not
-  # counted as dropped.
-  if (
-    (is.numeric(fit_id_col) && is.numeric(refit_id_col)) ||
-      (is.character(fit_id_col) && is.character(refit_id_col))
-  ) {
-    in_fit <- refit_id_col %in% fitted_raw_ids
-  } else {
+  if (!is.null(fitted_ids)) {
+    fitted_ids <- unique(as.character(fitted_ids))
+    if (anyNA(fitted_ids) || any(fitted_ids == "")) {
+      mostr_abort("Fitted patient IDs must be non-missing and non-empty.")
+    }
     in_fit <- as.character(refit_id_col) %in% fitted_ids
+  } else {
+    fit_id_col <- fit_data[[id_var]]
+    fitted_raw_ids <- unique(fit_id_col)
+    fitted_ids <- as.character(fitted_raw_ids)
+    if (anyNA(fitted_ids) || any(fitted_ids == "")) {
+      mostr_abort("Fitted patient IDs must be non-missing and non-empty.")
+    }
+    if (
+      (is.numeric(fit_id_col) && is.numeric(refit_id_col)) ||
+        (is.character(fit_id_col) && is.character(refit_id_col))
+    ) {
+      in_fit <- refit_id_col %in% fitted_raw_ids
+    } else {
+      in_fit <- as.character(refit_id_col) %in% fitted_ids
+    }
   }
   if (all(in_fit)) {
     dropped_ids <- character()

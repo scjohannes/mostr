@@ -264,6 +264,13 @@ comparisons <- function(
 
   # Posterior comparisons are summarized from paired draws, so Bayesian SOP
   # draws are always needed here.
+  start_context <- markov_start_prediction_context(
+    model = model,
+    newdata_pred = setup$newdata_pred,
+    settings = setup$settings,
+    newdata_supplied = setup$newdata_supplied,
+    base_newdata = setup$baseline_data
+  )
   ind <- muffle_skipped_sop_visits(do.call(
     sops_impl,
     c(
@@ -278,11 +285,13 @@ comparisons <- function(
         seed = seed,
         posterior_summary = posterior_summary,
         conf_level = conf_level,
-        return_draws = is_bayesian_markov_model(model)
+        return_draws = is_bayesian_markov_model(model),
+        .start_context = start_context
       ),
       extra_args
     )
   ))
+  attr(ind, "newdata_supplied") <- setup$newdata_supplied
   setup <- copy_sops_attrs_to_setup(setup, ind)
   if (estimand != "time_benefit") {
     state_sets <- normalize_comparison_state_sets(
