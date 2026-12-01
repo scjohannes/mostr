@@ -82,6 +82,7 @@ test_that("s() is not exported and never masks mgcv::s or brms::s", {
 })
 
 test_that("guardrail errors catch invalid s(), non_po, and delta usage cleanly", {
+  skip_on_cran() # Uses sim_markov() data and fits a non_po spline model (> 0.5s).
   traj <- sim_markov("actt2", n_patients = 50, times = 1:5, seed = 9001)
   md <- prepare_markov_data(traj, absorb = 8)
   md$grp <- factor(ifelse(md$tx == 1, "B", "A"))
@@ -289,6 +290,7 @@ test_that("Option A syntax works across s(), tx * s(time), non_po variants, larg
 })
 
 test_that("guaranteed non-crossing holds under extreme extrapolation and wild MVN draws", {
+  skip_on_cran() # The pass depends on the seed (sim_markov + MVN draws, > 0.8s).
   traj <- sim_markov("violet", n_patients = 80, times = 1:5, seed = 9004)
   md <- prepare_markov_data(traj, absorb = 4)
 

@@ -112,73 +112,39 @@ make_bmostr_missing_det_data <- function(
 # =============================================================================
 
 test_that("default_priors() and bmostr_resolve_priors() support start_states and start_formula", {
-  dat <- make_bmostr_missing_det_data(with_ocens = TRUE, with_missing_start = TRUE)
+  dat <- make_bmostr_missing_det_data(n_pat = 12L, with_ocens = TRUE, with_missing_start = TRUE)
 
-  # 1. start_formula = ~ 1
-  dp1 <- default_priors(
-    ordered(y) ~ yprev + s(time, k = 4) + tx + (1 | center),
-    data = dat,
-    non_po = ~ tx,
-    start_states = c("1", "2", "3"),
-    start_formula = ~ 1
-  )
-  expect_s3_class(dp1, "mostr_priors")
-  expect_true("intercept_start" %in% dp1$class)
-  expect_false("b_start" %in% dp1$class)
-  expect_false("sds_start" %in% dp1$class)
-  expect_equal(
-    attr(dp1, "dirichlet_conc_start_exact"),
-    bmostr_default_dirichlet_conc(3L),
-    tolerance = 1e-15
-  )
-
-  # 2. start_formula = ~ x + site
+  # 1. start_formula = ~ x + site (parametric, zero mgcv overhead on CRAN)
   dp2 <- default_priors(
     Ocens(lo, hi) ~ yprev + time + tx,
     data = dat,
     start_states = c("1", "2", "3"),
     start_formula = ~ x + site
   )
+  expect_s3_class(dp2, "mostr_priors")
   expect_true(all(c("intercept_start", "b_start") %in% dp2$class))
+  expect_false("sds_start" %in% dp2$class)
+  expect_equal(
+    attr(dp2, "dirichlet_conc_start_exact"),
+    bmostr_default_dirichlet_conc(3L),
+    tolerance = 1e-15
+  )
   expect_equal(dp2$coef[dp2$class == "b_start"], c("x", "siteS2"))
   expect_true(all(dp2$prior[dp2$class == "b_start"] == "normal(0, 2.5)"))
 
-  # 3. start_formula = ~ s(x, k = 4) + site
-  dp3 <- default_priors(
-    Ocens(lo, hi) ~ yprev + time + tx,
-    data = dat,
-    start_states = c("1", "2", "3"),
-    start_formula = ~ s(x, k = 4) + site
-  )
-  expect_true(all(c("intercept_start", "b_start", "sds_start") %in% dp3$class))
-  expect_equal(dp3$coef[dp3$class == "sds_start"], "s(x, k = 4)")
-  expect_equal(dp3$prior[dp3$class == "sds_start"], "exponential(1)")
-
-  # 4. Sparse N_obs == 0 data works in default_priors()
-  dat_sp <- make_bmostr_missing_det_data(sparse_n_obs_zero = TRUE, with_missing_start = TRUE)
-  dp_sp <- default_priors(
-    ordered(y) ~ yprev + time + tx,
-    data = dat_sp,
-    start_states = c("1", "2", "3"),
-    start_formula = ~ x
-  )
-  expect_true(all(c("intercept", "b_yprev", "b", "intercept_start", "b_start") %in% dp_sp$class))
-
-  # 5. Per-variable overrides & validation via bmostr_resolve_priors()
+  # 2. Per-variable overrides & validation via bmostr_resolve_priors()
   res <- bmostr_resolve_priors(
     user_prior = list(
       intercept_start = "dirichlet(1)",
-      b_start = c(`s(x, k = 4).lin` = "normal(0, 1)", default = "normal(0, 3)"),
-      sds_start = "half_normal(0, 0.5)"
+      b_start = c(x = "normal(0, 1)", default = "normal(0, 3)")
     ),
-    defaults = dp3
+    defaults = dp2
   )
   expect_equal(res$table$prior[res$table$class == "intercept_start"], "dirichlet(1)")
-  expect_equal(res$table$prior[res$table$class == "b_start" & res$table$coef == "s(x, k = 4).lin"], "normal(0, 1)")
+  expect_equal(res$table$prior[res$table$class == "b_start" & res$table$coef == "x"], "normal(0, 1)")
   expect_equal(res$table$prior[res$table$class == "b_start" & res$table$coef == "siteS2"], "normal(0, 3)")
-  expect_equal(res$table$prior[res$table$class == "sds_start"], "half_normal(0, 0.5)")
 
-  # 6. Refusals: start_formula without start_states, typo in b_start, flat on intercept_start/sds_start
+  # 3. Refusals: start_formula without start_states, typo in b_start, flat on intercept_start
   expect_error(
     default_priors(ordered(y) ~ yprev + time + tx, data = dat, start_formula = ~ x),
     class = "mostr_error",
@@ -194,6 +160,57 @@ test_that("default_priors() and bmostr_resolve_priors() support start_states and
     class = "mostr_error",
     regexp = "flat"
   )
+})
+
+test_that("default_priors() and bmostr_resolve_priors() handle smooth start_formula and sparse N_obs == 0", {
+  skip_on_cran() # Builds mgcv smooths (> 1s); parametric default_priors() check above runs on CRAN.
+  dat <- make_bmostr_missing_det_data(with_ocens = TRUE, with_missing_start = TRUE)
+
+  # 1. start_formula = ~ 1 with transition s(time) + non_po + RE
+  dp1 <- default_priors(
+    ordered(y) ~ yprev + s(time, k = 4) + tx + (1 | center),
+    data = dat,
+    non_po = ~ tx,
+    start_states = c("1", "2", "3"),
+    start_formula = ~ 1
+  )
+  expect_s3_class(dp1, "mostr_priors")
+  expect_true("intercept_start" %in% dp1$class)
+  expect_false("b_start" %in% dp1$class)
+  expect_false("sds_start" %in% dp1$class)
+
+  # 2. start_formula = ~ s(x, k = 4) + site
+  dp3 <- default_priors(
+    Ocens(lo, hi) ~ yprev + time + tx,
+    data = dat,
+    start_states = c("1", "2", "3"),
+    start_formula = ~ s(x, k = 4) + site
+  )
+  expect_true(all(c("intercept_start", "b_start", "sds_start") %in% dp3$class))
+  expect_equal(dp3$coef[dp3$class == "sds_start"], "s(x, k = 4)")
+  expect_equal(dp3$prior[dp3$class == "sds_start"], "exponential(1)")
+
+  # 3. Sparse N_obs == 0 data works in default_priors()
+  dat_sp <- make_bmostr_missing_det_data(sparse_n_obs_zero = TRUE, with_missing_start = TRUE)
+  dp_sp <- default_priors(
+    ordered(y) ~ yprev + time + tx,
+    data = dat_sp,
+    start_states = c("1", "2", "3"),
+    start_formula = ~ x
+  )
+  expect_true(all(c("intercept", "b_yprev", "b", "intercept_start", "b_start") %in% dp_sp$class))
+
+  # 4. Smooth start override & flat refusal on sds_start
+  res <- bmostr_resolve_priors(
+    user_prior = list(
+      intercept_start = "dirichlet(1)",
+      b_start = c(`s(x, k = 4).lin` = "normal(0, 1)", default = "normal(0, 3)"),
+      sds_start = "half_normal(0, 0.5)"
+    ),
+    defaults = dp3
+  )
+  expect_equal(res$table$prior[res$table$class == "b_start" & res$table$coef == "s(x, k = 4).lin"], "normal(0, 1)")
+  expect_equal(res$table$prior[res$table$class == "sds_start"], "half_normal(0, 0.5)")
   expect_error(
     bmostr_resolve_priors(list(sds_start = "flat"), dp3),
     class = "mostr_error",
@@ -201,58 +218,79 @@ test_that("default_priors() and bmostr_resolve_priors() support start_states and
   )
 })
 
-test_that("A3 Stan code generation covers PO, s(), non_po, REs, yprev*tx, Ocens, N_obs==0, start_states, sample_prior='only'", {
-  build_spec_helper <- function(
-    fml, dat, non_po = NULL, absorb = "4",
-    start_states = NULL, start_formula = ~1,
-    sample_prior = "no", compress = TRUE
-  ) {
-    ranges <- mostm_state_ranges(fml, dat, engine = "bmostr")
-    st_spec <- validate_mostm_start_states(
-      start_states = start_states,
-      start_formula = start_formula,
-      start_formula_supplied = !identical(start_formula, ~1),
-      engine = "bmostr",
-      missing_states = "average",
-      ranges = ranges,
-      data = dat,
-      fitted_rows = seq_len(nrow(dat)),
-      absorb = absorb,
-      id_var = "id",
-      time_var = "time",
-      p_var = "yprev"
-    )
-    setup <- list(
-      formula = fml,
-      data = dat,
-      dots = list(),
-      subset_rows = NULL,
-      prior_weight_column = NULL,
-      eval_env = environment()
-    )
-    path <- list(
-      id_var = "id",
-      time_var = "time",
-      p_var = "yprev",
-      absorb = absorb,
-      start_states = if (!is.null(st_spec)) st_spec$start_pos,
-      start_spec = st_spec
-    )
-    bmostr_prepare_path_spec(
-      setup = setup,
-      ranges = ranges,
-      path = path,
-      non_po = non_po,
-      p_var = "yprev",
-      sample_prior = sample_prior,
-      compress = compress,
-      warn_small_j = FALSE
-    )
-  }
+build_bmostr_a3_spec_helper <- function(
+  fml, dat, non_po = NULL, absorb = "4",
+  start_states = NULL, start_formula = ~1,
+  sample_prior = "no", compress = TRUE
+) {
+  ranges <- mostm_state_ranges(fml, dat, engine = "bmostr")
+  st_spec <- validate_mostm_start_states(
+    start_states = start_states,
+    start_formula = start_formula,
+    start_formula_supplied = !identical(start_formula, ~1),
+    engine = "bmostr",
+    missing_states = "average",
+    ranges = ranges,
+    data = dat,
+    fitted_rows = seq_len(nrow(dat)),
+    absorb = absorb,
+    id_var = "id",
+    time_var = "time",
+    p_var = "yprev"
+  )
+  setup <- list(
+    formula = fml,
+    data = dat,
+    dots = list(),
+    subset_rows = NULL,
+    prior_weight_column = NULL,
+    eval_env = environment()
+  )
+  path <- list(
+    id_var = "id",
+    time_var = "time",
+    p_var = "yprev",
+    absorb = absorb,
+    start_states = if (!is.null(st_spec)) st_spec$start_pos,
+    start_spec = st_spec
+  )
+  bmostr_prepare_path_spec(
+    setup = setup,
+    ranges = ranges,
+    path = path,
+    non_po = non_po,
+    p_var = "yprev",
+    sample_prior = sample_prior,
+    compress = compress,
+    warn_small_j = FALSE
+  )
+}
+
+test_that("A3 Stan code generation produces probability-space hybrid HMM on CRAN", {
+  dat_full <- make_bmostr_missing_det_data(n_pat = 12L, with_ocens = TRUE, with_missing_start = TRUE)
+  p_compact <- build_bmostr_a3_spec_helper(
+    Ocens(lo, hi) ~ yprev + time + tx + (1 | center),
+    dat_full,
+    start_states = c("1", "2", "3"),
+    start_formula = ~ x
+  )
+  code_compact <- p_compact$stan_spec$stan_code
+  expect_true(p_compact$a3$additive)
+  expect_match(code_compact, "vector\\[N_ex\\] p_ex;")
+  expect_match(code_compact, "matrix\\[N_rg, K\\] P_rg;")
+  expect_match(code_compact, "matrix\\[N_mix, S_start\\] w_start_mix;")
+  expect_match(code_compact, "vector\\[T_str\\] re_step =")
+  # Zero exp() or inv_logit() inside the stretch forward recursion loop!
+  loop_body <- sub("^.*real lp_stretches = 0\\.0;", "", code_compact)
+  expect_false(grepl("inv_logit|exp\\(", loop_body))
+})
+
+test_that("A3 Stan code generation covers s(), double-bar REs, yprev*tx, N_obs==0, start_formula s(), sample_prior='only'", {
+  skip_on_cran() # Builds multiple mgcv smooths (> 2s); compact A3 check above runs on CRAN.
 
   # A. Full feature mix: Ocens + s(time) + non_po + (1|center) + (1+tx||diag) + start_formula = ~ s(x, k=4) + site
   dat_full <- make_bmostr_missing_det_data(with_ocens = TRUE, with_missing_start = TRUE)
-  p_full <- build_spec_helper(
+  p_full <- build_bmostr_a3_spec_helper(
     Ocens(lo, hi) ~ yprev + s(time, k = 4) + tx + (1 | center) + (1 + tx || diag),
     dat_full,
     non_po = ~ tx,
@@ -272,7 +310,7 @@ test_that("A3 Stan code generation covers PO, s(), non_po, REs, yprev*tx, Ocens,
 
   # B. Non-additive yprev * tx interaction
   dat_plain <- make_bmostr_missing_det_data(with_ocens = FALSE, with_missing_start = FALSE)
-  p_int <- build_spec_helper(
+  p_int <- build_bmostr_a3_spec_helper(
     ordered(y) ~ yprev * tx + time,
     dat_plain
   )
@@ -282,7 +320,7 @@ test_that("A3 Stan code generation covers PO, s(), non_po, REs, yprev*tx, Ocens,
 
   # C. Sparse N_obs == 0
   dat_sp <- make_bmostr_missing_det_data(sparse_n_obs_zero = TRUE, with_missing_start = TRUE)
-  p_sp <- build_spec_helper(
+  p_sp <- build_bmostr_a3_spec_helper(
     ordered(y) ~ yprev + time + tx + (1 | id),
     dat_sp,
     start_states = c("1", "2", "3"),
@@ -293,7 +331,7 @@ test_that("A3 Stan code generation covers PO, s(), non_po, REs, yprev*tx, Ocens,
   expect_match(p_sp$stan_spec$stan_code, "dot_product\\(start_counts, log\\(pi_start\\)\\)")
 
   # D. sample_prior = "only" omits both transition and start likelihoods
-  p_pr <- build_spec_helper(
+  p_pr <- build_bmostr_a3_spec_helper(
     Ocens(lo, hi) ~ yprev + s(time, k = 4) + tx + (1 | center),
     dat_full,
     non_po = ~ tx,

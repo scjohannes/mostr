@@ -34,6 +34,7 @@ make_small_deterministic_markov <- function() {
 }
 
 test_that("complete-data engine = 'mostr' is bit-identical across missing_states modes", {
+  skip_on_cran() # Fits two complete-data models (> 0.3s); path-fit refusals and 1-gap oracle run on CRAN.
   dat <- make_small_deterministic_markov()
   fit_avg <- mostm(
     ordered(y) ~ yprev + time + tx,
@@ -74,11 +75,7 @@ test_that("non-mostr/bmostr engines refuse missing_states = 'average', Ocens, an
   dat_oc$hi[idx_t2] <- 2L
   dat_oc$yprev[idx_t3] <- NA
 
-  engines_to_check <- if (identical(Sys.getenv("NOT_CRAN"), "true")) {
-    c("orm", "vglm", "blrm")
-  } else {
-    c("orm", "vglm")
-  }
+  engines_to_check <- c("orm", "vglm", "blrm")
   for (eng in engines_to_check) {
     expect_error(
       mostm(
@@ -346,29 +343,6 @@ test_that("path-fit argument, data-integrity, start_states, and downstream refus
     class = "mostr_error",
     regexp = "varies within"
   )
-
-  # 7. Custom cluster in get_vcov_robust() and method = "delta" refused
-  dat_miss <- dat
-  dat_miss$y[idx_t2] <- NA_integer_
-  dat_miss$yprev[idx_t3] <- NA
-  fit_path <- mostm(
-    ordered(y) ~ yprev + time + tx,
-    data = dat_miss,
-    id_var = "id",
-    absorb = "3",
-    engine = "mostr"
-  )
-  expect_true(markov_is_path_fit(fit_path))
-  expect_error(
-    get_vcov_robust(fit_path, cluster = seq_len(nrow(fit_path$x))),
-    class = "mostr_error",
-    regexp = "Custom `cluster` is not supported"
-  )
-  avg <- avg_sops(fit_path, times = 1:3)
-  expect_error(
-    inferences(avg, method = "delta"),
-    class = "mostr_error"
-  )
 })
 
 test_that("deterministic CRAN-safe path fit matches exact closed-form 1-gap likelihood", {
@@ -388,6 +362,13 @@ test_that("deterministic CRAN-safe path fit matches exact closed-form 1-gap like
   )
   expect_s3_class(fit, "mostr_fit")
   expect_true(markov_is_path_fit(fit))
+
+  # Custom cluster in get_vcov_robust() and method = "delta" refused on path fits
+  expect_error(
+    get_vcov_robust(fit, cluster = seq_len(nrow(fit$x))),
+    class = "mostr_error",
+    regexp = "Custom `cluster` is not supported"
+  )
 
   # Compute exact log-likelihood at `coef(fit)` directly from transition probs
   b <- stats::coef(fit)
@@ -430,6 +411,10 @@ test_that("deterministic CRAN-safe path fit matches exact closed-form 1-gap like
   on.exit(options(mostr.fast_path = old_fp), add = TRUE)
   options(mostr.fast_path = TRUE)
   s_fast <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3)
+  expect_error(
+    inferences(s_fast, method = "delta"),
+    class = "mostr_error"
+  )
   options(mostr.fast_path = FALSE)
   s_ref <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3)
   expect_equal(s_fast$estimate, s_ref$estimate, tolerance = 1e-12)

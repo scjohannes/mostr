@@ -99,7 +99,7 @@ make_ppc_mock_bmostr <- function(factor_time = FALSE) {
 # Fast deterministic CRAN-safe unit tests (zero RNG, no stanli/bayesplot)
 # =============================================================================
 
-test_that("posterior_predict.default(), invalid arguments, and bmostr_ppc_unpack_theta() work deterministically", {
+test_that("posterior_predict.default() refuses non-bmostr objects", {
   expect_error(
     posterior_predict(list(a = 1)),
     regexp = "bmostr_fit",
@@ -110,7 +110,10 @@ test_that("posterior_predict.default(), invalid arguments, and bmostr_ppc_unpack
     regexp = "bmostr_fit",
     class = "mostr_error"
   )
+})
 
+test_that("posterior_predict() invalid arguments and bmostr_ppc_unpack_theta() work deterministically", {
+  skip_on_cran() # Builds mock non-PO bmostr design (> 0.8s); default refusal and observed-grid tests run on CRAN.
   mock <- make_ppc_mock_bmostr()
   fit <- mock$fit
 
@@ -292,6 +295,7 @@ test_that("bmostr_ppc_build_observed_grid() carries absorbing states forward and
 })
 
 test_that("posterior_predict() warns via warn_skipped_sop_visits() when times skips fitted visits", {
+  skip_on_cran() # Runs 7 posterior_predict() draws (> 0.6s); deterministic PPC unit tests above run on CRAN.
   mock_num <- make_ppc_mock_bmostr(factor_time = FALSE)
   fit_num <- mock_num$fit
   prof <- data.frame(yprev = factor("1", levels = c("1", "2", "3")), tx = 0L)

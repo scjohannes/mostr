@@ -3,6 +3,7 @@
 # because `rms` is in `Suggests`.
 
 test_that("mostr and pure orm engines agree to machine precision on point estimates, vcov, and SOPs (and mostr refuses delta)", {
+  skip_on_cran() # Fits orm and runs two delta inferences (> 0.8s); mostr & orm grid checks run on CRAN.
   skip_if_not_installed("rms")
 
   md <- grid_cell_data(grid_cell("mostr"))

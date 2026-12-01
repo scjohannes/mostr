@@ -82,6 +82,7 @@ test_that("bmostr_parse_re() handles intercepts, nested, double-bar, and refusal
 })
 
 test_that("default_priors() lists uniform defaults and exact overridable names", {
+  skip_on_cran() # Builds multiple mgcv smooths (> 0.6s); default_priors() is checked on CRAN in test-bmostr-missing-states.R.
   md <- bmostr_cran_data()
   dp <- default_priors(
     ordered(y) ~ yprev + s(time) + tx * s(biomarker) + (1 | center) + (1 + tx || diagnosis),
@@ -119,6 +120,7 @@ test_that("default_priors() lists uniform defaults and exact overridable names",
 })
 
 test_that("prior parsing validates overrides, rejects typos, and refuses flat on scale/intercept", {
+  skip_on_cran() # Rebuilds multiple mgcv smooths (> 1s); prior parsing is checked on CRAN in test-bmostr-missing-states.R.
   md <- bmostr_cran_data()
   dp <- default_priors(
     ordered(y) ~ yprev + s(time) + tx + (1 + tx || diagnosis),
@@ -169,6 +171,7 @@ test_that("prior parsing validates overrides, rejects typos, and refuses flat on
 })
 
 test_that("small-J random-slope guardrail warns and Stan code builds cleanly", {
+  skip_on_cran() # Builds 2D mgcv smooths (> 0.7s); Stan code generation is checked on CRAN in test-bmostr-missing-states.R.
   md <- bmostr_cran_data()
   re_parsed <- bmostr_parse_re(ordered(y) ~ yprev + tx + (1 + tx || small_grp))
   expect_warning(

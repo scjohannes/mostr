@@ -647,10 +647,47 @@ mostm <- function(
   model_call[[1L]] <- quote(mostm)
   model_call$engine <- engine
   dots <- match.call(expand.dots = FALSE)$...
-  if (engine == "orm" && !requireNamespace("rms", quietly = TRUE)) {
-    mostr_abort(
-      "Package 'rms' is required for `engine = \"orm\"`."
-    )
+  # Refuse intermittent-missingness and unknown-start features on non-mostr/bmostr
+  # engines before loading optional namespaces (`rms`, `rmsb`), so these checks
+  # work under `_R_CHECK_DEPENDS_ONLY_` without Suggested packages installed.
+  if (!engine %in% c("mostr", "bmostr")) {
+    if (identical(missing_states, "average")) {
+      mostr_abort(
+        "`missing_states = \"average\"` is available only for ",
+        "`engine = \"mostr\"` and `engine = \"bmostr\"`, not `engine = \"",
+        engine,
+        "\"`."
+      )
+    }
+    if (
+      !missing(formula) &&
+        inherits(formula, "formula") &&
+        length(formula) == 3L &&
+        markov_is_ocens_call(formula[[2L]])
+    ) {
+      mostr_abort(
+        "A range of states, `Ocens(lower, upper)`, is available only for ",
+        "`engine = \"mostr\"` and `engine = \"bmostr\"`, not `engine = \"",
+        engine,
+        "\"`."
+      )
+    }
+    if (!is.null(start_states)) {
+      mostr_abort(
+        "`start_states` is available only for `engine = \"mostr\"` and ",
+        "`engine = \"bmostr\"`, not `engine = \"",
+        engine,
+        "\"`."
+      )
+    }
+    if (isTRUE(start_formula_supplied)) {
+      mostr_abort(
+        "`start_formula` is available only for `engine = \"mostr\"` and ",
+        "`engine = \"bmostr\"`, not `engine = \"",
+        engine,
+        "\"`."
+      )
+    }
   }
   mostm_check_engine_args(engine, dots, refit_args)
 
@@ -666,11 +703,6 @@ mostm <- function(
       mostr_abort(
         "`weights` is not available for `engine = \"blrm\"`, because ",
         "`rmsb::blrm()` does not accept row weights."
-      )
-    }
-    if (!requireNamespace("rmsb", quietly = TRUE)) {
-      mostr_abort(
-        "Package 'rmsb' is required for `engine = \"blrm\"`."
       )
     }
     # `refit_args` holds the evaluated engine arguments, so a `ppo` given as
@@ -894,6 +926,16 @@ mostm <- function(
   )
   use_mostr_nonpo <- engine == "mostr" &&
     (!is.null(non_po) || formula_has_smooth_special(formula))
+  if (engine == "orm" && !requireNamespace("rms", quietly = TRUE)) {
+    mostr_abort(
+      "Package 'rms' is required for `engine = \"orm\"`."
+    )
+  }
+  if (engine == "blrm" && !requireNamespace("rmsb", quietly = TRUE)) {
+    mostr_abort(
+      "Package 'rmsb' is required for `engine = \"blrm\"`."
+    )
+  }
   fitted <- if (use_paths) {
     switch(
       engine,
@@ -1330,12 +1372,25 @@ mostm_check_engine_args <- function(engine, dots, values) {
   }
 
   # rmsb::blrm() passes other arguments on to the Stan optimizer, so only
-  # arguments that belong to another engine are rejected there. The other
-  # engines' arguments are looked up only for names the engine does not
-  # accept: looking up those of "blrm" loads rmsb and rstan, which takes
-  # seconds in every orm or vglm fit and bootstrap refit.
+  # arguments that belong to another engine are rejected there. Avoid querying
+  # `mostm_engine_args()` when no `...` arguments were supplied so refused
+  # calls on `orm`/`blrm` never load Suggested namespaces (`rms`, `rmsb`).
   others <- setdiff(markov_engines(), engine)
-  rejected <- setdiff(supplied, mostm_engine_args(engine))
+  rejected <- character(0)
+  if (length(supplied)) {
+    eng_args <- mostm_engine_args(engine)
+    if (is.null(eng_args)) {
+      pkg <- if (engine == "orm") "rms" else "rmsb"
+      mostr_abort(
+        "Package '",
+        pkg,
+        "' is required for `engine = \"",
+        engine,
+        "\"`."
+      )
+    }
+    rejected <- setdiff(supplied, eng_args)
+  }
   if (length(rejected)) {
     other_args <- lapply(others, mostm_engine_args)
     if (engine == "blrm") {

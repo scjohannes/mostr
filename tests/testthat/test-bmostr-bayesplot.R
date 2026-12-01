@@ -210,6 +210,7 @@ test_that("as.array() and as.matrix() on bmostr_fit preserve exact 3D chain orde
 })
 
 test_that("nuts_params and log_posterior schema and missing-diagnostics refusals work without bayesplot", {
+  skip_on_cran() # Synthetic reshaping covered by as.array()/select_posterior_draws() on CRAN (> 0.3s).
   syn <- make_synthetic_bmostr_fit(n_iter = 5L, n_chains = 2L)
   fit <- syn$fit
 
@@ -295,6 +296,7 @@ test_that("select_posterior_draws() preserves balanced chains for bmostr_fit", {
 })
 
 test_that("output variable naming, multi-chain/1-chain reshaping, and missing-draws refusal work cleanly", {
+  skip_on_cran() # Slow synthetic reshaping & time_in_state checks (> 0.6s); core as.array() checks run on CRAN.
   # 1. markov_avg_comparisons (time_benefit, time_in_state with by, sop with time)
   cmp_tb <- structure(
     data.frame(

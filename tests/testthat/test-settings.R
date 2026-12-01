@@ -106,6 +106,7 @@ test_that("predictions use the fit's time column", {
 })
 
 test_that("the prediction functions refuse the settings that the fit records", {
+  skip_on_cran() # Uses expect_snapshot(); skip before grid_fit() set-up (> 1.1s).
   first <- grid_fit(grid_cell("mostr"))
   profiles <- grid_profiles(grid_cell("mostr"))
   expect_snapshot(error = TRUE, {

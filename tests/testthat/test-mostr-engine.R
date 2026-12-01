@@ -105,6 +105,7 @@ test_that("default mostm() uses the native mostr engine and implements all S3 me
 })
 
 test_that("mostr engine supports splines::bs(), stats::poly(), inline factor(), weights, subset, scale, penalty, and intercept-only", {
+  skip_on_cran() # Fits 9 separate models on simulated data (> 0.7s); core mostr engine runs on CRAN above.
   md <- make_mostr_engine_data(n_patients = 100L, times = 1:6, seed = 602L)
 
   # splines::bs(), stats::poly(), inline factor()

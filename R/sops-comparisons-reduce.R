@@ -489,7 +489,8 @@ avg_comparison_time_benefit_point <- function(
     newdata_supplied = setup$newdata_supplied,
     base_newdata = setup$baseline_data
   )
-  if (!is_bayesian_markov_model(model) && length(list(...)) == 0L) {
+  dots <- list(...)
+  if (!is_bayesian_markov_model(model) && length(dots) == 0L) {
     fast_tb <- avg_time_benefit_point_factorized(
       model = model,
       setup = setup,
@@ -502,6 +503,31 @@ avg_comparison_time_benefit_point <- function(
     )
     if (!is.null(fast_tb)) {
       return(fast_tb)
+    }
+  }
+  if (
+    inherits(model, "bmostr_fit") &&
+      mostr_use_fast_path() &&
+      is.null(setup$settings$p2_var) &&
+      is.null(time_map) &&
+      all(names(dots) %in% ".re_mode")
+  ) {
+    fast_bmostr <- avg_comparison_time_benefit_bmostr_fast(
+      model = model,
+      setup = setup,
+      include_re = include_re,
+      re_mode = dots$.re_mode,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = return_draws,
+      comparison = comparison,
+      time_unit = time_unit,
+      start_context = start_context
+    )
+    if (!is.null(fast_bmostr)) {
+      return(fast_bmostr)
     }
   }
   ind <- sops_impl(
@@ -587,6 +613,165 @@ avg_comparison_time_benefit_point <- function(
   }
 
   setup <- copy_sops_attrs_to_setup(setup, ind)
+  list(result = point, setup = setup)
+}
+
+# Fast chunked posterior reduction for `avg_comparisons(estimand = "time_benefit")`
+# on `bmostr_fit`. Avoids materializing the full `[D * n_cf * n_each * T * K]`
+# tidy draws table and scanning it per draw in R, instead reducing each draw
+# chunk directly from `bmostr_predict_sops_draws()` with vectorized matrix math.
+avg_comparison_time_benefit_bmostr_fast <- function(
+  model,
+  setup,
+  include_re,
+  re_mode,
+  n_draws,
+  seed,
+  posterior_summary,
+  conf_level,
+  return_draws,
+  comparison,
+  time_unit,
+  start_context
+) {
+  settings <- setup$settings
+  if (!is.null(setup$by) && anyNA(setup$baseline_data[, setup$by, drop = FALSE])) {
+    return(NULL)
+  }
+  re_mode <- re_mode %||% bmostr_resolve_re_mode(model, include_re, FALSE, list())
+  time_res <- resolve_sop_times(
+    model,
+    setup$newdata_pred,
+    setup$times,
+    settings$time_var,
+    default = "unique"
+  )
+  resolved_times <- time_res$times
+  y_levels <- as_state_labels(settings$y_levels)
+  n_times <- length(resolved_times)
+  K <- length(y_levels)
+  n_each <- setup$n_each
+  n_cf <- setup$n_cf
+  n_comp <- n_cf - 1L
+
+  by_setup <- factorized_by_group_setup(
+    setup$baseline_data,
+    setup$variables,
+    setup$by
+  )
+  n_by <- by_setup$n_by
+  W_by <- matrix(0.0, nrow = n_each, ncol = n_by)
+  by_counts <- tabulate(by_setup$u_to_by, nbins = n_by)
+  if (any(by_counts == 0L)) {
+    return(NULL)
+  }
+  W_by[cbind(seq_len(n_each), by_setup$u_to_by)] <- 1.0 / by_counts[by_setup$u_to_by]
+
+  draw_indices <- select_posterior_draws(model, n_draws, seed)
+  D_tot <- length(draw_indices)
+  chunks <- split_draw_indices(
+    draw_indices,
+    chunk_size = posterior_chunk_size(
+      nrow(setup$newdata_pred) * n_times * K,
+      D_tot
+    )
+  )
+
+  draw_mat <- matrix(NA_real_, nrow = D_tot, ncol = n_by * n_comp)
+  row_cursor <- 1L
+  for (chunk in chunks) {
+    D_c <- length(chunk)
+    arr <- bmostr_predict_sops_draws(
+      model = model,
+      newdata = setup$newdata_pred,
+      times = resolved_times,
+      settings = settings,
+      draw_indices = chunk,
+      re_mode = re_mode,
+      cond_vars = character(0),
+      start_context = start_context
+    )
+    # `setup$newdata_pred` stacks counterfactual scenarios outer and profiles
+    # inner, so `[D_c, n_each * n_cf, n_times, K]` reshapes zero-copy to
+    # `[D_c, n_each, n_cf, n_times, K]`.
+    dim(arr) <- c(D_c, n_each, n_cf, n_times, K)
+    n_rows_mat <- D_c * n_each * n_times
+    R_mat <- matrix(arr[, , 1L, , , drop = FALSE], nrow = n_rows_mat, ncol = K)
+    rows_out <- row_cursor:(row_cursor + D_c - 1L)
+    for (c_i in seq_len(n_comp)) {
+      C_mat <- matrix(
+        arr[, , c_i + 1L, , , drop = FALSE],
+        nrow = n_rows_mat,
+        ncol = K
+      )
+      ben_vec <- ordinal_pairwise_benefit(R_mat, C_mat)
+      dim(ben_vec) <- c(D_c * n_each, n_times)
+      ben_prof <- rowSums(ben_vec, na.rm = TRUE)
+      dim(ben_prof) <- c(D_c, n_each)
+      cols_out <- ((c_i - 1L) * n_by + 1L):(c_i * n_by)
+      draw_mat[rows_out, cols_out] <- ben_prof %*% W_by
+    }
+    row_cursor <- row_cursor + D_c
+  }
+
+  values <- setup$variables[[1L]]
+  varname <- names(setup$variables)[1L]
+  labels <- c(
+    "estimand",
+    "term",
+    "reference_level",
+    "comparison_level",
+    "contrast",
+    "comparison"
+  )
+  pieces <- vector("list", n_comp)
+  for (c_i in seq_len(n_comp)) {
+    level <- values[c_i + 1L]
+    df <- if (is.null(setup$by)) {
+      data.frame(estimand = "time_benefit", stringsAsFactors = FALSE)
+    } else {
+      out_c <- by_setup$by_meta
+      out_c$estimand <- "time_benefit"
+      out_c
+    }
+    df$term <- varname
+    df$reference_level <- values[1L]
+    df$comparison_level <- level
+    df$contrast <- comparison_contrast_label(level, values[1L], comparison)
+    df$comparison <- comparison
+    pieces[[c_i]] <- df
+  }
+  cells <- reorder_columns(bind_rows_fill(pieces), c(labels, setup$by))
+  if (!is.null(time_unit)) {
+    cells$time_unit <- time_unit
+  }
+
+  draw_reduced <- posterior_draw_matrix_to_df(draw_mat, cells, draw_indices)
+  group_cols <- setdiff(
+    names(draw_reduced),
+    c("estimate", "draw_id", ".chain", ".iteration")
+  )
+  point <- summarize_comparison_draws(
+    draw_reduced,
+    group_cols = group_cols,
+    posterior_summary = posterior_summary,
+    conf_level = conf_level
+  )
+  if (isTRUE(return_draws)) {
+    attr(point, "draws") <- draw_reduced
+  }
+
+  setup$times <- resolved_times
+  setup$call_args <- sops_call_args(
+    resolved_times,
+    include_re = include_re,
+    re_mode = re_mode,
+    n_draws = n_draws,
+    seed = seed,
+    posterior_summary = posterior_summary,
+    conf_level = conf_level
+  )
+  setup$settings <- settings
   list(result = point, setup = setup)
 }
 

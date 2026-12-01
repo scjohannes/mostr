@@ -13,7 +13,7 @@
 #include <numeric>
 #include <vector>
 
-#include "mostr_path_likelihood.hpp"
+#include "mostr_path_likelihood.h"
 
 using namespace cpp11;
 

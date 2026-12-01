@@ -4990,10 +4990,22 @@ bmostr_predict_sops_draws <- function(
     }
     use_gh <- any(sigma_d > 0)
 
-    # Split into row chunks if seen REs would create > max_chunk_rows extra cols.
-    has_seen_p <- isTRUE(re_cls$has_re) &&
-      any(vapply(re_cls$term_info, function(ti) any(ti$use_fitted[rows_p]), logical(1)))
-    sub_chunks <- if (has_seen_p && length(rows_p) > max_chunk_rows) {
+    # Split into row chunks only when unique seen RE levels would create >
+    # max_chunk_rows extra columns (e.g. `(1 | id)`), avoiding unnecessary
+    # splitting for low-cardinality grouping factors such as `(1 | center)`.
+    n_seen_cols_p <- if (isTRUE(re_cls$has_re)) {
+      sum(vapply(
+        re_cls$term_info,
+        function(ti) {
+          uf <- ti$use_fitted[rows_p]
+          if (!any(uf)) 0L else length(unique(ti$matched[rows_p][uf]))
+        },
+        integer(1)
+      ))
+    } else {
+      0L
+    }
+    sub_chunks <- if (n_seen_cols_p > max_chunk_rows && length(rows_p) > max_chunk_rows) {
       split(rows_p, ceiling(seq_along(rows_p) / max_chunk_rows))
     } else {
       list(rows_p)

@@ -262,7 +262,40 @@ oracle_nonpo_loglik_total <- function(fx, theta, kmid, q_tot,
 # -----------------------------------------------------------------------------
 # 1. cpp_path_loglik() vs plain-R expand.grid() oracle + OpenMP 1T == 4T
 # -----------------------------------------------------------------------------
+test_that("cpp_path_loglik matches plain-R expand.grid oracle on compact CRAN fixture", {
+  alpha <- c(1.1, -0.2, -1.4)
+  beta <- c(0.45, -0.3, 0.25)
+  fx <- make_kernel_fixture(n_obs = 4L, m_stretch = 2L, additive = TRUE)
+  cl_shift <- c(0.15, -0.22, 0.08)
+  obs_cl <- ((seq_len(nrow(fx$x_obs)) - 1L) %% 3L) + 1L
+  str_cl <- ((seq_along(fx$stretch_first_row) - 1L) %% 3L) + 1L
+
+  res <- cpp_path_loglik(
+    alpha = alpha, beta = beta,
+    x_obs = fx$x_obs, y_obs = fx$y_obs, w_obs = fx$w_obs,
+    group_obs = fx$group_obs, n_groups = fx$n_groups,
+    x_gap = fx$x_gap, x_prev = fx$x_prev, absorb = fx$absorb,
+    stretch_first_row = fx$stretch_first_row,
+    stretch_first_prev = fx$stretch_first_prev,
+    stretch_first_step = fx$stretch_first_step,
+    stretch_n_steps = fx$stretch_n_steps,
+    stretch_weight = fx$stretch_weight,
+    step_lo = fx$step_lo, step_hi = fx$step_hi, step_rows = fx$step_rows,
+    cluster_shift = cl_shift, obs_cluster = obs_cl, stretch_cluster = str_cl,
+    start_weights = fx$start_weights,
+    stretch_start_weight = fx$stretch_start_weight,
+    order = 2L, n_threads = 1L
+  )
+
+  ll_ref <- oracle_po_loglik_total(fx, alpha, beta, cl_shift, obs_cl, str_cl)
+  expect_lt(abs(res$loglik - ll_ref), 1e-12)
+  summed_score <- colSums(res$obs_group_scores) +
+    as.numeric(crossprod(fx$stretch_weight, res$stretch_scores))
+  expect_lt(max(abs(summed_score - res$score)), 1e-12)
+})
+
 test_that("cpp_path_loglik matches plain-R expand.grid oracle for order 0, 1, 2 (general and additive)", {
+  skip_on_cran() # Exhaustive finite-difference score & Hessian oracle (> 1s); compact oracle check above runs on CRAN.
   alpha <- c(1.1, -0.2, -1.4)
   beta <- c(0.45, -0.3, 0.25)
   theta <- c(alpha, beta)
