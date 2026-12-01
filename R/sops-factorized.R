@@ -1212,9 +1212,17 @@ run_sop_factorized_point <- function(
   row_group = integer(),
   row_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
   n_cf = 0L,
-  tb_rt = list()
+  tb_rt = list(),
+  miss_u_idx = integer(),
+  X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  start_state_idx = integer()
 ) {
   coefs <- gamma_to_factorized_coefs(Gamma, plan)
+  storage.mode(X_init_po_mix) <- "double"
+  storage.mode(X_init_npo_mix) <- "double"
+  storage.mode(p0_weights) <- "double"
   res <- cpp_run_sop_factorized_batch(
     X_init_po = plan$X_init_po,
     X_init_npo = plan$X_init_npo,
@@ -1258,6 +1266,11 @@ run_sop_factorized_point <- function(
     tb_rt = tb_rt,
     rcs_stat_updates = list(),
     rcs_time_updates = list(),
+    miss_u_idx = as.integer(miss_u_idx),
+    X_init_po_mix = X_init_po_mix,
+    X_init_npo_mix = X_init_npo_mix,
+    p0_weights = p0_weights,
+    start_state_idx = as.integer(start_state_idx),
     n_threads = mostr_resolve_threads(use_option = TRUE)
   )
   check_factorized_point_status(res, plan)

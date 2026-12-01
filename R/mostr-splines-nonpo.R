@@ -2087,6 +2087,11 @@ run_sop_nonpo_batch <- function(
   n_cf = 0L,
   tb_rt = list(),
   skip_draws = rep(FALSE, ncol(theta_draws)),
+  miss_u_idx = integer(),
+  X_loc_init_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  Z_npo_init_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+  start_state_idx = integer(),
   n_threads = 1L
 ) {
   if (!is.matrix(theta_draws)) {
@@ -2094,6 +2099,9 @@ run_sop_nonpo_batch <- function(
   }
   storage.mode(theta_draws) <- "double"
   storage.mode(row_weights) <- "double"
+  storage.mode(X_loc_init_mix) <- "double"
+  storage.mode(Z_npo_init_mix) <- "double"
+  storage.mode(p0_weights) <- "double"
 
   cpp_run_sop_nonpo_batch(
     X_loc_init = plan$X_loc_init,
@@ -2117,6 +2125,11 @@ run_sop_nonpo_batch <- function(
     row_weights = row_weights,
     n_cf = as.integer(n_cf),
     tb_rt = tb_rt,
+    miss_u_idx = as.integer(miss_u_idx),
+    X_loc_init_mix = X_loc_init_mix,
+    Z_npo_init_mix = Z_npo_init_mix,
+    p0_weights = p0_weights,
+    start_state_idx = as.integer(start_state_idx),
     n_threads = as.integer(n_threads)
   )
 }

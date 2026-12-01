@@ -18,6 +18,8 @@
 #include <numeric>
 #include <vector>
 
+#include "mostr_path_likelihood.hpp"
+
 using namespace cpp11;
 
 namespace {
@@ -388,8 +390,40 @@ struct PenaltyComponent {
   double single_logdet = 0.0;   // if sp_ids.size() == 1: log|proj_S[0]|
 };
 
+struct NonpoPathData {
+  bool has_paths = false;
+  int m = 0;
+  int n_gap = 0;
+  int n_z_gap = 0;
+  int n_steps_total = 0;
+  int n_start_weights = 0;
+  bool has_prev = false;
+
+  std::vector<double> x_gap_rm;          // [n_gap x p_loc] row-major
+  std::vector<double> x_prev_rm;         // [K x p_loc] row-major or empty
+  std::vector<double> z_gap_rm;          // [n_z_gap x q_tot] row-major or empty
+  std::vector<int> absorbing;            // [K] 0/1
+  std::vector<int> first_row;            // [m] 1-based into x_gap
+  std::vector<int> first_z_row;          // [m] 1-based into z_gap (if q_tot > 0)
+  std::vector<int> first_prev;           // [m] 1-based in 1..K (if has_prev)
+  std::vector<int> first_step;           // [m] 1-based into lo/hi/step_rows
+  std::vector<int> n_steps;              // [m]
+  std::vector<double> stretch_weight;    // [m]
+  std::vector<int> lo;                   // [n_steps_total] 1-based in 1..K
+  std::vector<int> hi;                   // [n_steps_total] 1-based in 1..K
+  std::vector<int> step_rows_rm;         // [n_steps_total x K] row-major, 1-based
+  std::vector<int> step_z_rows_rm;       // [n_steps_total x K] row-major, 1-based
+  std::vector<double> start_weights_rm;  // [n_start_weights x K] row-major
+  std::vector<int> start_weight_index;   // [m] 0 or 1..n_start_weights
+
+  // CSR of stretches per patient aligned with mod.n_pat.
+  std::vector<int> stretch_pat_ptr;      // [mod.n_pat + 1]
+  std::vector<int> stretch_pat_idx;      // [m]
+};
+
 struct NonpoModel {
   int n = 0;
+  int n_likelihood_terms = 0;
   int p_loc = 0;
   int q_tot = 0;
   int K = 0;
@@ -420,6 +454,9 @@ struct NonpoModel {
   // CSR index of rows per patient for bit-exact parallel J_cluster.
   std::vector<int> pat_ptr;
   std::vector<int> pat_rows;
+
+  // Optional intermittent-missingness stretch data.
+  NonpoPathData paths;
 };
 
 void build_penalty_components(NonpoModel& mod) {
@@ -590,11 +627,12 @@ void build_model(
     const integers& term_z_len,
     const list& term_B_list,
     const list& S_list,
-    NonpoModel& mod) {
+    NonpoModel& mod,
+    const bool allow_zero_obs = false) {
   const int n = X_loc.nrow();
   const int p_loc = X_loc.ncol();
   const int q_tot = Z_npo.ncol();
-  if (n < 1) cpp11::stop("X_loc must have at least 1 row.");
+  if (!allow_zero_obs && n < 1) cpp11::stop("X_loc must have at least 1 row.");
   if (y.size() != n) cpp11::stop("y length must equal nrow(X_loc).");
   if (Z_npo.nrow() != n && q_tot > 0) {
     cpp11::stop("Z_npo nrow must equal nrow(X_loc).");
@@ -607,6 +645,7 @@ void build_model(
   }
 
   mod.n = n;
+  mod.n_likelihood_terms = n;
   mod.p_loc = p_loc;
   mod.q_tot = q_tot;
   mod.K = K;
@@ -766,6 +805,340 @@ void build_model(
       mod.pat_rows[static_cast<size_t>(i)] = i;
     }
     mod.pat_ptr[static_cast<size_t>(n)] = n;
+  }
+}
+
+std::vector<double> nonpo_mat_to_rm(const doubles_matrix<>& mat) {
+  const int nr = mat.nrow();
+  const int nc = mat.ncol();
+  std::vector<double> out(static_cast<size_t>(nr) * nc);
+  if (nr > 0 && nc > 0) {
+    const double* src = REAL(static_cast<SEXP>(mat));
+    for (int c = 0; c < nc; ++c) {
+      const double* col = src + static_cast<R_xlen_t>(c) * nr;
+      for (int r = 0; r < nr; ++r) {
+        out[static_cast<size_t>(r) * nc + c] = col[r];
+      }
+    }
+  }
+  return out;
+}
+
+std::vector<int> nonpo_imat_to_rm(const integers_matrix<>& mat) {
+  const int nr = mat.nrow();
+  const int nc = mat.ncol();
+  std::vector<int> out(static_cast<size_t>(nr) * nc);
+  if (nr > 0 && nc > 0) {
+    const int* src = INTEGER(static_cast<SEXP>(mat));
+    for (int c = 0; c < nc; ++c) {
+      const int* col = src + static_cast<R_xlen_t>(c) * nr;
+      for (int r = 0; r < nr; ++r) {
+        out[static_cast<size_t>(r) * nc + c] = col[r];
+      }
+    }
+  }
+  return out;
+}
+
+void build_path_data(const list& path_data, NonpoModel& mod) {
+  if (path_data.size() == 0) {
+    if (mod.n < 1) {
+      cpp11::stop("At least one observed transition or stretch is required.");
+    }
+    return;
+  }
+
+  auto& pd = mod.paths;
+  doubles_matrix<> x_gap(path_data["x_gap"]);
+  SEXP x_prev_s = path_data["x_prev"];
+  SEXP z_gap_s = path_data["z_gap"];
+  integers absorb(path_data["absorb"]);
+  integers f_row(path_data["stretch_first_row"]);
+  SEXP f_zrow_s = path_data["stretch_first_z_row"];
+  SEXP f_prev_s = path_data["stretch_first_prev"];
+  integers f_step(path_data["stretch_first_step"]);
+  integers n_step(path_data["stretch_n_steps"]);
+  doubles s_wt(path_data["stretch_weight"]);
+  SEXP s_pat_s = path_data["stretch_pat_id"];
+  SEXP n_pat_tot_s = path_data["n_pat_total"];
+  integers s_lo(path_data["step_lo"]);
+  integers s_hi(path_data["step_hi"]);
+  integers_matrix<> s_rows(path_data["step_rows"]);
+  SEXP s_zrows_s = path_data["step_z_rows"];
+  SEXP sw_s = path_data["start_weights"];
+  SEXP ssw_s = path_data["stretch_start_weight"];
+
+  const int m = static_cast<int>(f_row.size());
+  if (m == 0) {
+    if (mod.n < 1) {
+      cpp11::stop("At least one observed transition or stretch is required.");
+    }
+    return;
+  }
+
+  const int K = mod.K;
+  const int p_loc = mod.p_loc;
+  const int q_tot = mod.q_tot;
+  const int n_gap = x_gap.nrow();
+  const int n_steps = static_cast<int>(s_lo.size());
+
+  if (n_gap > 0 && x_gap.ncol() != p_loc) {
+    cpp11::stop("path_data$x_gap must have p_loc columns.");
+  }
+  if (static_cast<int>(f_step.size()) != m ||
+      static_cast<int>(n_step.size()) != m ||
+      static_cast<int>(s_wt.size()) != m) {
+    cpp11::stop("path_data stretch vectors must all have length m.");
+  }
+  if (static_cast<int>(s_hi.size()) != n_steps ||
+      s_rows.nrow() != n_steps ||
+      (n_steps > 0 && s_rows.ncol() != K)) {
+    cpp11::stop("path_data step_lo, step_hi and step_rows dimensions do not match.");
+  }
+
+  pd.has_paths = true;
+  pd.m = m;
+  pd.n_gap = n_gap;
+  pd.n_steps_total = n_steps;
+  pd.x_gap_rm = nonpo_mat_to_rm(x_gap);
+
+  if (x_prev_s != R_NilValue) {
+    doubles_matrix<> x_prev(x_prev_s);
+    if (x_prev.nrow() > 0) {
+      if (x_prev.nrow() != K || x_prev.ncol() != p_loc) {
+        cpp11::stop("path_data$x_prev must have dim [K, p_loc] or [0, 0].");
+      }
+      pd.has_prev = true;
+      pd.x_prev_rm = nonpo_mat_to_rm(x_prev);
+    }
+  }
+
+  pd.absorbing.assign(static_cast<size_t>(K), 0);
+  for (R_xlen_t pos = 0; pos < absorb.size(); ++pos) {
+    const int st = absorb[pos];
+    if (st == NA_INTEGER || st < 1 || st > K) {
+      cpp11::stop("path_data$absorb must lie in 1..K.");
+    }
+    pd.absorbing[static_cast<size_t>(st - 1)] = 1;
+  }
+
+  pd.first_row.resize(static_cast<size_t>(m));
+  pd.first_step.resize(static_cast<size_t>(m));
+  pd.n_steps.resize(static_cast<size_t>(m));
+  pd.stretch_weight.resize(static_cast<size_t>(m));
+  for (int s = 0; s < m; ++s) {
+    pd.first_row[static_cast<size_t>(s)] = f_row[s];
+    pd.first_step[static_cast<size_t>(s)] = f_step[s];
+    pd.n_steps[static_cast<size_t>(s)] = n_step[s];
+    const double ws = s_wt[s];
+    if (!std::isfinite(ws) || ws < 0.0) {
+      cpp11::stop("path_data$stretch_weight must be finite and non-negative.");
+    }
+    pd.stretch_weight[static_cast<size_t>(s)] = ws;
+  }
+
+  if (pd.has_prev) {
+    if (f_prev_s == R_NilValue) {
+      cpp11::stop("path_data$stretch_first_prev is required when x_prev is supplied.");
+    }
+    integers fp(f_prev_s);
+    if (static_cast<int>(fp.size()) != m) {
+      cpp11::stop("path_data$stretch_first_prev must have length m.");
+    }
+    pd.first_prev.resize(static_cast<size_t>(m));
+    for (int s = 0; s < m; ++s) pd.first_prev[static_cast<size_t>(s)] = fp[s];
+  }
+
+  pd.lo.resize(static_cast<size_t>(n_steps));
+  pd.hi.resize(static_cast<size_t>(n_steps));
+  for (int u = 0; u < n_steps; ++u) {
+    pd.lo[static_cast<size_t>(u)] = s_lo[u];
+    pd.hi[static_cast<size_t>(u)] = s_hi[u];
+  }
+  pd.step_rows_rm = nonpo_imat_to_rm(s_rows);
+
+  if (sw_s != R_NilValue) {
+    doubles_matrix<> sw(sw_s);
+    if (sw.nrow() > 0) {
+      if (sw.ncol() != K) {
+        cpp11::stop("path_data$start_weights must have K columns.");
+      }
+      if (ssw_s == R_NilValue) {
+        cpp11::stop("path_data$stretch_start_weight is required when start_weights is supplied.");
+      }
+      integers ssw(ssw_s);
+      if (static_cast<int>(ssw.size()) != m) {
+        cpp11::stop("path_data$stretch_start_weight must have length m.");
+      }
+      pd.n_start_weights = sw.nrow();
+      pd.start_weights_rm = nonpo_mat_to_rm(sw);
+      pd.start_weight_index.resize(static_cast<size_t>(m));
+      for (int s = 0; s < m; ++s) pd.start_weight_index[static_cast<size_t>(s)] = ssw[s];
+    }
+  }
+
+  // Validate location path structure using mostr::paths::validate().
+  mostr::paths::Problem pchk;
+  pchk.thresholds = mod.M;
+  pchk.p = p_loc;
+  pchk.n_gap = n_gap;
+  pchk.x_gap = pd.x_gap_rm.data();
+  pchk.x_prev = pd.has_prev ? pd.x_prev_rm.data() : nullptr;
+  pchk.absorbing = pd.absorbing.data();
+  pchk.m = m;
+  pchk.first_row = pd.first_row.data();
+  pchk.first_prev = pd.has_prev ? pd.first_prev.data() : nullptr;
+  pchk.first_step = pd.first_step.data();
+  pchk.n_steps = pd.n_steps.data();
+  pchk.stretch_weight = pd.stretch_weight.data();
+  pchk.n_steps_total = n_steps;
+  pchk.lo = pd.lo.data();
+  pchk.hi = pd.hi.data();
+  pchk.step_rows = pd.step_rows_rm.data();
+  if (pd.n_start_weights > 0) {
+    pchk.n_start_weights = pd.n_start_weights;
+    pchk.start_weights = pd.start_weights_rm.data();
+    pchk.start_weight_index = pd.start_weight_index.data();
+  }
+  try {
+    mostr::paths::validate(pchk, false);
+  } catch (const std::exception& e) {
+    cpp11::stop("%s", e.what());
+  }
+
+  // Parse and validate Z_npo stretch design rows when q_tot > 0 && p_npo > 0.
+  if (q_tot > 0 && mod.p_npo > 0 && mod.G > 0) {
+    if (z_gap_s == R_NilValue || s_zrows_s == R_NilValue || f_zrow_s == R_NilValue) {
+      cpp11::stop("path_data must include z_gap, stretch_first_z_row and step_z_rows for non-PO models.");
+    }
+    doubles_matrix<> z_gap(z_gap_s);
+    integers f_zrow(f_zrow_s);
+    integers_matrix<> s_zrows(s_zrows_s);
+    if (z_gap.ncol() != q_tot) {
+      cpp11::stop("path_data$z_gap must have q_tot columns.");
+    }
+    if (static_cast<int>(f_zrow.size()) != m) {
+      cpp11::stop("path_data$stretch_first_z_row must have length m.");
+    }
+    if (s_zrows.nrow() != n_steps || (n_steps > 0 && s_zrows.ncol() != K)) {
+      cpp11::stop("path_data$step_z_rows must have dim [n_steps_total, K].");
+    }
+    pd.n_z_gap = z_gap.nrow();
+    pd.z_gap_rm = nonpo_mat_to_rm(z_gap);
+    pd.first_z_row.resize(static_cast<size_t>(m));
+    for (int s = 0; s < m; ++s) pd.first_z_row[static_cast<size_t>(s)] = f_zrow[s];
+    pd.step_z_rows_rm = nonpo_imat_to_rm(s_zrows);
+
+    // Update mod.Z_col_max so inner step-cap bounds |du| over stretches too.
+    for (int r = 0; r < pd.n_z_gap; ++r) {
+      const double* zr = pd.z_gap_rm.data() + static_cast<size_t>(r) * q_tot;
+      for (int q = 0; q < q_tot; ++q) {
+        const double av = std::fabs(zr[q]);
+        if (av > mod.Z_col_max[static_cast<size_t>(q)]) {
+          mod.Z_col_max[static_cast<size_t>(q)] = av;
+        }
+      }
+    }
+
+    // Validate all reachable z-row indices.
+    for (int s = 0; s < m; ++s) {
+      const int sw_idx = pd.n_start_weights > 0 ? pd.start_weight_index[static_cast<size_t>(s)] : 0;
+      const int u0 = pd.first_step[static_cast<size_t>(s)] - 1;
+      if (sw_idx == 0) {
+        const int zr = pd.first_z_row[static_cast<size_t>(s)];
+        if (zr < 1 || zr > pd.n_z_gap) {
+          cpp11::stop("path_data$stretch_first_z_row must lie in 1..nrow(z_gap).");
+        }
+      } else {
+        const double* sw = pd.start_weights_rm.data() + static_cast<size_t>(sw_idx - 1) * K;
+        for (int j = 1; j <= K; ++j) {
+          if (!(sw[j - 1] > 0.0)) continue;
+          const int zr = pd.step_z_rows_rm[static_cast<size_t>(u0) * K + (j - 1)];
+          if (zr < 1 || zr > pd.n_z_gap) {
+            cpp11::stop("path_data$step_z_rows needs a row in 1..nrow(z_gap) for every positive-weight start.");
+          }
+        }
+      }
+      for (int t = 1; t < pd.n_steps[static_cast<size_t>(s)]; ++t) {
+        const int u = u0 + t;
+        for (int j = pd.lo[static_cast<size_t>(u - 1)]; j <= pd.hi[static_cast<size_t>(u - 1)]; ++j) {
+          if (pd.absorbing[static_cast<size_t>(j - 1)]) continue;
+          const int zr = pd.step_z_rows_rm[static_cast<size_t>(u) * K + (j - 1)];
+          if (zr < 1 || zr > pd.n_z_gap) {
+            cpp11::stop("path_data$step_z_rows needs a row in 1..nrow(z_gap) for every non-absorbing previous state.");
+          }
+        }
+      }
+    }
+  }
+
+  mod.n_likelihood_terms = mod.n + m;
+
+  // Build stretch-per-patient CSR aligned with mod.n_pat.
+  std::vector<int> sp_id;
+  bool has_sp_id = false;
+  if (s_pat_s != R_NilValue) {
+    integers sp_r(s_pat_s);
+    if (sp_r.size() > 0) {
+      if (static_cast<int>(sp_r.size()) != m) {
+        cpp11::stop("path_data$stretch_pat_id must have length 0 or m.");
+      }
+      has_sp_id = true;
+      sp_id.resize(static_cast<size_t>(m));
+      for (int s = 0; s < m; ++s) {
+        const int pid = sp_r[s];
+        if (pid < 0) cpp11::stop("path_data$stretch_pat_id must be non-negative 0-based integers.");
+        sp_id[static_cast<size_t>(s)] = pid;
+      }
+    }
+  }
+
+  int n_pat_tot = mod.n_pat;
+  if (n_pat_tot_s != R_NilValue && Rf_length(n_pat_tot_s) >= 1) {
+    n_pat_tot = std::max(n_pat_tot, cpp11::as_cpp<int>(n_pat_tot_s));
+  }
+
+  if (mod.has_pat || has_sp_id) {
+    mod.has_pat = true;
+    if (has_sp_id) {
+      for (int s = 0; s < m; ++s) {
+        if (sp_id[static_cast<size_t>(s)] + 1 > n_pat_tot) {
+          n_pat_tot = sp_id[static_cast<size_t>(s)] + 1;
+        }
+      }
+    } else {
+      // Observed rows were clustered but stretches have no pat_id -> assign each
+      // stretch its own cluster id after existing patients.
+      sp_id.resize(static_cast<size_t>(m));
+      for (int s = 0; s < m; ++s) sp_id[static_cast<size_t>(s)] = n_pat_tot + s;
+      n_pat_tot += m;
+    }
+    // Extend observed pat_ptr if new stretch-only patients increased n_pat.
+    if (n_pat_tot > mod.n_pat) {
+      mod.pat_ptr.resize(static_cast<size_t>(n_pat_tot + 1), mod.n);
+      mod.n_pat = n_pat_tot;
+    }
+  } else {
+    // Unclustered: each observed row (0..n-1) and each stretch (n..n+m-1) is its own unit.
+    sp_id.resize(static_cast<size_t>(m));
+    for (int s = 0; s < m; ++s) sp_id[static_cast<size_t>(s)] = mod.n + s;
+    const int new_npat = mod.n + m;
+    mod.pat_ptr.resize(static_cast<size_t>(new_npat + 1), mod.n);
+    mod.n_pat = new_npat;
+  }
+
+  pd.stretch_pat_ptr.assign(static_cast<size_t>(mod.n_pat + 1), 0);
+  for (int s = 0; s < m; ++s) {
+    pd.stretch_pat_ptr[static_cast<size_t>(sp_id[static_cast<size_t>(s)] + 1)]++;
+  }
+  for (int c = 0; c < mod.n_pat; ++c) {
+    pd.stretch_pat_ptr[static_cast<size_t>(c + 1)] += pd.stretch_pat_ptr[static_cast<size_t>(c)];
+  }
+  pd.stretch_pat_idx.resize(static_cast<size_t>(m));
+  std::vector<int> cur(pd.stretch_pat_ptr.begin(), pd.stretch_pat_ptr.begin() + mod.n_pat);
+  for (int s = 0; s < m; ++s) {
+    const int pid = sp_id[static_cast<size_t>(s)];
+    pd.stretch_pat_idx[static_cast<size_t>(cur[static_cast<size_t>(pid)]++)] = s;
   }
 }
 
@@ -958,6 +1331,1026 @@ bool eval_penalty_logdet_and_traces(
   return true;
 }
 
+// Build a read-only mostr::paths::Problem pointing to mod.paths (stretches only).
+mostr::paths::Problem make_po_stretch_problem(const NonpoModel& mod) {
+  const auto& pd = mod.paths;
+  mostr::paths::Problem prob;
+  prob.thresholds = mod.M;
+  prob.p = mod.p_loc;
+  prob.n_obs = 0;
+  prob.n_gap = pd.n_gap;
+  prob.x_gap = pd.x_gap_rm.data();
+  prob.x_prev = pd.has_prev ? pd.x_prev_rm.data() : nullptr;
+  prob.absorbing = pd.absorbing.data();
+  prob.m = pd.m;
+  prob.first_row = pd.first_row.data();
+  prob.first_prev = pd.has_prev ? pd.first_prev.data() : nullptr;
+  prob.first_step = pd.first_step.data();
+  prob.n_steps = pd.n_steps.data();
+  prob.stretch_weight = pd.stretch_weight.data();
+  prob.n_steps_total = pd.n_steps_total;
+  prob.lo = pd.lo.data();
+  prob.hi = pd.hi.data();
+  prob.step_rows = pd.step_rows_rm.data();
+  if (pd.n_start_weights > 0) {
+    prob.n_start_weights = pd.n_start_weights;
+    prob.start_weights = pd.start_weights_rm.data();
+    prob.start_weight_index = pd.start_weight_index.data();
+  }
+  return prob;
+}
+
+inline void eval_nonpo_cutpoints_range(
+    const double eta_mid,
+    const double* shifts,
+    const int kb,
+    const int ke,
+    double* up,
+    double* low) {
+  for (int m = kb; m < ke; ++m) {
+    const double z = eta_mid + shifts[m];
+    const double e = std::exp(-std::fabs(z));
+    const double big = 1.0 / (1.0 + e);
+    const double small = e * big;
+    up[m] = z >= 0.0 ? big : small;
+    low[m] = z >= 0.0 ? small : big;
+  }
+}
+
+// Compute log-likelihood of stretches only (returns false if |u_g| > kUMaxGuard
+// or any weighted stretch is impossible). Uses fixed chunk partitioning for
+// 0.0e+00 bit-exactness across 1T vs >1T.
+bool eval_stretches_nll_only(
+    const NonpoModel& mod,
+    const double* theta,
+    const std::vector<double>& A_rm,
+    const int n_threads,
+    double& ll_stretches_out) {
+  ll_stretches_out = 0.0;
+  const auto& pd = mod.paths;
+  if (!pd.has_paths || pd.m == 0) return true;
+
+  const int M = mod.M;
+  const int G = mod.G;
+  const int K = mod.K;
+  const int k0 = mod.k0;
+  const int p_loc = mod.p_loc;
+  const int q_tot = mod.q_tot;
+  const double alpha_mid = theta[0];
+  const double* beta = theta + 1;
+  const double* delta = theta + 1 + p_loc;
+
+  if (q_tot == 0 || mod.p_npo == 0 || G == 0) {
+    std::vector<double> alpha(static_cast<size_t>(M), alpha_mid);
+    for (int g = 0; g < G; ++g) {
+      if (!std::isfinite(delta[g]) || std::fabs(delta[g]) > kUMaxGuard) return false;
+    }
+    for (int m = k0 - 1; m >= 0; --m) alpha[static_cast<size_t>(m)] = alpha[static_cast<size_t>(m + 1)] + std::exp(delta[m]);
+    for (int m = k0 + 1; m < M; ++m) alpha[static_cast<size_t>(m)] = alpha[static_cast<size_t>(m - 1)] - std::exp(delta[m - 1]);
+    mostr::paths::Problem prob = make_po_stretch_problem(mod);
+    mostr::paths::Output out;
+    out.order = 0;
+    mostr::paths::evaluate(prob, alpha.data(), beta, out, n_threads);
+    if (!std::isfinite(out.loglik)) return false;
+    ll_stretches_out = out.loglik;
+    return true;
+  }
+
+  // General non_po (q_tot > 0 && p_npo > 0 && G > 0).
+  const int n_z = pd.n_z_gap;
+  std::vector<double> z_shifts(static_cast<size_t>(n_z) * M, 0.0);
+  std::vector<double> gap_buf(static_cast<size_t>(G));
+  for (int rz = 0; rz < n_z; ++rz) {
+    const double* zr = pd.z_gap_rm.data() + static_cast<size_t>(rz) * q_tot;
+    for (int g = 0; g < G; ++g) {
+      double ug = delta[g];
+      for (int q = 0; q < q_tot; ++q) ug += zr[q] * A_rm[static_cast<size_t>(q) * G + g];
+      if (!std::isfinite(ug) || std::fabs(ug) > kUMaxGuard) return false;
+      gap_buf[static_cast<size_t>(g)] = std::exp(ug);
+    }
+    double* sh = z_shifts.data() + static_cast<size_t>(rz) * M;
+    sh[k0] = 0.0;
+    for (int m = k0 - 1; m >= 0; --m) sh[m] = sh[m + 1] + gap_buf[static_cast<size_t>(m)];
+    for (int m = k0 + 1; m < M; ++m) sh[m] = sh[m - 1] - gap_buf[static_cast<size_t>(m - 1)];
+  }
+
+  std::vector<double> eta_gap(static_cast<size_t>(pd.n_gap), 0.0);
+  for (int r = 0; r < pd.n_gap; ++r) {
+    eta_gap[static_cast<size_t>(r)] =
+        mostr::paths::detail::dot(pd.x_gap_rm.data() + static_cast<size_t>(r) * p_loc, beta, p_loc);
+  }
+  std::vector<double> eta_prev(static_cast<size_t>(K), 0.0);
+  if (pd.has_prev) {
+    for (int j = 0; j < K; ++j) {
+      eta_prev[static_cast<size_t>(j)] =
+          mostr::paths::detail::dot(pd.x_prev_rm.data() + static_cast<size_t>(j) * p_loc, beta, p_loc);
+    }
+  }
+
+  const int m_tot = pd.m;
+  const int n_chunks = (m_tot >= 256) ? 16 : ((m_tot >= 64) ? 4 : 1);
+  std::vector<double> ll_ch(static_cast<size_t>(n_chunks), 0.0);
+  std::vector<unsigned char> bad_ch(static_cast<size_t>(n_chunks), 0);
+
+  auto run_chunk = [&](const int ch) {
+    const int s0 = static_cast<int>((static_cast<long long>(ch) * m_tot) / n_chunks);
+    const int s1 = static_cast<int>((static_cast<long long>(ch + 1) * m_tot) / n_chunks);
+    std::vector<double> up(static_cast<size_t>(M));
+    std::vector<double> low(static_cast<size_t>(M));
+    std::vector<double> a_prev(static_cast<size_t>(K));
+    std::vector<double> a_cur(static_cast<size_t>(K));
+    double ll_loc = 0.0;
+
+    for (int s = s0; s < s1; ++s) {
+      const double weight = pd.stretch_weight[static_cast<size_t>(s)];
+      if (weight == 0.0) continue;
+      const int first = pd.first_step[static_cast<size_t>(s)] - 1;
+      const int steps = pd.n_steps[static_cast<size_t>(s)];
+      const int sw_idx = pd.n_start_weights > 0 ? pd.start_weight_index[static_cast<size_t>(s)] : 0;
+      const double* sw = sw_idx > 0
+          ? pd.start_weights_rm.data() + static_cast<size_t>(sw_idx - 1) * K
+          : nullptr;
+      const int fprev = (sw == nullptr && pd.has_prev) ? pd.first_prev[static_cast<size_t>(s)] : 1;
+
+      double log_f = 0.0;
+      double scale_prod = 1.0;
+      for (int t = 1; t <= steps; ++t) {
+        const int u = first + t - 1;
+        const int out_lo = pd.lo[static_cast<size_t>(u)];
+        const int out_hi = pd.hi[static_cast<size_t>(u)];
+        const int kb = std::max(1, out_lo - 1) - 1;
+        const int ke = std::min(M, out_hi);
+        std::fill(a_cur.begin() + (out_lo - 1), a_cur.begin() + out_hi, 0.0);
+
+        if (t == 1) {
+          if (sw == nullptr) {
+            const int row = pd.first_row[static_cast<size_t>(s)] - 1;
+            const int zrow = pd.first_z_row[static_cast<size_t>(s)] - 1;
+            const double eta_loc = alpha_mid + eta_gap[static_cast<size_t>(row)] +
+                                   eta_prev[static_cast<size_t>(fprev - 1)];
+            eval_nonpo_cutpoints_range(eta_loc, z_shifts.data() + static_cast<size_t>(zrow) * M,
+                                       kb, ke, up.data(), low.data());
+            for (int y = out_lo; y <= out_hi; ++y) {
+              const double py = mostr::paths::detail::cell_probability(up.data(), low.data(), M, y);
+              if (py < 0.0) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+              a_cur[static_cast<size_t>(y - 1)] = py;
+            }
+          } else {
+            for (int j = 1; j <= K; ++j) {
+              const double wj = sw[j - 1];
+              if (!(wj > 0.0)) continue;
+              const int row = pd.step_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+              const int zrow = pd.step_z_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+              const double eta_loc = alpha_mid + eta_gap[static_cast<size_t>(row)] +
+                                     eta_prev[static_cast<size_t>(j - 1)];
+              eval_nonpo_cutpoints_range(eta_loc, z_shifts.data() + static_cast<size_t>(zrow) * M,
+                                         kb, ke, up.data(), low.data());
+              for (int y = out_lo; y <= out_hi; ++y) {
+                const double py = mostr::paths::detail::cell_probability(up.data(), low.data(), M, y);
+                if (py < 0.0) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+                a_cur[static_cast<size_t>(y - 1)] += wj * py;
+              }
+            }
+          }
+        } else {
+          for (int j = pd.lo[static_cast<size_t>(u - 1)]; j <= pd.hi[static_cast<size_t>(u - 1)]; ++j) {
+            const double aj = a_prev[static_cast<size_t>(j - 1)];
+            if (pd.absorbing[static_cast<size_t>(j - 1)]) {
+              if (j >= out_lo && j <= out_hi) a_cur[static_cast<size_t>(j - 1)] += aj;
+              continue;
+            }
+            const int row = pd.step_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+            const int zrow = pd.step_z_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+            const double eta_loc = alpha_mid + eta_gap[static_cast<size_t>(row)] +
+                                   eta_prev[static_cast<size_t>(j - 1)];
+            eval_nonpo_cutpoints_range(eta_loc, z_shifts.data() + static_cast<size_t>(zrow) * M,
+                                       kb, ke, up.data(), low.data());
+            for (int y = out_lo; y <= out_hi; ++y) {
+              const double py = mostr::paths::detail::cell_probability(up.data(), low.data(), M, y);
+              if (py < 0.0) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+              a_cur[static_cast<size_t>(y - 1)] += aj * py;
+            }
+          }
+        }
+        double total = 0.0;
+        for (int y = out_lo; y <= out_hi; ++y) total += a_cur[static_cast<size_t>(y - 1)];
+        if (!(total > 0.0) || !std::isfinite(total)) {
+          bad_ch[static_cast<size_t>(ch)] = 1;
+          return;
+        }
+        mostr::paths::detail::accumulate_probability(total, scale_prod, log_f);
+        const double inv_tot = 1.0 / total;
+        for (int y = out_lo; y <= out_hi; ++y) a_cur[static_cast<size_t>(y - 1)] *= inv_tot;
+        a_prev.swap(a_cur);
+      }
+      log_f += std::log(scale_prod);
+      if (!std::isfinite(log_f)) {
+        bad_ch[static_cast<size_t>(ch)] = 1;
+        return;
+      }
+      ll_loc += weight * log_f;
+    }
+    ll_ch[static_cast<size_t>(ch)] = ll_loc;
+  };
+
+  if (n_threads > 1 && n_chunks > 1) {
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(static) num_threads(n_threads)
+    for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
+#else
+    for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
+#endif
+  } else {
+    for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
+  }
+
+  double ll = 0.0;
+  for (int ch = 0; ch < n_chunks; ++ch) {
+    if (bad_ch[static_cast<size_t>(ch)]) return false;
+    ll += ll_ch[static_cast<size_t>(ch)];
+  }
+  ll_stretches_out = ll;
+  return true;
+}
+
+// Add stretch log-likelihood, exact NLL gradient, and exact NLL Hessian into
+// (ll_out, grad_nll, H_nll). Mirrors lower triangle of H_nll to upper triangle
+// on exit when need_hess is true. Deterministic chunked OpenMP guarantees
+// 0.0e+00 bit-exactness across 1T vs >1T.
+bool eval_stretches_nll_grad_hess(
+    const NonpoModel& mod,
+    const double* theta,
+    const std::vector<double>& A_rm,
+    const int n_threads,
+    const bool need_hess,
+    double& ll_out,
+    std::vector<double>& grad_nll,
+    std::vector<double>& H_nll) {
+  const auto& pd = mod.paths;
+  if (!pd.has_paths || pd.m == 0) return true;
+
+  const int K = mod.K;
+  const int M = mod.M;
+  const int G = mod.G;
+  const int k0 = mod.k0;
+  const int p_loc = mod.p_loc;
+  const int q_tot = mod.q_tot;
+  const int P = mod.P_tot;
+  const int off_d = 1 + p_loc;
+  const int off_g = 1 + p_loc + G;
+  const double alpha_mid = theta[0];
+  const double* beta = theta + 1;
+  const double* delta = theta + off_d;
+
+  // Sub-case A: s()-only (q_tot == 0 || p_npo == 0 || G == 0).
+  // Exact Jacobian transformation of mostr::paths::evaluate() PO (score, Hessian)
+  // plus diagonal delta_g curvature term.
+  if (q_tot == 0 || mod.p_npo == 0 || G == 0) {
+    std::vector<double> Delta(static_cast<size_t>(G), 0.0);
+    std::vector<double> alpha(static_cast<size_t>(M), alpha_mid);
+    for (int g = 0; g < G; ++g) {
+      if (!std::isfinite(delta[g]) || std::fabs(delta[g]) > kUMaxGuard) return false;
+      Delta[static_cast<size_t>(g)] = std::exp(delta[g]);
+    }
+    for (int m = k0 - 1; m >= 0; --m) {
+      alpha[static_cast<size_t>(m)] = alpha[static_cast<size_t>(m + 1)] + Delta[static_cast<size_t>(m)];
+    }
+    for (int m = k0 + 1; m < M; ++m) {
+      alpha[static_cast<size_t>(m)] = alpha[static_cast<size_t>(m - 1)] - Delta[static_cast<size_t>(m - 1)];
+    }
+
+    const int q_po = M + p_loc;
+    mostr::paths::Problem prob = make_po_stretch_problem(mod);
+    std::vector<double> score_po(static_cast<size_t>(q_po), 0.0);
+    std::vector<double> hess_po(need_hess ? static_cast<size_t>(q_po) * q_po : 0, 0.0);
+    mostr::paths::Output out;
+    out.order = need_hess ? 2 : 1;
+    out.total_score = score_po.data();
+    out.hessian = need_hess ? hess_po.data() : nullptr;
+    mostr::paths::evaluate(prob, alpha.data(), beta, out, n_threads);
+    if (!std::isfinite(out.loglik)) return false;
+
+    ll_out += out.loglik;
+
+    // Gradient transformation: grad_nll = -d ell / d theta.
+    double sum_ga = 0.0;
+    for (int m = 0; m < M; ++m) sum_ga += score_po[static_cast<size_t>(m)];
+    grad_nll[0] -= sum_ga;
+    for (int j = 0; j < p_loc; ++j) {
+      grad_nll[static_cast<size_t>(1 + j)] -= score_po[static_cast<size_t>(M + j)];
+    }
+    std::vector<double> d_ell_delta(static_cast<size_t>(G), 0.0);
+    {
+      double psum = 0.0;
+      for (int g = 0; g < k0; ++g) {
+        psum += score_po[static_cast<size_t>(g)];
+        d_ell_delta[static_cast<size_t>(g)] = Delta[static_cast<size_t>(g)] * psum;
+      }
+      double ssum = 0.0;
+      for (int g = G - 1; g >= k0; --g) {
+        ssum += score_po[static_cast<size_t>(g + 1)];
+        d_ell_delta[static_cast<size_t>(g)] = -Delta[static_cast<size_t>(g)] * ssum;
+      }
+      for (int g = 0; g < G; ++g) {
+        grad_nll[static_cast<size_t>(off_d + g)] -= d_ell_delta[static_cast<size_t>(g)];
+      }
+    }
+
+    if (need_hess) {
+      // Build M x M Jacobian J_alpha[m, c] where c = 0 is alpha_mid and c = 1+g is delta_g.
+      std::vector<double> J_a(static_cast<size_t>(M) * M, 0.0);
+      std::vector<int> ad_idx(static_cast<size_t>(M));
+      ad_idx[0] = 0;
+      for (int g = 0; g < G; ++g) ad_idx[static_cast<size_t>(1 + g)] = off_d + g;
+      for (int m = 0; m < M; ++m) {
+        J_a[static_cast<size_t>(0) * M + m] = 1.0;
+        if (m < k0) {
+          for (int g = m; g < k0; ++g) J_a[static_cast<size_t>(1 + g) * M + m] = Delta[static_cast<size_t>(g)];
+        } else if (m > k0) {
+          for (int g = k0; g < m; ++g) J_a[static_cast<size_t>(1 + g) * M + m] = -Delta[static_cast<size_t>(g)];
+        }
+      }
+      // tmp_aa = H_aa * J_a [M x M]
+      std::vector<double> tmp_aa(static_cast<size_t>(M) * M, 0.0);
+      for (int c = 0; c < M; ++c) {
+        for (int m1 = 0; m1 < M; ++m1) {
+          double s = 0.0;
+          for (int m2 = 0; m2 < M; ++m2) {
+            s += hess_po[static_cast<size_t>(m2) * q_po + m1] * J_a[static_cast<size_t>(c) * M + m2];
+          }
+          tmp_aa[static_cast<size_t>(c) * M + m1] = s;
+        }
+      }
+      // H_nll[ad, ad] -= J_a^T * H_aa * J_a
+      for (int c2 = 0; c2 < M; ++c2) {
+        const int g2 = ad_idx[static_cast<size_t>(c2)];
+        for (int c1 = 0; c1 < M; ++c1) {
+          const int g1 = ad_idx[static_cast<size_t>(c1)];
+          double s = 0.0;
+          for (int m = 0; m < M; ++m) {
+            s += J_a[static_cast<size_t>(c1) * M + m] * tmp_aa[static_cast<size_t>(c2) * M + m];
+          }
+          H_nll[static_cast<size_t>(g2) * P + g1] -= s;
+        }
+      }
+      // Diagonal delta_g curvature: H_nll[delta_g, delta_g] -= d ell / d delta_g.
+      for (int g = 0; g < G; ++g) {
+        const int gi = off_d + g;
+        H_nll[static_cast<size_t>(gi) * P + gi] -= d_ell_delta[static_cast<size_t>(g)];
+      }
+      // H_nll[ad, beta] and H_nll[beta, ad] -= J_a^T * H_ab
+      for (int l = 0; l < p_loc; ++l) {
+        const int gl = 1 + l;
+        for (int c = 0; c < M; ++c) {
+          const int gc = ad_idx[static_cast<size_t>(c)];
+          double s = 0.0;
+          for (int m = 0; m < M; ++m) {
+            s += J_a[static_cast<size_t>(c) * M + m] * hess_po[static_cast<size_t>(M + l) * q_po + m];
+          }
+          H_nll[static_cast<size_t>(gl) * P + gc] -= s;
+          H_nll[static_cast<size_t>(gc) * P + gl] -= s;
+        }
+      }
+      // H_nll[beta, beta] -= H_bb
+      for (int l2 = 0; l2 < p_loc; ++l2) {
+        for (int l1 = 0; l1 < p_loc; ++l1) {
+          H_nll[static_cast<size_t>(1 + l2) * P + (1 + l1)] -=
+              hess_po[static_cast<size_t>(M + l2) * q_po + (M + l1)];
+        }
+      }
+    }
+    return true;
+  }
+
+  // Sub-case B: General non_po (q_tot > 0 && p_npo > 0 && G > 0).
+  const int n_z = pd.n_z_gap;
+  std::vector<double> z_Delta(static_cast<size_t>(n_z) * G, 0.0);
+  std::vector<double> z_shifts(static_cast<size_t>(n_z) * M, 0.0);
+  for (int rz = 0; rz < n_z; ++rz) {
+    const double* zr = pd.z_gap_rm.data() + static_cast<size_t>(rz) * q_tot;
+    double* Dz = z_Delta.data() + static_cast<size_t>(rz) * G;
+    for (int g = 0; g < G; ++g) {
+      double ug = delta[g];
+      for (int q = 0; q < q_tot; ++q) ug += zr[q] * A_rm[static_cast<size_t>(q) * G + g];
+      if (!std::isfinite(ug) || std::fabs(ug) > kUMaxGuard) return false;
+      Dz[g] = std::exp(ug);
+    }
+    double* sh = z_shifts.data() + static_cast<size_t>(rz) * M;
+    sh[k0] = 0.0;
+    for (int m = k0 - 1; m >= 0; --m) sh[m] = sh[m + 1] + Dz[m];
+    for (int m = k0 + 1; m < M; ++m) sh[m] = sh[m - 1] - Dz[m - 1];
+  }
+
+  // Precompute c_z[rz, m, b_idx] = sum_g sigma_{m, g} * Delta_z[rz, g] * B_t[g, b]
+  // when Hessian is requested so g_eta[m] takes O(P) with zero inner G loop.
+  std::vector<int> term_b_off(static_cast<size_t>(mod.n_terms), 0);
+  int n_b_tot = 0;
+  for (int tm = 0; tm < mod.n_terms; ++tm) {
+    term_b_off[static_cast<size_t>(tm)] = n_b_tot;
+    n_b_tot += mod.term_ks[static_cast<size_t>(tm)];
+  }
+  std::vector<double> c_z;
+  if (need_hess && n_b_tot > 0) {
+    c_z.assign(static_cast<size_t>(n_z) * M * n_b_tot, 0.0);
+    for (int rz = 0; rz < n_z; ++rz) {
+      const double* Dz = z_Delta.data() + static_cast<size_t>(rz) * G;
+      for (int m = 0; m < M; ++m) {
+        if (m == k0) continue;
+        double* cz_m = c_z.data() + (static_cast<size_t>(rz) * M + m) * n_b_tot;
+        const int g_lo = (m < k0) ? m : k0;
+        const int g_hi = (m < k0) ? k0 : m;
+        const double sgn = (m < k0) ? 1.0 : -1.0;
+        for (int tm = 0; tm < mod.n_terms; ++tm) {
+          const int ks = mod.term_ks[static_cast<size_t>(tm)];
+          const int boff = term_b_off[static_cast<size_t>(tm)];
+          const double* Bt = mod.term_B_rm[static_cast<size_t>(tm)].data();
+          for (int b = 0; b < ks; ++b) {
+            double acc = 0.0;
+            for (int g = g_lo; g < g_hi; ++g) {
+              acc += Dz[g] * Bt[static_cast<size_t>(g) * ks + b];
+            }
+            cz_m[boff + b] = sgn * acc;
+          }
+        }
+      }
+    }
+  }
+
+  std::vector<double> eta_gap(static_cast<size_t>(pd.n_gap), 0.0);
+  for (int r = 0; r < pd.n_gap; ++r) {
+    eta_gap[static_cast<size_t>(r)] =
+        mostr::paths::detail::dot(pd.x_gap_rm.data() + static_cast<size_t>(r) * p_loc, beta, p_loc);
+  }
+  std::vector<double> eta_prev(static_cast<size_t>(K), 0.0);
+  if (pd.has_prev) {
+    for (int j = 0; j < K; ++j) {
+      eta_prev[static_cast<size_t>(j)] =
+          mostr::paths::detail::dot(pd.x_prev_rm.data() + static_cast<size_t>(j) * p_loc, beta, p_loc);
+    }
+  }
+
+  const int m_tot = pd.m;
+  const int n_chunks = (m_tot >= 256) ? 16 : ((m_tot >= 64) ? 4 : 1);
+  const int q2_sz = q_tot * q_tot;
+
+  std::vector<double> ll_ch(static_cast<size_t>(n_chunks), 0.0);
+  std::vector<unsigned char> bad_ch(static_cast<size_t>(n_chunks), 0);
+  std::vector<std::vector<double>> grad_ch(static_cast<size_t>(n_chunks));
+  std::vector<std::vector<double>> H_ch(static_cast<size_t>(n_chunks));
+  std::vector<std::vector<double>> d_sum_ch(static_cast<size_t>(n_chunks));
+  std::vector<std::vector<double>> d_z_ch(static_cast<size_t>(n_chunks));
+  std::vector<std::vector<double>> d_Q_ch(static_cast<size_t>(n_chunks));
+
+  for (int ch = 0; ch < n_chunks; ++ch) {
+    grad_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(P), 0.0);
+    if (need_hess) {
+      H_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(P) * P, 0.0);
+      d_sum_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(G), 0.0);
+      d_z_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(G) * q_tot, 0.0);
+      d_Q_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(G) * q2_sz, 0.0);
+    }
+  }
+
+  auto run_chunk = [&](const int ch) {
+    const int s0 = static_cast<int>((static_cast<long long>(ch) * m_tot) / n_chunks);
+    const int s1 = static_cast<int>((static_cast<long long>(ch + 1) * m_tot) / n_chunks);
+    if (s0 >= s1) return;
+
+    int longest = 1;
+    for (int s = s0; s < s1; ++s) longest = std::max(longest, pd.n_steps[static_cast<size_t>(s)]);
+
+    const size_t pairs = static_cast<size_t>(longest + 1) * K;
+    std::vector<int> row_tab(pairs, -1);
+    std::vector<int> zrow_tab(pairs, -1);
+    std::vector<double> prob_tab(pairs * K);
+    std::vector<double> s_tab(pairs * M);
+    std::vector<double> u_tab(need_hess ? pairs * M : 0);
+    std::vector<double> fwd(static_cast<size_t>(longest + 1) * K, 0.0);
+    std::vector<double> bwd(static_cast<size_t>(longest + 1) * K, 0.0);
+    std::vector<double> scale(static_cast<size_t>(longest + 1), 1.0);
+    std::vector<double> up(static_cast<size_t>(M));
+    std::vector<double> low(static_cast<size_t>(M));
+    std::vector<double> diff(static_cast<size_t>(M));
+    std::vector<double> v(static_cast<size_t>(M));
+    std::vector<double> wg(static_cast<size_t>(G));
+    std::vector<double> x_full(static_cast<size_t>(p_loc));
+    std::vector<double> score_s(static_cast<size_t>(P));
+    std::vector<double> guZ_s(static_cast<size_t>(G) * q_tot);
+    std::vector<double> g_eta(need_hess ? static_cast<size_t>(M) * P : 0);
+    std::vector<double> dM_b(need_hess ? static_cast<size_t>(P) : 0);
+    std::vector<double> da_in(need_hess ? static_cast<size_t>(K) * P : 0);
+    std::vector<double> da_out(da_in.size());
+
+    double* gloc_ch = grad_ch[static_cast<size_t>(ch)].data();
+    double* Hloc = need_hess ? H_ch[static_cast<size_t>(ch)].data() : nullptr;
+    double* dsum = need_hess ? d_sum_ch[static_cast<size_t>(ch)].data() : nullptr;
+    double* dz = need_hess ? d_z_ch[static_cast<size_t>(ch)].data() : nullptr;
+    double* dQ = need_hess ? d_Q_ch[static_cast<size_t>(ch)].data() : nullptr;
+    double ll_loc = 0.0;
+
+    for (int s = s0; s < s1; ++s) {
+      const double weight = pd.stretch_weight[static_cast<size_t>(s)];
+      if (weight == 0.0) continue;
+      const int first = pd.first_step[static_cast<size_t>(s)] - 1;
+      const int steps = pd.n_steps[static_cast<size_t>(s)];
+      const int sw_idx = pd.n_start_weights > 0 ? pd.start_weight_index[static_cast<size_t>(s)] : 0;
+      const double* sw = sw_idx > 0
+          ? pd.start_weights_rm.data() + static_cast<size_t>(sw_idx - 1) * K
+          : nullptr;
+      const int fprev = (sw == nullptr && pd.has_prev) ? pd.first_prev[static_cast<size_t>(s)] : 1;
+
+      auto pair = [&](int t, int j) {
+        return static_cast<size_t>(t) * K + (j - 1);
+      };
+      auto in_range = [&](int t, int& in_lo, int& in_hi) {
+        const int u = first + t - 1;
+        if (t == 1) {
+          in_lo = sw != nullptr ? 1 : fprev;
+          in_hi = sw != nullptr ? K : fprev;
+        } else {
+          in_lo = pd.lo[static_cast<size_t>(u - 1)];
+          in_hi = pd.hi[static_cast<size_t>(u - 1)];
+        }
+      };
+
+      // Precompute cell probs, s_k, and (if need_hess) u_logis_k.
+      for (int t = 1; t <= steps; ++t) {
+        const int u = first + t - 1;
+        int in_lo, in_hi;
+        in_range(t, in_lo, in_hi);
+        const int out_lo = pd.lo[static_cast<size_t>(u)];
+        const int out_hi = pd.hi[static_cast<size_t>(u)];
+        const int kb = std::max(1, out_lo - 1) - 1;
+        const int ke = std::min(M, out_hi);
+        for (int j = in_lo; j <= in_hi; ++j) {
+          if (t == 1 && sw != nullptr && !(sw[j - 1] > 0.0)) continue;
+          if (t > 1 && pd.absorbing[static_cast<size_t>(j - 1)]) continue;
+          const int row = (t == 1 && sw == nullptr)
+              ? pd.first_row[static_cast<size_t>(s)] - 1
+              : pd.step_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+          const int zrow = (t == 1 && sw == nullptr)
+              ? pd.first_z_row[static_cast<size_t>(s)] - 1
+              : pd.step_z_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+          const size_t at = pair(t, j);
+          row_tab[at] = row;
+          zrow_tab[at] = zrow;
+          const double eta_loc = alpha_mid + eta_gap[static_cast<size_t>(row)] +
+                                 eta_prev[static_cast<size_t>(j - 1)];
+          eval_nonpo_cutpoints_range(eta_loc, z_shifts.data() + static_cast<size_t>(zrow) * M,
+                                     kb, ke, up.data(), low.data());
+          double* prob = prob_tab.data() + at * K;
+          for (int y = out_lo; y <= out_hi; ++y) {
+            prob[y - 1] = mostr::paths::detail::cell_probability(up.data(), low.data(), M, y);
+          }
+          double* s_row = s_tab.data() + at * M;
+          for (int m = kb; m < ke; ++m) s_row[m] = up[static_cast<size_t>(m)] * low[static_cast<size_t>(m)];
+          if (need_hess) {
+            double* u_row = u_tab.data() + at * M;
+            for (int m = kb; m < ke; ++m) {
+              u_row[m] = s_row[m] * (low[static_cast<size_t>(m)] - up[static_cast<size_t>(m)]);
+            }
+          }
+        }
+      }
+
+      // Pass 1: forward recursion.
+      double log_f = 0.0;
+      double scale_prod = 1.0;
+      for (int t = 1; t <= steps; ++t) {
+        const int u = first + t - 1;
+        const int out_lo = pd.lo[static_cast<size_t>(u)];
+        const int out_hi = pd.hi[static_cast<size_t>(u)];
+        double* a_t = fwd.data() + static_cast<size_t>(t) * K;
+        std::fill(a_t + (out_lo - 1), a_t + out_hi, 0.0);
+        if (t == 1) {
+          if (sw == nullptr) {
+            const double* prob = prob_tab.data() + pair(1, fprev) * K;
+            for (int y = out_lo; y <= out_hi; ++y) {
+              if (prob[y - 1] < 0.0) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+              a_t[y - 1] = prob[y - 1];
+            }
+          } else {
+            for (int j = 1; j <= K; ++j) {
+              const double wj = sw[j - 1];
+              if (!(wj > 0.0)) continue;
+              const double* prob = prob_tab.data() + pair(1, j) * K;
+              for (int y = out_lo; y <= out_hi; ++y) {
+                if (prob[y - 1] < 0.0) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+                a_t[y - 1] += wj * prob[y - 1];
+              }
+            }
+          }
+        } else {
+          const double* a_prev = fwd.data() + static_cast<size_t>(t - 1) * K;
+          for (int j = pd.lo[static_cast<size_t>(u - 1)]; j <= pd.hi[static_cast<size_t>(u - 1)]; ++j) {
+            const double aj = a_prev[j - 1];
+            if (pd.absorbing[static_cast<size_t>(j - 1)]) {
+              if (j >= out_lo && j <= out_hi) a_t[j - 1] += aj;
+              continue;
+            }
+            const double* prob = prob_tab.data() + pair(t, j) * K;
+            for (int y = out_lo; y <= out_hi; ++y) {
+              if (prob[y - 1] < 0.0) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+              a_t[y - 1] += aj * prob[y - 1];
+            }
+          }
+        }
+        double total = 0.0;
+        for (int y = out_lo; y <= out_hi; ++y) total += a_t[y - 1];
+        if (!(total > 0.0) || !std::isfinite(total)) {
+          bad_ch[static_cast<size_t>(ch)] = 1;
+          return;
+        }
+        scale[static_cast<size_t>(t)] = total;
+        mostr::paths::detail::accumulate_probability(total, scale_prod, log_f);
+        const double inv_tot = 1.0 / total;
+        for (int y = out_lo; y <= out_hi; ++y) a_t[y - 1] *= inv_tot;
+      }
+      log_f += std::log(scale_prod);
+      if (!std::isfinite(log_f)) { bad_ch[static_cast<size_t>(ch)] = 1; return; }
+      ll_loc += weight * log_f;
+
+      // Pass 2: backward recursion.
+      {
+        const int u_last = first + steps - 1;
+        double* b_last = bwd.data() + static_cast<size_t>(steps) * K;
+        std::fill(b_last, b_last + K, 0.0);
+        for (int y = pd.lo[static_cast<size_t>(u_last)]; y <= pd.hi[static_cast<size_t>(u_last)]; ++y) {
+          b_last[y - 1] = 1.0;
+        }
+        for (int t = steps; t >= 2; --t) {
+          const int u = first + t - 1;
+          const double* b_t = bwd.data() + static_cast<size_t>(t) * K;
+          double* b_prev = bwd.data() + static_cast<size_t>(t - 1) * K;
+          std::fill(b_prev, b_prev + K, 0.0);
+          const int out_lo = pd.lo[static_cast<size_t>(u)];
+          const int out_hi = pd.hi[static_cast<size_t>(u)];
+          const double inv_s = 1.0 / scale[static_cast<size_t>(t)];
+          for (int j = pd.lo[static_cast<size_t>(u - 1)]; j <= pd.hi[static_cast<size_t>(u - 1)]; ++j) {
+            double val = 0.0;
+            if (pd.absorbing[static_cast<size_t>(j - 1)]) {
+              if (j >= out_lo && j <= out_hi) val = b_t[j - 1];
+            } else {
+              const double* prob = prob_tab.data() + pair(t, j) * K;
+              for (int y = out_lo; y <= out_hi; ++y) val += prob[y - 1] * b_t[y - 1];
+            }
+            b_prev[j - 1] = val * inv_s;
+          }
+        }
+      }
+
+      // Pass 3: exact score and (if need_hess) exact Hessian.
+      std::fill(score_s.begin(), score_s.end(), 0.0);
+      std::fill(guZ_s.begin(), guZ_s.end(), 0.0);
+      for (int t = 1; t <= steps; ++t) {
+        const int u = first + t - 1;
+        const int out_lo = pd.lo[static_cast<size_t>(u)];
+        const int out_hi = pd.hi[static_cast<size_t>(u)];
+        const double* b_t = bwd.data() + static_cast<size_t>(t) * K;
+        const double inv_scale = 1.0 / scale[static_cast<size_t>(t)];
+        const int kb = std::max(1, out_lo - 1) - 1;
+        const int ke = std::min(M, out_hi);
+        for (int m = kb; m < ke; ++m) {
+          const int k1 = m + 1;
+          const double b_k = (k1 >= out_lo && k1 <= out_hi) ? b_t[k1 - 1] : 0.0;
+          const double b_k1 = (k1 + 1 >= out_lo && k1 + 1 <= out_hi) ? b_t[k1] : 0.0;
+          diff[static_cast<size_t>(m)] = b_k1 - b_k;
+        }
+        const bool propagate = need_hess && (t < steps);
+        if (propagate) {
+          std::fill(da_out.begin() + static_cast<size_t>(out_lo - 1) * P,
+                    da_out.begin() + static_cast<size_t>(out_hi) * P, 0.0);
+        }
+        int in_lo, in_hi;
+        in_range(t, in_lo, in_hi);
+        const double* a_prev = fwd.data() + static_cast<size_t>(t - 1) * K;
+        for (int j = in_lo; j <= in_hi; ++j) {
+          if (t == 1 && sw != nullptr && !(sw[j - 1] > 0.0)) continue;
+          const double aj = (t == 1) ? (sw != nullptr ? sw[j - 1] : 1.0) : a_prev[j - 1];
+          const double* da_j = (need_hess && t > 1)
+              ? (da_in.data() + static_cast<size_t>(j - 1) * P)
+              : nullptr;
+          if (t > 1 && pd.absorbing[static_cast<size_t>(j - 1)]) {
+            if (propagate && j >= out_lo && j <= out_hi) {
+              double* da_y = da_out.data() + static_cast<size_t>(j - 1) * P;
+              for (int b = 0; b < P; ++b) da_y[b] += da_j[b] * inv_scale;
+            }
+            continue;
+          }
+
+          const size_t at = pair(t, j);
+          const int row = row_tab[at];
+          const int zrow = zrow_tab[at];
+          const double* x = pd.x_gap_rm.data() + static_cast<size_t>(row) * p_loc;
+          if (pd.has_prev) {
+            const double* xp = pd.x_prev_rm.data() + static_cast<size_t>(j - 1) * p_loc;
+            for (int l = 0; l < p_loc; ++l) x_full[static_cast<size_t>(l)] = x[l] + xp[l];
+            x = x_full.data();
+          }
+          const double* z_row = pd.z_gap_rm.data() + static_cast<size_t>(zrow) * q_tot;
+          const double* Dz = z_Delta.data() + static_cast<size_t>(zrow) * G;
+          const double* s_row = s_tab.data() + at * M;
+          const double coef = aj * inv_scale;
+
+          double m_sum = 0.0;
+          for (int m = kb; m < ke; ++m) {
+            const double vm = s_row[m] * diff[static_cast<size_t>(m)];
+            v[static_cast<size_t>(m)] = vm;
+            m_sum += vm;
+          }
+          // O(M) prefix / negative-suffix computation of w_g = Delta_g * sum_m sigma_{m,g} v_m.
+          {
+            double psum = 0.0;
+            for (int g = 0; g < k0; ++g) {
+              if (g >= kb && g < ke) psum += v[static_cast<size_t>(g)];
+              wg[static_cast<size_t>(g)] = Dz[g] * psum;
+            }
+            double ssum = 0.0;
+            for (int g = G - 1; g >= k0; --g) {
+              const int m = g + 1;
+              if (m >= kb && m < ke) ssum += v[static_cast<size_t>(m)];
+              wg[static_cast<size_t>(g)] = -Dz[g] * ssum;
+            }
+          }
+
+          // Accumulate log-likelihood score for stretch s.
+          const double c_msum = coef * m_sum;
+          score_s[0] += c_msum;
+          for (int l = 0; l < p_loc; ++l) score_s[static_cast<size_t>(1 + l)] += c_msum * x[l];
+          for (int g = 0; g < G; ++g) {
+            const double c_wg = coef * wg[static_cast<size_t>(g)];
+            score_s[static_cast<size_t>(off_d + g)] += c_wg;
+            double* guz_g = guZ_s.data() + static_cast<size_t>(g) * q_tot;
+            for (int q = 0; q < q_tot; ++q) guz_g[q] += c_wg * z_row[q];
+          }
+
+          if (!need_hess) continue;
+
+          // Build exact gradient vectors g_eta[m] = d eta_m / d theta for m in [kb, ke).
+          for (int m = kb; m < ke; ++m) {
+            double* gm = g_eta.data() + static_cast<size_t>(m) * P;
+            gm[0] = 1.0;
+            for (int l = 0; l < p_loc; ++l) gm[1 + l] = x[l];
+            std::fill(gm + off_d, gm + off_g, 0.0);
+            if (m < k0) {
+              for (int g = m; g < k0; ++g) gm[off_d + g] = Dz[g];
+            } else if (m > k0) {
+              for (int g = k0; g < m; ++g) gm[off_d + g] = -Dz[g];
+            }
+            if (m == k0) {
+              std::fill(gm + off_g, gm + P, 0.0);
+            } else {
+              const double* cz_m = c_z.data() + (static_cast<size_t>(zrow) * M + m) * n_b_tot;
+              for (int tm = 0; tm < mod.n_terms; ++tm) {
+                const int zs = mod.term_z_start[static_cast<size_t>(tm)];
+                const int qt = mod.term_z_len[static_cast<size_t>(tm)];
+                const int ks = mod.term_ks[static_cast<size_t>(tm)];
+                const int gbase = off_g + mod.term_gamma_start[static_cast<size_t>(tm)];
+                const int boff = term_b_off[static_cast<size_t>(tm)];
+                for (int b = 0; b < ks; ++b) {
+                  const double cb = cz_m[boff + b];
+                  const int col0 = gbase + b * qt;
+                  for (int r = 0; r < qt; ++r) gm[col0 + r] = z_row[zs + r] * cb;
+                }
+              }
+            }
+          }
+
+          // Hessian Term 1: logistic curvature -sum_m (weight * coef * diff[m] * u_logis[m]) g_eta[m] g_eta[m]^T.
+          const double* u_row = u_tab.data() + at * M;
+          for (int m = kb; m < ke; ++m) {
+            const double hm = weight * coef * diff[static_cast<size_t>(m)] * u_row[m];
+            if (hm == 0.0) continue;
+            const double* gm = g_eta.data() + static_cast<size_t>(m) * P;
+            for (int c = 0; c < P; ++c) {
+              const double gc = -hm * gm[c];
+              if (gc == 0.0) continue;
+              double* Hcol = Hloc + static_cast<size_t>(c) * P;
+              for (int r = c; r < P; ++r) Hcol[r] += gc * gm[r];
+            }
+          }
+
+          // Hessian Term 2: exponential gap curvature -sum_g (weight * coef * w_g) (grad u_g)(grad u_g)^T.
+          for (int g = 0; g < G; ++g) {
+            const double d_ig = -weight * coef * wg[static_cast<size_t>(g)];
+            if (d_ig == 0.0) continue;
+            dsum[g] += d_ig;
+            double* dz_g = dz + static_cast<size_t>(g) * q_tot;
+            double* dQ_g = dQ + static_cast<size_t>(g) * q2_sz;
+            for (int q1 = 0; q1 < q_tot; ++q1) {
+              const double wz1 = d_ig * z_row[q1];
+              dz_g[q1] += wz1;
+              double* row_q1 = dQ_g + static_cast<size_t>(q1) * q_tot;
+              for (int q2 = q1; q2 < q_tot; ++q2) row_q1[q2] += wz1 * z_row[q2];
+            }
+          }
+
+          // Hessian Term 3: forward-backward cross term -(weight / scale_t) * (da_j dM_b^T + dM_b da_j^T).
+          if (t > 1) {
+            dM_b[0] = m_sum;
+            for (int l = 0; l < p_loc; ++l) dM_b[static_cast<size_t>(1 + l)] = m_sum * x[l];
+            for (int g = 0; g < G; ++g) dM_b[static_cast<size_t>(off_d + g)] = wg[static_cast<size_t>(g)];
+            for (int tm = 0; tm < mod.n_terms; ++tm) {
+              const int zs = mod.term_z_start[static_cast<size_t>(tm)];
+              const int qt = mod.term_z_len[static_cast<size_t>(tm)];
+              const int ks = mod.term_ks[static_cast<size_t>(tm)];
+              const int gbase = off_g + mod.term_gamma_start[static_cast<size_t>(tm)];
+              const double* Bt = mod.term_B_rm[static_cast<size_t>(tm)].data();
+              for (int b = 0; b < ks; ++b) {
+                double cb = 0.0;
+                for (int g = 0; g < G; ++g) {
+                  cb += wg[static_cast<size_t>(g)] * Bt[static_cast<size_t>(g) * ks + b];
+                }
+                const int col0 = gbase + b * qt;
+                for (int r = 0; r < qt; ++r) dM_b[static_cast<size_t>(col0 + r)] = z_row[zs + r] * cb;
+              }
+            }
+            const double sc_x = -weight * inv_scale;
+            for (int c = 0; c < P; ++c) {
+              const double dc = sc_x * da_j[c];
+              const double mc = sc_x * dM_b[static_cast<size_t>(c)];
+              double* Hcol = Hloc + static_cast<size_t>(c) * P;
+              for (int r = c; r < P; ++r) {
+                Hcol[r] += dc * dM_b[static_cast<size_t>(r)] + mc * da_j[r];
+              }
+            }
+          }
+
+          // Forward propagation of Da_t(y) for next step.
+          if (propagate) {
+            const double* prob = prob_tab.data() + at * K;
+            for (int y = out_lo; y <= out_hi; ++y) {
+              double* da_y = da_out.data() + static_cast<size_t>(y - 1) * P;
+              if (da_j != nullptr) {
+                const double wp = prob[y - 1] * inv_scale;
+                for (int b = 0; b < P; ++b) da_y[b] += da_j[b] * wp;
+              }
+              if (y - 1 >= 1) {
+                const double cs_lo = coef * s_row[y - 2];
+                const double* gm_lo = g_eta.data() + static_cast<size_t>(y - 2) * P;
+                for (int b = 0; b < P; ++b) da_y[b] += cs_lo * gm_lo[b];
+              }
+              if (y <= M) {
+                const double cs_hi = coef * s_row[y - 1];
+                const double* gm_hi = g_eta.data() + static_cast<size_t>(y - 1) * P;
+                for (int b = 0; b < P; ++b) da_y[b] -= cs_hi * gm_hi[b];
+              }
+            }
+          }
+        }
+        if (propagate) std::swap(da_in, da_out);
+      }
+
+      // Project guZ_s into score_s[off_g..].
+      for (int tm = 0; tm < mod.n_terms; ++tm) {
+        const int zs = mod.term_z_start[static_cast<size_t>(tm)];
+        const int qt = mod.term_z_len[static_cast<size_t>(tm)];
+        const int ks = mod.term_ks[static_cast<size_t>(tm)];
+        const int gbase = off_g + mod.term_gamma_start[static_cast<size_t>(tm)];
+        const double* Bt = mod.term_B_rm[static_cast<size_t>(tm)].data();
+        for (int b = 0; b < ks; ++b) {
+          for (int r = 0; r < qt; ++r) {
+            double acc = 0.0;
+            for (int g = 0; g < G; ++g) {
+              acc += guZ_s[static_cast<size_t>(g) * q_tot + zs + r] *
+                     Bt[static_cast<size_t>(g) * ks + b];
+            }
+            score_s[static_cast<size_t>(gbase + b * qt + r)] = acc;
+          }
+        }
+      }
+
+      // Subtract weight * score_s from NLL gradient (grad_nll = -score_ll).
+      for (int b = 0; b < P; ++b) {
+        gloc_ch[b] -= weight * score_s[static_cast<size_t>(b)];
+      }
+      // Hessian Term 4: +weight * score_s * score_s^T (for NLL = -log f).
+      if (need_hess) {
+        for (int c = 0; c < P; ++c) {
+          const double sc = weight * score_s[static_cast<size_t>(c)];
+          if (sc == 0.0) continue;
+          double* Hcol = Hloc + static_cast<size_t>(c) * P;
+          for (int r = c; r < P; ++r) Hcol[r] += sc * score_s[static_cast<size_t>(r)];
+        }
+      }
+    }
+    ll_ch[static_cast<size_t>(ch)] = ll_loc;
+  };
+
+  if (n_threads > 1 && n_chunks > 1) {
+#ifdef _OPENMP
+    #pragma omp parallel for schedule(static) num_threads(n_threads)
+    for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
+#else
+    for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
+#endif
+  } else {
+    for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
+  }
+
+  for (int ch = 0; ch < n_chunks; ++ch) {
+    if (bad_ch[static_cast<size_t>(ch)]) return false;
+  }
+
+  // Deterministic sequential reduction over ch = 0..n_chunks-1.
+  std::vector<double> dsum_tot(need_hess ? static_cast<size_t>(G) : 0, 0.0);
+  std::vector<double> dz_tot(need_hess ? static_cast<size_t>(G) * q_tot : 0, 0.0);
+  std::vector<double> dQ_tot(need_hess ? static_cast<size_t>(G) * q2_sz : 0, 0.0);
+
+  for (int ch = 0; ch < n_chunks; ++ch) {
+    ll_out += ll_ch[static_cast<size_t>(ch)];
+    const auto& gc = grad_ch[static_cast<size_t>(ch)];
+    for (int b = 0; b < P; ++b) grad_nll[static_cast<size_t>(b)] += gc[static_cast<size_t>(b)];
+    if (need_hess) {
+      const auto& Hc = H_ch[static_cast<size_t>(ch)];
+      for (int c = 0; c < P; ++c) {
+        for (int r = c; r < P; ++r) {
+          H_nll[static_cast<size_t>(c) * P + r] += Hc[static_cast<size_t>(c) * P + r];
+        }
+      }
+      for (int g = 0; g < G; ++g) dsum_tot[static_cast<size_t>(g)] += d_sum_ch[static_cast<size_t>(ch)][static_cast<size_t>(g)];
+      for (size_t idx = 0; idx < dz_tot.size(); ++idx) dz_tot[idx] += d_z_ch[static_cast<size_t>(ch)][idx];
+      for (size_t idx = 0; idx < dQ_tot.size(); ++idx) dQ_tot[idx] += d_Q_ch[static_cast<size_t>(ch)][idx];
+    }
+  }
+
+  if (need_hess) {
+    for (int g = 0; g < G; ++g) {
+      double* dQ_g = dQ_tot.data() + static_cast<size_t>(g) * q2_sz;
+      for (int q1 = 0; q1 < q_tot; ++q1) {
+        for (int q2 = q1 + 1; q2 < q_tot; ++q2) {
+          dQ_g[static_cast<size_t>(q2) * q_tot + q1] = dQ_g[static_cast<size_t>(q1) * q_tot + q2];
+        }
+      }
+    }
+    for (int g = 0; g < G; ++g) {
+      H_nll[static_cast<size_t>(off_d + g) * P + (off_d + g)] += dsum_tot[static_cast<size_t>(g)];
+    }
+    for (int t = 0; t < mod.n_terms; ++t) {
+      const int zs = mod.term_z_start[static_cast<size_t>(t)];
+      const int qt = mod.term_z_len[static_cast<size_t>(t)];
+      const int ks = mod.term_ks[static_cast<size_t>(t)];
+      const int gbase = off_g + mod.term_gamma_start[static_cast<size_t>(t)];
+      const double* Bt = mod.term_B_rm[static_cast<size_t>(t)].data();
+      for (int g = 0; g < G; ++g) {
+        const int col = off_d + g;
+        const double* dz_g = dz_tot.data() + static_cast<size_t>(g) * q_tot;
+        for (int b = 0; b < ks; ++b) {
+          const double Bgb = Bt[static_cast<size_t>(g) * ks + b];
+          if (Bgb == 0.0) continue;
+          for (int r = 0; r < qt; ++r) {
+            const int row = gbase + b * qt + r;
+            H_nll[static_cast<size_t>(col) * P + row] += Bgb * dz_g[zs + r];
+          }
+        }
+      }
+    }
+    for (int t1 = 0; t1 < mod.n_terms; ++t1) {
+      const int zs1 = mod.term_z_start[static_cast<size_t>(t1)];
+      const int q1t = mod.term_z_len[static_cast<size_t>(t1)];
+      const int ks1 = mod.term_ks[static_cast<size_t>(t1)];
+      const int gb1 = off_g + mod.term_gamma_start[static_cast<size_t>(t1)];
+      const double* B1 = mod.term_B_rm[static_cast<size_t>(t1)].data();
+      for (int t2 = 0; t2 <= t1; ++t2) {
+        const int zs2 = mod.term_z_start[static_cast<size_t>(t2)];
+        const int q2t = mod.term_z_len[static_cast<size_t>(t2)];
+        const int ks2 = mod.term_ks[static_cast<size_t>(t2)];
+        const int gb2 = off_g + mod.term_gamma_start[static_cast<size_t>(t2)];
+        const double* B2 = mod.term_B_rm[static_cast<size_t>(t2)].data();
+        for (int b1 = 0; b1 < ks1; ++b1) {
+          const int b2_max = (t1 == t2) ? b1 : (ks2 - 1);
+          for (int b2 = 0; b2 <= b2_max; ++b2) {
+            for (int r1 = 0; r1 < q1t; ++r1) {
+              const int row = gb1 + b1 * q1t + r1;
+              const int r2_max = (t1 == t2 && b1 == b2) ? r1 : (q2t - 1);
+              for (int r2 = 0; r2 <= r2_max; ++r2) {
+                const int col = gb2 + b2 * q2t + r2;
+                double s = 0.0;
+                for (int g = 0; g < G; ++g) {
+                  const double bb = B1[static_cast<size_t>(g) * ks1 + b1] *
+                                    B2[static_cast<size_t>(g) * ks2 + b2];
+                  if (bb != 0.0) {
+                    s += bb * dQ_tot[static_cast<size_t>(g) * q2_sz +
+                                     static_cast<size_t>(zs1 + r1) * q_tot +
+                                     (zs2 + r2)];
+                  }
+                }
+                H_nll[static_cast<size_t>(col) * P + row] += s;
+              }
+            }
+          }
+        }
+      }
+    }
+    for (int j = 0; j < P; ++j) {
+      for (int i = j + 1; i < P; ++i) {
+        H_nll[static_cast<size_t>(i) * P + j] = H_nll[static_cast<size_t>(j) * P + i];
+      }
+    }
+  }
+  return true;
+}
+
 // Fast negative log-likelihood-only evaluation for Armijo line search.
 // Uses fixed chunk partitioning (independent of n_threads) for 0.0e+00
 // bit-exactness across n_threads = 1 vs n_threads > 1.
@@ -982,6 +2375,8 @@ double eval_nll_only(
   std::vector<double> A_rm;
   build_A_matrix(mod, theta, A_rm);
 
+  double ll = 0.0;
+  if (n > 0) {
   const int n_chunks = (n >= 2048) ? 8 : ((n >= 512) ? 4 : 1);
   std::vector<double> ll_chunks(static_cast<size_t>(n_chunks), 0.0);
   std::vector<unsigned char> bad_chunks(static_cast<size_t>(n_chunks), 0);
@@ -1077,7 +2472,6 @@ double eval_nll_only(
     for (int ch = 0; ch < n_chunks; ++ch) run_chunk(ch);
   }
 
-  double ll = 0.0;
   for (int ch = 0; ch < n_chunks; ++ch) {
     if (bad_chunks[static_cast<size_t>(ch)]) {
       ll_out = -std::numeric_limits<double>::infinity();
@@ -1085,6 +2479,17 @@ double eval_nll_only(
     }
     ll += ll_chunks[static_cast<size_t>(ch)];
   }
+  }  // if (n > 0)
+
+  if (mod.paths.has_paths) {
+    double ll_s = 0.0;
+    if (!eval_stretches_nll_only(mod, theta, A_rm, n_threads, ll_s)) {
+      ll_out = -std::numeric_limits<double>::infinity();
+      return std::numeric_limits<double>::infinity();
+    }
+    ll += ll_s;
+  }
+
   ll_out = ll;
   const double pen = eval_penalty_quad_grad(mod, sp, theta, nullptr);
   return -ll + pen;
@@ -1119,6 +2524,11 @@ bool eval_nll_grad_hess(
   std::vector<double> A_rm;
   build_A_matrix(mod, theta, A_rm);
 
+  double ll = 0.0;
+  grad_nll.assign(static_cast<size_t>(P), 0.0);
+  if (need_hess) H_nll.assign(static_cast<size_t>(P) * P, 0.0);
+
+  if (n > 0) {
   const int n_chunks = (n >= 2048) ? 8 : ((n >= 512) ? 4 : 1);
   const int q2_sz = q_tot * q_tot;
 
@@ -1424,13 +2834,10 @@ bool eval_nll_grad_hess(
   }
 
   // Deterministic sequential reduction over ch = 0..n_chunks-1.
-  double ll = 0.0;
-  grad_nll.assign(static_cast<size_t>(P), 0.0);
   std::vector<double> guZ_tot(static_cast<size_t>(G) * q_tot, 0.0);
   std::vector<double> dsum_tot(need_hess ? static_cast<size_t>(G) : 0, 0.0);
   std::vector<double> dz_tot(need_hess ? static_cast<size_t>(G) * q_tot : 0, 0.0);
   std::vector<double> dQ_tot(need_hess ? static_cast<size_t>(G) * q2_sz : 0, 0.0);
-  if (need_hess) H_nll.assign(static_cast<size_t>(P) * P, 0.0);
 
   for (int ch = 0; ch < n_chunks; ++ch) {
     ll += ll_chunks[static_cast<size_t>(ch)];
@@ -1569,6 +2976,15 @@ bool eval_nll_grad_hess(
       }
     }
   }
+  }  // if (n > 0)
+
+  if (mod.paths.has_paths) {
+    if (!eval_stretches_nll_grad_hess(mod, theta, A_rm, n_threads, need_hess,
+                                      ll, grad_nll, H_nll)) {
+      ll_out = -std::numeric_limits<double>::infinity();
+      return false;
+    }
+  }
 
   ll_out = ll;
   return true;
@@ -1604,19 +3020,87 @@ void eval_J_cluster(
   std::vector<double> pen_grad(static_cast<size_t>(P), 0.0);
   eval_penalty_quad_grad(mod, sp, theta, pen_grad.data());
 
-  // Count represented clusters (at least one positive-weight row).
+  // Count represented clusters (at least one positive-weight observed row or stretch).
   int n_active_pat = 0;
   std::vector<unsigned char> pat_active(static_cast<size_t>(n_pat), 0);
   for (int c = 0; c < n_pat; ++c) {
+    bool active = false;
     const int p0 = mod.pat_ptr[static_cast<size_t>(c)];
     const int p1 = mod.pat_ptr[static_cast<size_t>(c + 1)];
     for (int k = p0; k < p1; ++k) {
       const int i = mod.pat_rows[static_cast<size_t>(k)];
       if (w == nullptr || w[i] != 0.0) {
-        pat_active[static_cast<size_t>(c)] = 1;
-        ++n_active_pat;
+        active = true;
         break;
       }
+    }
+    if (!active && mod.paths.has_paths) {
+      const int sp0 = mod.paths.stretch_pat_ptr[static_cast<size_t>(c)];
+      const int sp1 = mod.paths.stretch_pat_ptr[static_cast<size_t>(c + 1)];
+      for (int k = sp0; k < sp1; ++k) {
+        const int s = mod.paths.stretch_pat_idx[static_cast<size_t>(k)];
+        if (mod.paths.stretch_weight[static_cast<size_t>(s)] != 0.0) {
+          active = true;
+          break;
+        }
+      }
+    }
+    if (active) {
+      pat_active[static_cast<size_t>(c)] = 1;
+      ++n_active_pat;
+    }
+  }
+
+  // Precompute stretch lookup tables once when paths are present.
+  const bool path_active = mod.paths.has_paths && mod.paths.m > 0;
+  const bool path_npo = path_active && (q_tot > 0 && mod.p_npo > 0 && G > 0);
+  std::vector<double> p_eta_gap;
+  std::vector<double> p_eta_prev;
+  std::vector<double> p_Delta;
+  std::vector<double> p_shifts;
+  int p_max_steps = 1;
+  if (path_active) {
+    const auto& pd = mod.paths;
+    for (int s = 0; s < pd.m; ++s) {
+      if (pd.n_steps[static_cast<size_t>(s)] > p_max_steps) {
+        p_max_steps = pd.n_steps[static_cast<size_t>(s)];
+      }
+    }
+    p_eta_gap.assign(static_cast<size_t>(pd.n_gap), 0.0);
+    for (int r = 0; r < pd.n_gap; ++r) {
+      p_eta_gap[static_cast<size_t>(r)] =
+          mostr::paths::detail::dot(pd.x_gap_rm.data() + static_cast<size_t>(r) * p_loc, beta, p_loc);
+    }
+    p_eta_prev.assign(static_cast<size_t>(mod.K), 0.0);
+    if (pd.has_prev) {
+      for (int j = 0; j < mod.K; ++j) {
+        p_eta_prev[static_cast<size_t>(j)] =
+            mostr::paths::detail::dot(pd.x_prev_rm.data() + static_cast<size_t>(j) * p_loc, beta, p_loc);
+      }
+    }
+    if (path_npo) {
+      p_Delta.assign(static_cast<size_t>(pd.n_z_gap) * G, 0.0);
+      p_shifts.assign(static_cast<size_t>(pd.n_z_gap) * M, 0.0);
+      for (int rz = 0; rz < pd.n_z_gap; ++rz) {
+        const double* zr = pd.z_gap_rm.data() + static_cast<size_t>(rz) * q_tot;
+        double* Dz = p_Delta.data() + static_cast<size_t>(rz) * G;
+        for (int g = 0; g < G; ++g) {
+          double ug = delta[g];
+          for (int q = 0; q < q_tot; ++q) ug += zr[q] * A_rm[static_cast<size_t>(q) * G + g];
+          Dz[g] = std::exp(std::max(-500.0, std::min(500.0, ug)));
+        }
+        double* sh = p_shifts.data() + static_cast<size_t>(rz) * M;
+        sh[k0] = 0.0;
+        for (int m = k0 - 1; m >= 0; --m) sh[m] = sh[m + 1] + Dz[m];
+        for (int m = k0 + 1; m < M; ++m) sh[m] = sh[m - 1] - Dz[m - 1];
+      }
+    } else {
+      p_Delta.assign(static_cast<size_t>(std::max(G, 1)), 0.0);
+      p_shifts.assign(static_cast<size_t>(M), 0.0);
+      for (int g = 0; g < G; ++g) p_Delta[static_cast<size_t>(g)] = std::exp(std::max(-500.0, std::min(500.0, delta[g])));
+      p_shifts[static_cast<size_t>(k0)] = 0.0;
+      for (int m = k0 - 1; m >= 0; --m) p_shifts[static_cast<size_t>(m)] = p_shifts[static_cast<size_t>(m + 1)] + p_Delta[static_cast<size_t>(m)];
+      for (int m = k0 + 1; m < M; ++m) p_shifts[static_cast<size_t>(m)] = p_shifts[static_cast<size_t>(m - 1)] - p_Delta[static_cast<size_t>(m - 1)];
     }
   }
 
@@ -1640,6 +3124,23 @@ void eval_J_cluster(
     std::vector<double> d_buf(static_cast<size_t>(std::max(G, 1)));
     std::vector<double> sc(static_cast<size_t>(P));
     std::vector<double> guZ(static_cast<size_t>(G) * q_tot);
+
+    // Per-chunk stretch scratch buffers (allocated only when path_active).
+    const int K = mod.K;
+    const size_t p_pairs = path_active ? static_cast<size_t>(p_max_steps + 1) * K : 0;
+    std::vector<int> p_row_tab(p_pairs, -1);
+    std::vector<int> p_zrow_tab(path_npo ? p_pairs : 0, -1);
+    std::vector<double> p_prob_tab(p_pairs * K);
+    std::vector<double> p_s_tab(p_pairs * M);
+    std::vector<double> p_fwd(path_active ? static_cast<size_t>(p_max_steps + 1) * K : 0);
+    std::vector<double> p_bwd(path_active ? static_cast<size_t>(p_max_steps + 1) * K : 0);
+    std::vector<double> p_scale(path_active ? static_cast<size_t>(p_max_steps + 1) : 0);
+    std::vector<double> p_up(path_active ? static_cast<size_t>(M) : 0);
+    std::vector<double> p_low(path_active ? static_cast<size_t>(M) : 0);
+    std::vector<double> p_diff(path_active ? static_cast<size_t>(M) : 0);
+    std::vector<double> p_v(path_active ? static_cast<size_t>(M) : 0);
+    std::vector<double> p_wg(path_active ? static_cast<size_t>(std::max(G, 1)) : 0);
+    std::vector<double> p_xfull(path_active ? static_cast<size_t>(p_loc) : 0);
 
     for (int c = c0; c < c1; ++c) {
       if (!pat_active[static_cast<size_t>(c)]) continue;
@@ -1742,6 +3243,215 @@ void eval_J_cluster(
         }
       }
 
+      // Accumulate stretch NLL scores (-weight * d log f / d theta) for patient c.
+      if (path_active) {
+        const auto& pd = mod.paths;
+        const int sp0 = pd.stretch_pat_ptr[static_cast<size_t>(c)];
+        const int sp1 = pd.stretch_pat_ptr[static_cast<size_t>(c + 1)];
+        auto pair = [&](int t, int j) { return static_cast<size_t>(t) * K + (j - 1); };
+        for (int s_idx = sp0; s_idx < sp1; ++s_idx) {
+          const int s = pd.stretch_pat_idx[static_cast<size_t>(s_idx)];
+          const double weight = pd.stretch_weight[static_cast<size_t>(s)];
+          if (weight == 0.0) continue;
+          const int first = pd.first_step[static_cast<size_t>(s)] - 1;
+          const int steps = pd.n_steps[static_cast<size_t>(s)];
+          const int sw_idx = pd.n_start_weights > 0 ? pd.start_weight_index[static_cast<size_t>(s)] : 0;
+          const double* sw = sw_idx > 0
+              ? pd.start_weights_rm.data() + static_cast<size_t>(sw_idx - 1) * K
+              : nullptr;
+          const int fprev = (sw == nullptr && pd.has_prev) ? pd.first_prev[static_cast<size_t>(s)] : 1;
+
+          auto in_range = [&](int t, int& in_lo, int& in_hi) {
+            const int u = first + t - 1;
+            if (t == 1) {
+              in_lo = sw != nullptr ? 1 : fprev;
+              in_hi = sw != nullptr ? K : fprev;
+            } else {
+              in_lo = pd.lo[static_cast<size_t>(u - 1)];
+              in_hi = pd.hi[static_cast<size_t>(u - 1)];
+            }
+          };
+
+          for (int t = 1; t <= steps; ++t) {
+            const int u = first + t - 1;
+            int in_lo, in_hi;
+            in_range(t, in_lo, in_hi);
+            const int out_lo = pd.lo[static_cast<size_t>(u)];
+            const int out_hi = pd.hi[static_cast<size_t>(u)];
+            const int kb = std::max(1, out_lo - 1) - 1;
+            const int ke = std::min(M, out_hi);
+            for (int j = in_lo; j <= in_hi; ++j) {
+              if (t == 1 && sw != nullptr && !(sw[j - 1] > 0.0)) continue;
+              if (t > 1 && pd.absorbing[static_cast<size_t>(j - 1)]) continue;
+              const int row = (t == 1 && sw == nullptr)
+                  ? pd.first_row[static_cast<size_t>(s)] - 1
+                  : pd.step_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+              const size_t at = pair(t, j);
+              p_row_tab[at] = row;
+              const double* sh = p_shifts.data();
+              if (path_npo) {
+                const int zrow = (t == 1 && sw == nullptr)
+                    ? pd.first_z_row[static_cast<size_t>(s)] - 1
+                    : pd.step_z_rows_rm[static_cast<size_t>(u) * K + (j - 1)] - 1;
+                p_zrow_tab[at] = zrow;
+                sh = p_shifts.data() + static_cast<size_t>(zrow) * M;
+              }
+              const double eta_loc = alpha_mid + p_eta_gap[static_cast<size_t>(row)] +
+                                     p_eta_prev[static_cast<size_t>(j - 1)];
+              eval_nonpo_cutpoints_range(eta_loc, sh, kb, ke, p_up.data(), p_low.data());
+              double* prob = p_prob_tab.data() + at * K;
+              for (int y = out_lo; y <= out_hi; ++y) {
+                prob[y - 1] = mostr::paths::detail::cell_probability(p_up.data(), p_low.data(), M, y);
+              }
+              double* s_row = p_s_tab.data() + at * M;
+              for (int m = kb; m < ke; ++m) s_row[m] = p_up[static_cast<size_t>(m)] * p_low[static_cast<size_t>(m)];
+            }
+          }
+
+          // Pass 1: forward.
+          bool ok_s = true;
+          for (int t = 1; t <= steps && ok_s; ++t) {
+            const int u = first + t - 1;
+            const int out_lo = pd.lo[static_cast<size_t>(u)];
+            const int out_hi = pd.hi[static_cast<size_t>(u)];
+            double* a_t = p_fwd.data() + static_cast<size_t>(t) * K;
+            std::fill(a_t + (out_lo - 1), a_t + out_hi, 0.0);
+            if (t == 1) {
+              if (sw == nullptr) {
+                const double* prob = p_prob_tab.data() + pair(1, fprev) * K;
+                for (int y = out_lo; y <= out_hi; ++y) a_t[y - 1] = prob[y - 1];
+              } else {
+                for (int j = 1; j <= K; ++j) {
+                  const double wj = sw[j - 1];
+                  if (!(wj > 0.0)) continue;
+                  const double* prob = p_prob_tab.data() + pair(1, j) * K;
+                  for (int y = out_lo; y <= out_hi; ++y) a_t[y - 1] += wj * prob[y - 1];
+                }
+              }
+            } else {
+              const double* a_prev = p_fwd.data() + static_cast<size_t>(t - 1) * K;
+              for (int j = pd.lo[static_cast<size_t>(u - 1)]; j <= pd.hi[static_cast<size_t>(u - 1)]; ++j) {
+                const double aj = a_prev[j - 1];
+                if (pd.absorbing[static_cast<size_t>(j - 1)]) {
+                  if (j >= out_lo && j <= out_hi) a_t[j - 1] += aj;
+                  continue;
+                }
+                const double* prob = p_prob_tab.data() + pair(t, j) * K;
+                for (int y = out_lo; y <= out_hi; ++y) a_t[y - 1] += aj * prob[y - 1];
+              }
+            }
+            double total = 0.0;
+            for (int y = out_lo; y <= out_hi; ++y) total += a_t[y - 1];
+            if (!(total > 0.0) || !std::isfinite(total)) { ok_s = false; break; }
+            p_scale[static_cast<size_t>(t)] = total;
+            const double inv_tot = 1.0 / total;
+            for (int y = out_lo; y <= out_hi; ++y) a_t[y - 1] *= inv_tot;
+          }
+          if (!ok_s) continue;
+
+          // Pass 2: backward.
+          {
+            const int u_last = first + steps - 1;
+            double* b_last = p_bwd.data() + static_cast<size_t>(steps) * K;
+            std::fill(b_last, b_last + K, 0.0);
+            for (int y = pd.lo[static_cast<size_t>(u_last)]; y <= pd.hi[static_cast<size_t>(u_last)]; ++y) {
+              b_last[y - 1] = 1.0;
+            }
+            for (int t = steps; t >= 2; --t) {
+              const int u = first + t - 1;
+              const double* b_t = p_bwd.data() + static_cast<size_t>(t) * K;
+              double* b_prev = p_bwd.data() + static_cast<size_t>(t - 1) * K;
+              std::fill(b_prev, b_prev + K, 0.0);
+              const int out_lo = pd.lo[static_cast<size_t>(u)];
+              const int out_hi = pd.hi[static_cast<size_t>(u)];
+              const double inv_s = 1.0 / p_scale[static_cast<size_t>(t)];
+              for (int j = pd.lo[static_cast<size_t>(u - 1)]; j <= pd.hi[static_cast<size_t>(u - 1)]; ++j) {
+                double val = 0.0;
+                if (pd.absorbing[static_cast<size_t>(j - 1)]) {
+                  if (j >= out_lo && j <= out_hi) val = b_t[j - 1];
+                } else {
+                  const double* prob = p_prob_tab.data() + pair(t, j) * K;
+                  for (int y = out_lo; y <= out_hi; ++y) val += prob[y - 1] * b_t[y - 1];
+                }
+                b_prev[j - 1] = val * inv_s;
+              }
+            }
+          }
+
+          // Pass 3: subtract weight * (d log f / d theta) into sc & guZ (NLL sign).
+          for (int t = 1; t <= steps; ++t) {
+            const int u = first + t - 1;
+            const int out_lo = pd.lo[static_cast<size_t>(u)];
+            const int out_hi = pd.hi[static_cast<size_t>(u)];
+            const double* b_t = p_bwd.data() + static_cast<size_t>(t) * K;
+            const double inv_scale = 1.0 / p_scale[static_cast<size_t>(t)];
+            const int kb = std::max(1, out_lo - 1) - 1;
+            const int ke = std::min(M, out_hi);
+            for (int m = kb; m < ke; ++m) {
+              const int k1 = m + 1;
+              const double b_k = (k1 >= out_lo && k1 <= out_hi) ? b_t[k1 - 1] : 0.0;
+              const double b_k1 = (k1 + 1 >= out_lo && k1 + 1 <= out_hi) ? b_t[k1] : 0.0;
+              p_diff[static_cast<size_t>(m)] = b_k1 - b_k;
+            }
+            int in_lo, in_hi;
+            in_range(t, in_lo, in_hi);
+            const double* a_prev = p_fwd.data() + static_cast<size_t>(t - 1) * K;
+            for (int j = in_lo; j <= in_hi; ++j) {
+              if (t == 1 && sw != nullptr && !(sw[j - 1] > 0.0)) continue;
+              if (t > 1 && pd.absorbing[static_cast<size_t>(j - 1)]) continue;
+              const double aj = (t == 1) ? (sw != nullptr ? sw[j - 1] : 1.0) : a_prev[j - 1];
+              const size_t at = pair(t, j);
+              const int row = p_row_tab[at];
+              const double* x = pd.x_gap_rm.data() + static_cast<size_t>(row) * p_loc;
+              if (pd.has_prev) {
+                const double* xp = pd.x_prev_rm.data() + static_cast<size_t>(j - 1) * p_loc;
+                for (int l = 0; l < p_loc; ++l) p_xfull[static_cast<size_t>(l)] = x[l] + xp[l];
+                x = p_xfull.data();
+              }
+              const double* s_row = p_s_tab.data() + at * M;
+              const double ncoef = -weight * aj * inv_scale;  // negative -> NLL gradient
+              double m_sum = 0.0;
+              for (int m = kb; m < ke; ++m) {
+                const double vm = s_row[m] * p_diff[static_cast<size_t>(m)];
+                p_v[static_cast<size_t>(m)] = vm;
+                m_sum += vm;
+              }
+              const double c_msum = ncoef * m_sum;
+              sc[0] += c_msum;
+              for (int l = 0; l < p_loc; ++l) sc[static_cast<size_t>(1 + l)] += c_msum * x[l];
+
+              if (G > 0) {
+                const double* Dz = path_npo
+                    ? (p_Delta.data() + static_cast<size_t>(p_zrow_tab[at]) * G)
+                    : p_Delta.data();
+                const double* z_row = path_npo
+                    ? (pd.z_gap_rm.data() + static_cast<size_t>(p_zrow_tab[at]) * q_tot)
+                    : nullptr;
+                double psum = 0.0;
+                for (int g = 0; g < k0; ++g) {
+                  if (g >= kb && g < ke) psum += p_v[static_cast<size_t>(g)];
+                  p_wg[static_cast<size_t>(g)] = Dz[g] * psum;
+                }
+                double ssum = 0.0;
+                for (int g = G - 1; g >= k0; --g) {
+                  const int m = g + 1;
+                  if (m >= kb && m < ke) ssum += p_v[static_cast<size_t>(m)];
+                  p_wg[static_cast<size_t>(g)] = -Dz[g] * ssum;
+                }
+                for (int g = 0; g < G; ++g) {
+                  const double c_wg = ncoef * p_wg[static_cast<size_t>(g)];
+                  sc[static_cast<size_t>(off_d + g)] += c_wg;
+                  if (path_npo) {
+                    double* guz_g = guZ.data() + static_cast<size_t>(g) * q_tot;
+                    for (int q = 0; q < q_tot; ++q) guz_g[q] += c_wg * z_row[q];
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       // Project guZ into sc[gamma].
       for (int t = 0; t < mod.n_terms; ++t) {
         const int zs = mod.term_z_start[static_cast<size_t>(t)];
@@ -1821,6 +3531,22 @@ void compute_default_theta_init(
     if (wi > 0.0) {
       cnt[static_cast<size_t>(mod.y[static_cast<size_t>(i)])] += wi;
       wtot += wi;
+    }
+  }
+  if (mod.n == 0 && mod.paths.has_paths) {
+    const auto& pd = mod.paths;
+    for (int s = 0; s < pd.m; ++s) {
+      const double ws = pd.stretch_weight[static_cast<size_t>(s)];
+      if (!(ws > 0.0)) continue;
+      const int first = pd.first_step[static_cast<size_t>(s)] - 1;
+      const int steps = pd.n_steps[static_cast<size_t>(s)];
+      for (int t = 0; t < steps; ++t) {
+        const int u = first + t;
+        if (pd.lo[static_cast<size_t>(u)] == pd.hi[static_cast<size_t>(u)]) {
+          cnt[static_cast<size_t>(pd.lo[static_cast<size_t>(u)] - 1)] += ws;
+          wtot += ws;
+        }
+      }
     }
   }
   for (int k = 0; k < mod.K; ++k) {
@@ -2703,8 +4429,8 @@ FullFitResult fit_nonpo_core(
         mod, w, free_idx, 1.0, maxit, inner_gtol, max_outer, reml_tol, n_threads,
         out.sp, cur, out.iter_outer, out.iter_inner_total, outer_conv);
 
-    // Quasi-REML clustering protection when multiple rows share pat_id.
-    if (use_quasi_reml && mod.has_pat && mod.n_pat < mod.n) {
+    // Quasi-REML clustering protection when multiple likelihood terms share pat_id.
+    if (use_quasi_reml && mod.has_pat && mod.n_pat < mod.n_likelihood_terms) {
       auto estimate_phi = [&](const RemlEval& ev_state, std::vector<double>& J_tmp) -> double {
         eval_J_cluster(mod, w, ev_state.inner.theta.data(), out.sp, n_threads, J_tmp);
         double tr_VJ = 0.0;
@@ -3096,5 +4822,193 @@ writable::doubles vec_to_r_doubles(const std::vector<double>& v) {
     "sp_mat"_nm = sp_mat,
     "converged"_nm = conv_out,
     "status"_nm = status_out
+  });
+}
+
+// Direct evaluator for NonpoModel with optional intermittent-missingness
+// stretches (allows nrow(X_loc) == 0 whenever path_data has m > 0 stretches).
+[[cpp11::register]] list cpp_mostr_nonpo_path_eval(
+    doubles_matrix<> X_loc,
+    doubles_matrix<> Z_npo,
+    integers y,
+    int K,
+    int kmid,
+    doubles weights,
+    integers pat_id,
+    integers term_z_start,
+    integers term_z_len,
+    list term_B_list,
+    list S_list,
+    doubles sp,
+    list path_data,
+    doubles theta,
+    bool need_hess,
+    bool compute_J_cluster,
+    int n_threads) {
+  NonpoModel mod;
+  build_model(X_loc, Z_npo, y, K, kmid, pat_id,
+              term_z_start, term_z_len, term_B_list, S_list, mod, true);
+  build_path_data(path_data, mod);
+
+  if (weights.size() != 0 && weights.size() != mod.n) {
+    cpp11::stop("weights length must be 0 or nrow(X_loc).");
+  }
+  std::vector<double> w_vec;
+  const double* w_ptr = nullptr;
+  if (weights.size() == mod.n && mod.n > 0) {
+    w_vec.resize(static_cast<size_t>(mod.n));
+    for (int i = 0; i < mod.n; ++i) {
+      const double wi = weights[i];
+      if (!std::isfinite(wi) || wi < 0.0) cpp11::stop("weights must be finite and non-negative.");
+      w_vec[static_cast<size_t>(i)] = wi;
+    }
+    w_ptr = w_vec.data();
+  }
+
+  if (sp.size() != mod.n_sp) {
+    cpp11::stop("sp length must equal length(S_list).");
+  }
+  std::vector<double> sp_v(static_cast<size_t>(mod.n_sp));
+  for (int r = 0; r < mod.n_sp; ++r) sp_v[static_cast<size_t>(r)] = sp[r];
+
+  if (theta.size() != mod.P_tot) {
+    cpp11::stop("theta length must equal P_tot.");
+  }
+  std::vector<double> th_v(static_cast<size_t>(mod.P_tot));
+  for (int j = 0; j < mod.P_tot; ++j) th_v[static_cast<size_t>(j)] = theta[j];
+
+  const int eff_threads = (n_threads > 1) ? n_threads : 1;
+  double ll = 0.0;
+  std::vector<double> grad_nll, H_nll;
+  const bool ok = eval_nll_grad_hess(
+      mod, w_ptr, th_v.data(), eff_threads, need_hess, ll, grad_nll, H_nll);
+
+  std::vector<double> pen_grad(static_cast<size_t>(mod.P_tot), 0.0);
+  const double pen_q = eval_penalty_quad_grad(mod, sp_v, th_v.data(), pen_grad.data());
+  std::vector<double> grad_pen(static_cast<size_t>(mod.P_tot), 0.0);
+  for (int j = 0; j < mod.P_tot; ++j) {
+    grad_pen[static_cast<size_t>(j)] =
+        (ok ? grad_nll[static_cast<size_t>(j)] : NA_REAL) + pen_grad[static_cast<size_t>(j)];
+  }
+  const double nll_pen = ok ? (-ll + pen_q) : std::numeric_limits<double>::infinity();
+
+  std::vector<double> J_cluster;
+  if (compute_J_cluster && ok) {
+    eval_J_cluster(mod, w_ptr, th_v.data(), sp_v, eff_threads, J_cluster);
+  }
+
+  const int P = mod.P_tot;
+  return writable::list({
+    "ok"_nm = ok,
+    "ll"_nm = ll,
+    "nll_pen"_nm = nll_pen,
+    "grad_nll"_nm = vec_to_r_doubles(grad_nll),
+    "grad_pen"_nm = vec_to_r_doubles(grad_pen),
+    "H_nll"_nm = vec_to_r_matrix(H_nll, (ok && need_hess) ? P : 0, (ok && need_hess) ? P : 0),
+    "J_cluster"_nm = vec_to_r_matrix(J_cluster, (ok && compute_J_cluster) ? P : 0, (ok && compute_J_cluster) ? P : 0)
+  });
+}
+
+// Companion REML + damped-Newton fitter for NonpoModel with intermittent-
+// missingness stretches. Shares fit_nonpo_core() verbatim with complete-data
+// cpp_mostr_nonpo_fit() while allowing nrow(X_loc) == 0 when m > 0.
+[[cpp11::register]] list cpp_mostr_nonpo_path_fit(
+    doubles_matrix<> X_loc,
+    doubles_matrix<> Z_npo,
+    integers y,
+    int K,
+    int kmid,
+    doubles weights,
+    integers pat_id,
+    integers term_z_start,
+    integers term_z_len,
+    list term_B_list,
+    list S_list,
+    doubles sp_init,
+    logicals sp_fixed_mask,
+    bool use_quasi_reml,
+    doubles theta_init,
+    int maxit,
+    double gtol,
+    int max_outer,
+    double reml_tol,
+    bool compute_vcov,
+    bool compute_uncond_vcov,
+    list path_data,
+    int n_threads) {
+  NonpoModel mod;
+  build_model(X_loc, Z_npo, y, K, kmid, pat_id,
+              term_z_start, term_z_len, term_B_list, S_list, mod, true);
+  build_path_data(path_data, mod);
+
+  if (weights.size() != 0 && weights.size() != mod.n) {
+    cpp11::stop("weights length must be 0 or nrow(X_loc).");
+  }
+  std::vector<double> w_vec;
+  const double* w_ptr = nullptr;
+  if (weights.size() == mod.n && mod.n > 0) {
+    w_vec.resize(static_cast<size_t>(mod.n));
+    for (int i = 0; i < mod.n; ++i) {
+      const double wi = weights[i];
+      if (!std::isfinite(wi) || wi < 0.0) {
+        cpp11::stop("weights must be finite and non-negative.");
+      }
+      w_vec[static_cast<size_t>(i)] = wi;
+    }
+    w_ptr = w_vec.data();
+  }
+
+  if (sp_init.size() != mod.n_sp || sp_fixed_mask.size() != mod.n_sp) {
+    cpp11::stop("sp_init and sp_fixed_mask lengths must equal length(S_list).");
+  }
+  std::vector<double> sp_v(static_cast<size_t>(mod.n_sp));
+  std::vector<unsigned char> sp_fix(static_cast<size_t>(mod.n_sp));
+  for (int r = 0; r < mod.n_sp; ++r) {
+    const double sr = sp_init[r];
+    if (!std::isfinite(sr) || sr < 0.0) {
+      cpp11::stop("sp_init entries must be finite and non-negative.");
+    }
+    sp_v[static_cast<size_t>(r)] = sr;
+    sp_fix[static_cast<size_t>(r)] = (sp_fixed_mask[r] == TRUE) ? 1 : 0;
+  }
+
+  std::vector<double> th_init;
+  if (theta_init.size() > 0) {
+    if (theta_init.size() != mod.P_tot) {
+      cpp11::stop("theta_init length must be 0 or P_tot.");
+    }
+    th_init.resize(static_cast<size_t>(mod.P_tot));
+    for (int j = 0; j < mod.P_tot; ++j) th_init[static_cast<size_t>(j)] = theta_init[j];
+  }
+
+  const int eff_threads = (n_threads > 1) ? n_threads : 1;
+  FullFitResult res = fit_nonpo_core(
+      mod, w_ptr, sp_v, sp_fix, use_quasi_reml, th_init,
+      maxit, gtol, max_outer, reml_tol, compute_vcov, compute_uncond_vcov,
+      eff_threads);
+
+  const int P = mod.P_tot;
+  const int vc_dim = (compute_vcov && !res.V_bayes.empty()) ? P : 0;
+
+  return writable::list({
+    "theta"_nm = vec_to_r_doubles(res.inner.theta),
+    "ll"_nm = res.inner.ll,
+    "nll_pen"_nm = res.inner.nll_pen,
+    "reml"_nm = res.reml,
+    "grad"_nm = vec_to_r_doubles(res.inner.grad),
+    "H_nll"_nm = vec_to_r_matrix(res.inner.H_nll, res.inner.H_nll.empty() ? 0 : P, res.inner.H_nll.empty() ? 0 : P),
+    "H_pen"_nm = vec_to_r_matrix(res.inner.H_pen, res.inner.H_pen.empty() ? 0 : P, res.inner.H_pen.empty() ? 0 : P),
+    "J_cluster"_nm = vec_to_r_matrix(res.J_cluster, vc_dim, vc_dim),
+    "V_bayes"_nm = vec_to_r_matrix(res.V_bayes, res.V_bayes.empty() ? 0 : P, res.V_bayes.empty() ? 0 : P),
+    "V_rob"_nm = vec_to_r_matrix(res.V_rob, vc_dim, vc_dim),
+    "V_hyb"_nm = vec_to_r_matrix(res.V_hyb, vc_dim, vc_dim),
+    "V_uncond_add"_nm = vec_to_r_matrix(res.V_uncond_add, vc_dim, vc_dim),
+    "sp"_nm = vec_to_r_doubles(res.sp),
+    "phi"_nm = res.phi,
+    "edf_diag"_nm = vec_to_r_doubles(res.edf_diag),
+    "iter_inner"_nm = res.iter_inner_total,
+    "iter_outer"_nm = res.iter_outer,
+    "converged"_nm = res.converged,
+    "fail"_nm = res.fail
   });
 }

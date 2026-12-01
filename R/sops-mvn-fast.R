@@ -448,6 +448,11 @@ inferences_simulation_fast <- function(
         tb_rt = list(),
         rcs_stat_updates = list(),
         rcs_time_updates = list(),
+        miss_u_idx = integer(),
+        X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+        X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+        p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+        start_state_idx = integer(),
         n_threads = n_threads
       )
     }
@@ -639,6 +644,11 @@ inferences_simulation_fast <- function(
       tb_rt = list(),
       rcs_stat_updates = list(),
       rcs_time_updates = list(),
+      miss_u_idx = integer(),
+      X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      start_state_idx = integer(),
       n_threads = n_threads
     )
   }
@@ -889,6 +899,11 @@ inferences_avg_comparisons_time_benefit_simulation_fast <- function(
       tb_rt = tb_rt,
       rcs_stat_updates = list(),
       rcs_time_updates = list(),
+      miss_u_idx = integer(),
+      X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      start_state_idx = integer(),
       n_threads = n_threads
     )
   }
@@ -1253,6 +1268,11 @@ comparison_simulation_draws_fast <- function(
       tb_rt = list(),
       rcs_stat_updates = list(),
       rcs_time_updates = list(),
+      miss_u_idx = integer(),
+      X_init_po_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      X_init_npo_mix = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      p0_weights = matrix(numeric(0), nrow = 0L, ncol = 0L),
+      start_state_idx = integer(),
       n_threads = n_threads
     )
   }

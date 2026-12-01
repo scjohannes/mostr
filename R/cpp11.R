@@ -12,6 +12,14 @@ cpp_mostr_nonpo_bootstrap_batch <- function(X_loc, Z_npo, y, K, kmid, orig_weigh
   .Call(`_mostr_cpp_mostr_nonpo_bootstrap_batch`, X_loc, Z_npo, y, K, kmid, orig_weights, row_pat_idx, pat_weights, skip_draws, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, refit_sp, theta_init, maxit, gtol, max_outer, reml_tol, n_threads)
 }
 
+cpp_mostr_nonpo_path_eval <- function(X_loc, Z_npo, y, K, kmid, weights, pat_id, term_z_start, term_z_len, term_B_list, S_list, sp, path_data, theta, need_hess, compute_J_cluster, n_threads) {
+  .Call(`_mostr_cpp_mostr_nonpo_path_eval`, X_loc, Z_npo, y, K, kmid, weights, pat_id, term_z_start, term_z_len, term_B_list, S_list, sp, path_data, theta, need_hess, compute_J_cluster, n_threads)
+}
+
+cpp_mostr_nonpo_path_fit <- function(X_loc, Z_npo, y, K, kmid, weights, pat_id, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, theta_init, maxit, gtol, max_outer, reml_tol, compute_vcov, compute_uncond_vcov, path_data, n_threads) {
+  .Call(`_mostr_cpp_mostr_nonpo_path_fit`, X_loc, Z_npo, y, K, kmid, weights, pat_id, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, theta_init, maxit, gtol, max_outer, reml_tol, compute_vcov, compute_uncond_vcov, path_data, n_threads)
+}
+
 cpp_mostr_scores <- function(X, y_idx, alpha, beta, weights, cluster_idx, n_clusters) {
   .Call(`_mostr_cpp_mostr_scores`, X, y_idx, alpha, beta, weights, cluster_idx, n_clusters)
 }
@@ -38,6 +46,18 @@ cpp_mostr_factor_schur_cache <- function(a_diag, a_sub, ab, b) {
 
 cpp_mostr_fit <- function(x, y, K, weights, offset, penalty_matrix, initial, maxit, objtol, gradtol, paramtol, maxetastep, compute_vcov, return_info, compute_lp, kmid, scale_grad, n_grad_scale, solver_mode, cache_Daa, cache_Laa, cache_Z, cache_Ls, n_threads) {
   .Call(`_mostr_cpp_mostr_fit`, x, y, K, weights, offset, penalty_matrix, initial, maxit, objtol, gradtol, paramtol, maxetastep, compute_vcov, return_info, compute_lp, kmid, scale_grad, n_grad_scale, solver_mode, cache_Daa, cache_Laa, cache_Z, cache_Ls, n_threads)
+}
+
+cpp_path_loglik <- function(alpha, beta, x_obs, y_obs, w_obs, group_obs, n_groups, x_gap, x_prev, absorb, stretch_first_row, stretch_first_prev, stretch_first_step, stretch_n_steps, stretch_weight, step_lo, step_hi, step_rows, cluster_shift, obs_cluster, stretch_cluster, start_weights, stretch_start_weight, order, n_threads) {
+  .Call(`_mostr_cpp_path_loglik`, alpha, beta, x_obs, y_obs, w_obs, group_obs, n_groups, x_gap, x_prev, absorb, stretch_first_row, stretch_first_prev, stretch_first_step, stretch_n_steps, stretch_weight, step_lo, step_hi, step_rows, cluster_shift, obs_cluster, stretch_cluster, start_weights, stretch_start_weight, order, n_threads)
+}
+
+cpp_mostr_path_fit <- function(theta_init, thresholds, x_obs, y_obs, w_obs, group_obs, n_groups, x_gap, x_prev, absorb, stretch_first_row, stretch_first_prev, stretch_first_step, stretch_n_steps, stretch_weight, step_lo, step_hi, step_rows, start_weights, stretch_start_weight, penalty_matrix, maxit, tol, n_threads) {
+  .Call(`_mostr_cpp_mostr_path_fit`, theta_init, thresholds, x_obs, y_obs, w_obs, group_obs, n_groups, x_gap, x_prev, absorb, stretch_first_row, stretch_first_prev, stretch_first_step, stretch_n_steps, stretch_weight, step_lo, step_hi, step_rows, start_weights, stretch_start_weight, penalty_matrix, maxit, tol, n_threads)
+}
+
+cpp_path_start_weights_batch <- function(theta_draws, is_nonpo, K, kmid, term_z_start, term_z_len, term_B_list, x_gap, x_prev, z_npo_gap, absorb, start_state_idx, stretch_first_step, stretch_n_steps, step_lo, step_hi, step_rows, step_z_rows, w_prior_mat, re_offsets, n_threads) {
+  .Call(`_mostr_cpp_path_start_weights_batch`, theta_draws, is_nonpo, K, kmid, term_z_start, term_z_len, term_B_list, x_gap, x_prev, z_npo_gap, absorb, start_state_idx, stretch_first_step, stretch_n_steps, step_lo, step_hi, step_rows, step_z_rows, w_prior_mat, re_offsets, n_threads)
 }
 
 cpp_markov_update_logits <- function(previous, logits, non_absorb, absorb) {
@@ -88,10 +108,10 @@ cpp_aggregate_group_weights <- function(pat_to_u, u_to_group, pat_weights, n_u, 
   .Call(`_mostr_cpp_aggregate_group_weights`, pat_to_u, u_to_group, pat_weights, n_u, n_groups, n_threads)
 }
 
-cpp_run_sop_factorized_batch <- function(X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_time, X_prev, bvis_coef_idx, bvis_stat_idx, bvis_time_idx, bprev_coef_idx, bprev_stat_idx, bprev_prev_idx, X_vis_po, X_vis_npo, X_bp_po, X_bp_npo, pat_po_coef_idx, pat_npo_coef_idx, stat_po_coef_idx, stat_npo_coef_idx, vis_po_coef_idx, vis_npo_coef_idx, bp_po_coef_idx, bp_npo_coef_idx, cutpoints, po_coefs, npo_coefs, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, rcs_stat_updates, rcs_time_updates, n_threads) {
-  .Call(`_mostr_cpp_run_sop_factorized_batch`, X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_time, X_prev, bvis_coef_idx, bvis_stat_idx, bvis_time_idx, bprev_coef_idx, bprev_stat_idx, bprev_prev_idx, X_vis_po, X_vis_npo, X_bp_po, X_bp_npo, pat_po_coef_idx, pat_npo_coef_idx, stat_po_coef_idx, stat_npo_coef_idx, vis_po_coef_idx, vis_npo_coef_idx, bp_po_coef_idx, bp_npo_coef_idx, cutpoints, po_coefs, npo_coefs, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, rcs_stat_updates, rcs_time_updates, n_threads)
+cpp_run_sop_factorized_batch <- function(X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_time, X_prev, bvis_coef_idx, bvis_stat_idx, bvis_time_idx, bprev_coef_idx, bprev_stat_idx, bprev_prev_idx, X_vis_po, X_vis_npo, X_bp_po, X_bp_npo, pat_po_coef_idx, pat_npo_coef_idx, stat_po_coef_idx, stat_npo_coef_idx, vis_po_coef_idx, vis_npo_coef_idx, bp_po_coef_idx, bp_npo_coef_idx, cutpoints, po_coefs, npo_coefs, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, rcs_stat_updates, rcs_time_updates, miss_u_idx, X_init_po_mix, X_init_npo_mix, p0_weights, start_state_idx, n_threads) {
+  .Call(`_mostr_cpp_run_sop_factorized_batch`, X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_time, X_prev, bvis_coef_idx, bvis_stat_idx, bvis_time_idx, bprev_coef_idx, bprev_stat_idx, bprev_prev_idx, X_vis_po, X_vis_npo, X_bp_po, X_bp_npo, pat_po_coef_idx, pat_npo_coef_idx, stat_po_coef_idx, stat_npo_coef_idx, vis_po_coef_idx, vis_npo_coef_idx, bp_po_coef_idx, bp_npo_coef_idx, cutpoints, po_coefs, npo_coefs, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, rcs_stat_updates, rcs_time_updates, miss_u_idx, X_init_po_mix, X_init_npo_mix, p0_weights, start_state_idx, n_threads)
 }
 
-cpp_run_sop_nonpo_batch <- function(X_loc_init, Z_npo_init, X_loc_trans, Z_npo_trans, theta_draws, term_z_start, term_z_len, term_B_list, K, kmid, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, n_threads) {
-  .Call(`_mostr_cpp_run_sop_nonpo_batch`, X_loc_init, Z_npo_init, X_loc_trans, Z_npo_trans, theta_draws, term_z_start, term_z_len, term_B_list, K, kmid, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, n_threads)
+cpp_run_sop_nonpo_batch <- function(X_loc_init, Z_npo_init, X_loc_trans, Z_npo_trans, theta_draws, term_z_start, term_z_len, term_B_list, K, kmid, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, miss_u_idx, X_loc_init_mix, Z_npo_init_mix, p0_weights, start_state_idx, n_threads) {
+  .Call(`_mostr_cpp_run_sop_nonpo_batch`, X_loc_init, Z_npo_init, X_loc_trans, Z_npo_trans, theta_draws, term_z_start, term_z_len, term_B_list, K, kmid, skip_draws, non_absorb, absorb, n_times, profile_counts, output_mode, n_groups, row_group, row_weights, n_cf, tb_rt, miss_u_idx, X_loc_init_mix, Z_npo_init_mix, p0_weights, start_state_idx, n_threads)
 }

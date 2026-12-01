@@ -809,6 +809,11 @@ inline uint64_t splitmix64(uint64_t x) {
     list tb_rt,                        // optional real-time interpolation spec for TB
     list rcs_stat_updates,             // optional per-draw static rcs() knot specs
     list rcs_time_updates,             // optional per-draw time rcs() knot specs
+    integers miss_u_idx,               // [U_miss] 1-based into 1..U (empty = none)
+    doubles_matrix<> X_init_po_mix,    // [S * U_miss x n_po]
+    doubles_matrix<> X_init_npo_mix,   // [S * U_miss x n_npo]
+    doubles_matrix<> p0_weights,       // [S * U_miss x (1 or D)]
+    integers start_state_idx,          // [S] 1-based in 1..K (for tb_rt baseline)
     int n_threads) {
   const int U = X_init_po.nrow();
   const int T = n_times;
@@ -910,6 +915,56 @@ inline uint64_t splitmix64(uint64_t x) {
   const std::vector<double> vis_npo_rm = to_row_major(X_vis_npo);
   const std::vector<double> bp_po_rm = to_row_major(X_bp_po);
   const std::vector<double> bp_npo_rm = to_row_major(X_bp_npo);
+
+  // Optional zero-expansion mixed-start inputs (empty when U_miss == 0 -> zero overhead).
+  const int U_miss = static_cast<int>(miss_u_idx.size());
+  const bool has_mix_start = (U_miss > 0);
+  int S_mix = 0;
+  bool p0_per_draw = false;
+  const double* p0_ptr = nullptr;
+  std::vector<int> u_to_miss;
+  std::vector<int> start_state_idx_0;
+  std::vector<double> init_po_mix_rm;
+  std::vector<double> init_npo_mix_rm;
+  if (has_mix_start) {
+    S_mix = static_cast<int>(start_state_idx.size());
+    if (S_mix < 1) {
+      cpp11::stop("start_state_idx must have length >= 1 when miss_u_idx is non-empty.");
+    }
+    const int SU = S_mix * U_miss;
+    if (n_po > 0 && (X_init_po_mix.nrow() != SU || X_init_po_mix.ncol() != n_po)) {
+      cpp11::stop("X_init_po_mix must have dim [S * U_miss, n_po].");
+    }
+    if (n_npo > 0 && (X_init_npo_mix.nrow() != SU || X_init_npo_mix.ncol() != n_npo)) {
+      cpp11::stop("X_init_npo_mix must have dim [S * U_miss, n_npo].");
+    }
+    if (p0_weights.nrow() != SU || (p0_weights.ncol() != 1 && p0_weights.ncol() != D)) {
+      cpp11::stop("p0_weights must have dim [S * U_miss, 1] or [S * U_miss, D].");
+    }
+    p0_per_draw = (p0_weights.ncol() == D);
+    p0_ptr = REAL(static_cast<SEXP>(p0_weights));
+    start_state_idx_0.resize(static_cast<size_t>(S_mix));
+    for (int s = 0; s < S_mix; ++s) {
+      const int st = start_state_idx[s];
+      if (st == NA_INTEGER || st < 1 || st > K) {
+        cpp11::stop("start_state_idx entries must lie in 1..K.");
+      }
+      start_state_idx_0[static_cast<size_t>(s)] = st - 1;
+    }
+    u_to_miss.assign(static_cast<size_t>(U), -1);
+    for (int im = 0; im < U_miss; ++im) {
+      const int u1 = miss_u_idx[im];
+      if (u1 == NA_INTEGER || u1 < 1 || u1 > U) {
+        cpp11::stop("miss_u_idx entries must lie in 1..U.");
+      }
+      if (u_to_miss[static_cast<size_t>(u1 - 1)] >= 0) {
+        cpp11::stop("miss_u_idx entries must be unique.");
+      }
+      u_to_miss[static_cast<size_t>(u1 - 1)] = im;
+    }
+    init_po_mix_rm = to_row_major(X_init_po_mix);
+    init_npo_mix_rm = to_row_major(X_init_npo_mix);
+  }
 
   // Parse optional static rcs() / ns() update specs.
   std::vector<RcsStatSpec> rcs_stat;
@@ -1139,7 +1194,7 @@ inline uint64_t splitmix64(uint64_t x) {
   bool can_share_arm_exp = false;
   std::vector<std::vector<ArmDeltaEntry>> arm_dx_init;
   std::vector<std::vector<ArmDeltaEntry>> arm_dx_stat;
-  if (arm_u_base > 0 && !has_npo && !has_gen_vis && !has_gen_bp && T >= 2) {
+  if (!has_mix_start && arm_u_base > 0 && !has_npo && !has_gen_vis && !has_gen_bp && T >= 2) {
     std::vector<unsigned char> stat_used_in_bilin(static_cast<size_t>(std::max(1, n_stat_po)), 0);
     for (int m = 0; m < n_bvis; ++m) {
       stat_used_in_bilin[static_cast<size_t>(bvis_sidx[static_cast<size_t>(m)])] = 1;
@@ -1740,58 +1795,151 @@ inline uint64_t splitmix64(uint64_t x) {
         double* stat_ptr = (has_bilin_vis || has_bilin_prev) ? stat_u_buf.data() : nullptr;
         eval_profile_static(u, init_po, b_stat_po, stat_ptr);
 
-        if (!has_npo) {
-          if (all_cut_safe && std::isfinite(init_po) &&
-              std::abs(init_po) <= kExpSplitLimitFast) {
-            const double es = std::exp(-init_po);
-            for (int k = 0; k < M; ++k) {
-              cum[static_cast<size_t>(k)] =
-                1.0 / (1.0 + e_cut[static_cast<size_t>(k)] * es);
+        const int im = has_mix_start ? u_to_miss[static_cast<size_t>(u)] : -1;
+        if (im < 0) {
+          if (!has_npo) {
+            if (all_cut_safe && std::isfinite(init_po) &&
+                std::abs(init_po) <= kExpSplitLimitFast) {
+              const double es = std::exp(-init_po);
+              for (int k = 0; k < M; ++k) {
+                cum[static_cast<size_t>(k)] =
+                  1.0 / (1.0 + e_cut[static_cast<size_t>(k)] * es);
+              }
+            } else {
+              for (int k = 0; k < M; ++k) {
+                cum[static_cast<size_t>(k)] = stable_logistic_fast(cut_d[k] + init_po);
+              }
             }
           } else {
+            const double* xu_npo = init_npo_rm.data() + static_cast<size_t>(u) * n_npo;
             for (int k = 0; k < M; ++k) {
-              cum[static_cast<size_t>(k)] = stable_logistic_fast(cut_d[k] + init_po);
+              double eta = cut_d[k] + init_po;
+              for (int c = 0; c < n_npo; ++c) {
+                eta += xu_npo[c] * npo_d[static_cast<R_xlen_t>(c) * M + k];
+              }
+              cum[static_cast<size_t>(k)] = stable_logistic_fast(eta);
             }
           }
-        } else {
-          const double* xu_npo = init_npo_rm.data() + static_cast<size_t>(u) * n_npo;
-          for (int k = 0; k < M; ++k) {
-            double eta = cut_d[k] + init_po;
-            for (int c = 0; c < n_npo; ++c) {
-              eta += xu_npo[c] * npo_d[static_cast<R_xlen_t>(c) * M + k];
-            }
-            cum[static_cast<size_t>(k)] = stable_logistic_fast(eta);
-          }
-        }
 
-        bool any_nan_cum0 = false;
-        for (int k = 0; k < M; ++k) {
-          if (ISNAN(cum[static_cast<size_t>(k)])) {
-            any_nan_cum0 = true;
-            break;
+          bool any_nan_cum0 = false;
+          for (int k = 0; k < M; ++k) {
+            if (ISNAN(cum[static_cast<size_t>(k)])) {
+              any_nan_cum0 = true;
+              break;
+            }
+          }
+          double total0 = 0.0;
+          const double min_p0 = any_nan_cum0
+            ? 0.0
+            : cumulative_to_categories_fast(cum.data(), cur_prob.data(), K, total0);
+          if (any_nan_cum0 || !std::isfinite(total0) || total0 <= 0.0) {
+            if (0 < earliest_err_visit) earliest_err_visit = 0;
+            return false;
+          }
+          if (min_p0 < -kCrossedToleranceFast) {
+            if (0 < earliest_cross_visit) {
+              earliest_cross_visit = 0;
+              cross_prof_count = prof_cnt_ptr[u];
+              cross_min_prob = min_p0;
+            } else if (0 == earliest_cross_visit) {
+              cross_prof_count += prof_cnt_ptr[u];
+              if (min_p0 < cross_min_prob) cross_min_prob = min_p0;
+            }
+            return false;
+          }
+          const double inv_total0 = 1.0 / total0;
+          for (int k = 0; k < K; ++k) cur_prob[static_cast<size_t>(k)] *= inv_total0;
+        } else {
+          // Zero-expansion t = 0 mixture over S_mix candidate starting states.
+          double init_rcs_delta = 0.0;
+          if ((has_rcs_stat || has_rcs_time) && n_po > 0) {
+            const double* xu_base = init_po_rm.data() + static_cast<size_t>(u) * n_po;
+            double base_nonskip = 0.0;
+            for (int c = 0; c < n_po; ++c) {
+              if (!init_po_skip[static_cast<size_t>(c)]) base_nonskip += xu_base[c] * po_d[c];
+            }
+            init_rcs_delta = init_po - base_nonskip;
+          }
+          std::fill(cur_prob.begin(), cur_prob.end(), 0.0);
+          const double* pw = p0_ptr +
+            (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+            static_cast<R_xlen_t>(im) * S_mix;
+          bool any_cross_mix = false;
+          double min_cross_mix = 0.0;
+          for (int s = 0; s < S_mix; ++s) {
+            const double ws = pw[s];
+            if (!std::isfinite(ws)) {
+              if (0 < earliest_err_visit) earliest_err_visit = 0;
+              return false;
+            }
+            if (ws == 0.0) continue;
+            const size_t rmix = static_cast<size_t>(im) * S_mix + s;
+            double init_po_s = init_rcs_delta;
+            if (n_po > 0) {
+              const double* xms = init_po_mix_rm.data() + rmix * n_po;
+              if (!has_rcs_stat && !has_rcs_time) {
+                for (int c = 0; c < n_po; ++c) init_po_s += xms[c] * po_d[c];
+              } else {
+                for (int c = 0; c < n_po; ++c) {
+                  if (!init_po_skip[static_cast<size_t>(c)]) init_po_s += xms[c] * po_d[c];
+                }
+              }
+            }
+            if (!has_npo) {
+              if (all_cut_safe && std::isfinite(init_po_s) &&
+                  std::abs(init_po_s) <= kExpSplitLimitFast) {
+                const double es = std::exp(-init_po_s);
+                for (int k = 0; k < M; ++k) {
+                  cum[static_cast<size_t>(k)] =
+                    1.0 / (1.0 + e_cut[static_cast<size_t>(k)] * es);
+                }
+              } else {
+                for (int k = 0; k < M; ++k) {
+                  cum[static_cast<size_t>(k)] = stable_logistic_fast(cut_d[k] + init_po_s);
+                }
+              }
+            } else {
+              const double* xms_npo = init_npo_mix_rm.data() + rmix * n_npo;
+              for (int k = 0; k < M; ++k) {
+                double eta = cut_d[k] + init_po_s;
+                for (int c = 0; c < n_npo; ++c) {
+                  eta += xms_npo[c] * npo_d[static_cast<R_xlen_t>(c) * M + k];
+                }
+                cum[static_cast<size_t>(k)] = stable_logistic_fast(eta);
+              }
+            }
+            bool any_nan_s = false;
+            for (int k = 0; k < M; ++k) {
+              if (ISNAN(cum[static_cast<size_t>(k)])) { any_nan_s = true; break; }
+            }
+            double total_s = 0.0;
+            const double min_p_s = any_nan_s
+              ? 0.0
+              : cumulative_to_categories_fast(cum.data(), cat_prob.data(), K, total_s);
+            if (any_nan_s || !std::isfinite(total_s) || total_s <= 0.0) {
+              if (0 < earliest_err_visit) earliest_err_visit = 0;
+              return false;
+            }
+            if (min_p_s < -kCrossedToleranceFast) {
+              if (!any_cross_mix || min_p_s < min_cross_mix) min_cross_mix = min_p_s;
+              any_cross_mix = true;
+              continue;
+            }
+            const double scale_s = ws / total_s;
+            for (int k = 0; k < K; ++k) cur_prob[static_cast<size_t>(k)] += cat_prob[static_cast<size_t>(k)] * scale_s;
+          }
+          if (any_cross_mix) {
+            if (0 < earliest_cross_visit) {
+              earliest_cross_visit = 0;
+              cross_prof_count = prof_cnt_ptr[u];
+              cross_min_prob = min_cross_mix;
+            } else if (0 == earliest_cross_visit) {
+              cross_prof_count += prof_cnt_ptr[u];
+              if (min_cross_mix < cross_min_prob) cross_min_prob = min_cross_mix;
+            }
+            return false;
           }
         }
-        double total0 = 0.0;
-        const double min_p0 = any_nan_cum0
-          ? 0.0
-          : cumulative_to_categories_fast(cum.data(), cur_prob.data(), K, total0);
-        if (any_nan_cum0 || !std::isfinite(total0) || total0 <= 0.0) {
-          if (0 < earliest_err_visit) earliest_err_visit = 0;
-          return false;
-        }
-        if (min_p0 < -kCrossedToleranceFast) {
-          if (0 < earliest_cross_visit) {
-            earliest_cross_visit = 0;
-            cross_prof_count = prof_cnt_ptr[u];
-            cross_min_prob = min_p0;
-          } else if (0 == earliest_cross_visit) {
-            cross_prof_count += prof_cnt_ptr[u];
-            if (min_p0 < cross_min_prob) cross_min_prob = min_p0;
-          }
-          return false;
-        }
-        const double inv_total0 = 1.0 / total0;
-        for (int k = 0; k < K; ++k) cur_prob[static_cast<size_t>(k)] *= inv_total0;
         on_visit(0, cur_prob.data());
 
         if (T < 2 || visit_limit < 1) {
@@ -2043,6 +2191,17 @@ inline uint64_t splitmix64(uint64_t x) {
       // invoking on_visit4(t, cur4.data()). Returns false if any patient falls
       // outside |eta| <= 300 (caller falls back to scalar path for those 4).
       auto try_run_tile4 = [&](const int u4[4], auto&& on_visit4) -> bool {
+        int im4[4] = {-1, -1, -1, -1};
+        bool any_mix4 = false;
+        if (has_mix_start) {
+          for (int p = 0; p < 4; ++p) {
+            im4[p] = u_to_miss[static_cast<size_t>(u4[p])];
+            if (im4[p] >= 0) any_mix4 = true;
+          }
+          if (any_mix4 && (has_rcs_stat || has_rcs_time)) {
+            return false;
+          }
+        }
         alignas(16) double init_po4[4];
         alignas(16) double b4[4];
         for (int p = 0; p < 4; ++p) {
@@ -2050,8 +2209,10 @@ inline uint64_t splitmix64(uint64_t x) {
             ? (stat4_buf.data() + static_cast<size_t>(p) * n_stat_po)
             : nullptr;
           eval_profile_static(u4[p], init_po4[p], b4[p], sd);
-          if (!std::isfinite(init_po4[p]) || std::abs(init_po4[p]) > kExpSplitLimitFast ||
-              !std::isfinite(b4[p]) || std::abs(b4[p]) > kExpSplitLimitFast) {
+          if (!std::isfinite(b4[p]) || std::abs(b4[p]) > kExpSplitLimitFast) {
+            return false;
+          }
+          if (im4[p] < 0 && (!std::isfinite(init_po4[p]) || std::abs(init_po4[p]) > kExpSplitLimitFast)) {
             return false;
           }
         }
@@ -2087,24 +2248,79 @@ inline uint64_t splitmix64(uint64_t x) {
         alignas(16) double es4[4];
         alignas(16) double eb4[4];
         for (int p = 0; p < 4; ++p) {
-          es4[p] = std::exp(-init_po4[p]);
+          es4[p] = (im4[p] < 0) ? std::exp(-init_po4[p]) : 1.0;
           eb4[p] = can_fast_pure ? std::exp(-b4[p]) : 1.0;
         }
 
         // Visit t = 0.
-        alignas(16) double prev_c4[4] = {1.0, 1.0, 1.0, 1.0};
-        for (int k = 0; k < M; ++k) {
-          const double ec = e_cut[static_cast<size_t>(k)];
-          double* cur_k = cur4.data() + static_cast<size_t>(k) * 4;
-          for (int p = 0; p < 4; ++p) {
-            const double c = 1.0 / (1.0 + ec * es4[p]);
-            cur_k[p] = prev_c4[p] - c;
-            prev_c4[p] = c;
+        if (!any_mix4) {
+          alignas(16) double prev_c4[4] = {1.0, 1.0, 1.0, 1.0};
+          for (int k = 0; k < M; ++k) {
+            const double ec = e_cut[static_cast<size_t>(k)];
+            double* cur_k = cur4.data() + static_cast<size_t>(k) * 4;
+            for (int p = 0; p < 4; ++p) {
+              const double c = 1.0 / (1.0 + ec * es4[p]);
+              cur_k[p] = prev_c4[p] - c;
+              prev_c4[p] = c;
+            }
           }
-        }
-        {
-          double* cur_m = cur4.data() + static_cast<size_t>(M) * 4;
-          for (int p = 0; p < 4; ++p) cur_m[p] = prev_c4[p];
+          {
+            double* cur_m = cur4.data() + static_cast<size_t>(M) * 4;
+            for (int p = 0; p < 4; ++p) cur_m[p] = prev_c4[p];
+          }
+        } else {
+          // Verify all mixed-start rows stay within |eta| <= 300 before writing.
+          for (int p = 0; p < 4; ++p) {
+            if (im4[p] < 0) continue;
+            const double* pw = p0_ptr +
+              (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+              static_cast<R_xlen_t>(im4[p]) * S_mix;
+            for (int s = 0; s < S_mix; ++s) {
+              if (!std::isfinite(pw[s])) return false;
+              if (pw[s] == 0.0) continue;
+              const size_t rmix = static_cast<size_t>(im4[p]) * S_mix + s;
+              double ip_s = 0.0;
+              if (n_po > 0) {
+                const double* xms = init_po_mix_rm.data() + rmix * n_po;
+                for (int c = 0; c < n_po; ++c) ip_s += xms[c] * po_d[c];
+              }
+              if (!std::isfinite(ip_s) || std::abs(ip_s) > kExpSplitLimitFast) return false;
+            }
+          }
+          std::fill(cur4.begin(), cur4.end(), 0.0);
+          for (int p = 0; p < 4; ++p) {
+            if (im4[p] < 0) {
+              double prev_c = 1.0;
+              for (int k = 0; k < M; ++k) {
+                const double c = 1.0 / (1.0 + e_cut[static_cast<size_t>(k)] * es4[p]);
+                cur4[static_cast<size_t>(k) * 4 + p] = prev_c - c;
+                prev_c = c;
+              }
+              cur4[static_cast<size_t>(M) * 4 + p] = prev_c;
+            } else {
+              const double* pw = p0_ptr +
+                (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+                static_cast<R_xlen_t>(im4[p]) * S_mix;
+              for (int s = 0; s < S_mix; ++s) {
+                const double ws = pw[s];
+                if (ws == 0.0) continue;
+                const size_t rmix = static_cast<size_t>(im4[p]) * S_mix + s;
+                double ip_s = 0.0;
+                if (n_po > 0) {
+                  const double* xms = init_po_mix_rm.data() + rmix * n_po;
+                  for (int c = 0; c < n_po; ++c) ip_s += xms[c] * po_d[c];
+                }
+                const double es_s = std::exp(-ip_s);
+                double prev_c = 1.0;
+                for (int k = 0; k < M; ++k) {
+                  const double c = 1.0 / (1.0 + e_cut[static_cast<size_t>(k)] * es_s);
+                  cur4[static_cast<size_t>(k) * 4 + p] += ws * (prev_c - c);
+                  prev_c = c;
+                }
+                cur4[static_cast<size_t>(M) * 4 + p] += ws * prev_c;
+              }
+            }
+          }
         }
         on_visit4(0, cur4.data());
 
@@ -2511,16 +2727,42 @@ inline uint64_t splitmix64(uint64_t x) {
               const double w_l = 1.0 - w_r;
               const int lv = src_visit_0[static_cast<size_t>(l_src)];
               if (lv < 0) {
-                const int st = start_state_0[static_cast<size_t>(cf * U_base + ub)];
-                if (st >= 0) dst[st] += w_l;
+                const int u_idx = cf * U_base + ub;
+                const int st = start_state_0[static_cast<size_t>(u_idx)];
+                if (st >= 0) {
+                  dst[st] += w_l;
+                } else if (has_mix_start) {
+                  const int im = u_to_miss[static_cast<size_t>(u_idx)];
+                  if (im >= 0) {
+                    const double* pw = p0_ptr +
+                      (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+                      static_cast<R_xlen_t>(im) * S_mix;
+                    for (int s = 0; s < S_mix; ++s) {
+                      dst[fitted_pos_0[static_cast<size_t>(start_state_idx_0[static_cast<size_t>(s)])]] += w_l * pw[s];
+                    }
+                  }
+                }
               } else {
                 const double* src = ps_data + (static_cast<size_t>(cf) * T + lv) * K;
                 for (int k = 0; k < K; ++k) dst[fitted_pos_0[static_cast<size_t>(k)]] += w_l * src[k];
               }
               const int rv = src_visit_0[static_cast<size_t>(r_src)];
               if (rv < 0) {
-                const int st = start_state_0[static_cast<size_t>(cf * U_base + ub)];
-                if (st >= 0) dst[st] += w_r;
+                const int u_idx = cf * U_base + ub;
+                const int st = start_state_0[static_cast<size_t>(u_idx)];
+                if (st >= 0) {
+                  dst[st] += w_r;
+                } else if (has_mix_start) {
+                  const int im = u_to_miss[static_cast<size_t>(u_idx)];
+                  if (im >= 0) {
+                    const double* pw = p0_ptr +
+                      (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+                      static_cast<R_xlen_t>(im) * S_mix;
+                    for (int s = 0; s < S_mix; ++s) {
+                      dst[fitted_pos_0[static_cast<size_t>(start_state_idx_0[static_cast<size_t>(s)])]] += w_r * pw[s];
+                    }
+                  }
+                }
               } else {
                 const double* src = ps_data + (static_cast<size_t>(cf) * T + rv) * K;
                 for (int k = 0; k < K; ++k) dst[fitted_pos_0[static_cast<size_t>(k)]] += w_r * src[k];
@@ -2695,6 +2937,11 @@ inline uint64_t splitmix64(uint64_t x) {
     doubles_matrix<> row_weights,
     int n_cf,
     list tb_rt,
+    integers miss_u_idx,
+    doubles_matrix<> X_loc_init_mix,
+    doubles_matrix<> Z_npo_init_mix,
+    doubles_matrix<> p0_weights,
+    integers start_state_idx,
     int n_threads) {
   const int U = X_loc_init.nrow();
   const int p_loc = X_loc_init.ncol();
@@ -2981,12 +3228,67 @@ inline uint64_t splitmix64(uint64_t x) {
     return tbl;
   };
 
+  // Optional zero-expansion mixed-start inputs (empty when U_miss == 0 -> zero overhead).
+  const int U_miss = static_cast<int>(miss_u_idx.size());
+  const bool has_mix_start = (U_miss > 0);
+  int S_mix = 0;
+  bool p0_per_draw = false;
+  const double* p0_ptr = nullptr;
+  std::vector<int> miss_u_0;
+  std::vector<int> u_to_miss;
+  std::vector<int> start_state_idx_0;
+  std::vector<double> X_init_mix_rm;
+  std::vector<double> Z_init_mix_rm;
+  if (has_mix_start) {
+    S_mix = static_cast<int>(start_state_idx.size());
+    if (S_mix < 1) {
+      cpp11::stop("start_state_idx must have length >= 1 when miss_u_idx is non-empty.");
+    }
+    const int SU = S_mix * U_miss;
+    if (p_loc > 0 && (X_loc_init_mix.nrow() != SU || X_loc_init_mix.ncol() != p_loc)) {
+      cpp11::stop("X_loc_init_mix must have dim [S * U_miss, p_loc].");
+    }
+    if (q_tot > 0 && (Z_npo_init_mix.nrow() != SU || Z_npo_init_mix.ncol() != q_tot)) {
+      cpp11::stop("Z_npo_init_mix must have dim [S * U_miss, q_tot].");
+    }
+    if (p0_weights.nrow() != SU || (p0_weights.ncol() != 1 && p0_weights.ncol() != D)) {
+      cpp11::stop("p0_weights must have dim [S * U_miss, 1] or [S * U_miss, D].");
+    }
+    p0_per_draw = (p0_weights.ncol() == D);
+    p0_ptr = REAL(static_cast<SEXP>(p0_weights));
+    start_state_idx_0.resize(static_cast<size_t>(S_mix));
+    for (int s = 0; s < S_mix; ++s) {
+      const int st = start_state_idx[s];
+      if (st == NA_INTEGER || st < 1 || st > K) {
+        cpp11::stop("start_state_idx entries must lie in 1..K.");
+      }
+      start_state_idx_0[static_cast<size_t>(s)] = st - 1;
+    }
+    miss_u_0.resize(static_cast<size_t>(U_miss));
+    u_to_miss.assign(static_cast<size_t>(U), -1);
+    for (int im = 0; im < U_miss; ++im) {
+      const int u1 = miss_u_idx[im];
+      if (u1 == NA_INTEGER || u1 < 1 || u1 > U) {
+        cpp11::stop("miss_u_idx entries must lie in 1..U.");
+      }
+      if (u_to_miss[static_cast<size_t>(u1 - 1)] >= 0) {
+        cpp11::stop("miss_u_idx entries must be unique.");
+      }
+      miss_u_0[static_cast<size_t>(im)] = u1 - 1;
+      u_to_miss[static_cast<size_t>(u1 - 1)] = im;
+    }
+    X_init_mix_rm = to_row_major(X_loc_init_mix);
+    Z_init_mix_rm = to_row_major(Z_npo_init_mix);
+  }
+
   const ZDedupTable z_init_dedup = dedup_z_rows(Z_init_rm, U);
+  const ZDedupTable z_init_mix_dedup =
+      has_mix_start ? dedup_z_rows(Z_init_mix_rm, S_mix * U_miss) : ZDedupTable{};
   std::vector<ZDedupTable> z_trans_dedup(static_cast<size_t>(n_trans));
   for (int t = 0; t < n_trans; ++t) {
     z_trans_dedup[static_cast<size_t>(t)] = dedup_z_rows(Z_trans_rm[static_cast<size_t>(t)], OU);
   }
-  int max_z_uniq = z_init_dedup.n_uniq;
+  int max_z_uniq = std::max(z_init_dedup.n_uniq, z_init_mix_dedup.n_uniq);
   for (int t = 0; t < n_trans; ++t) {
     if (z_trans_dedup[static_cast<size_t>(t)].n_uniq > max_z_uniq) {
       max_z_uniq = z_trans_dedup[static_cast<size_t>(t)].n_uniq;
@@ -3271,6 +3573,7 @@ inline uint64_t splitmix64(uint64_t x) {
     }
     for (int u = 0; u < U; ++u) {
       if (!active_u[static_cast<size_t>(u)]) continue;
+      if (has_mix_start && u_to_miss[static_cast<size_t>(u)] >= 0) continue;
       const double* xr = (p_loc > 0) ? (X_init_rm.data() + static_cast<size_t>(u) * p_loc) : nullptr;
       const double* zr = has_npo ? (Z_init_rm.data() + static_cast<size_t>(u) * q_tot) : nullptr;
       const int z_uid = (has_npo && z_init_dedup.use_cache) ? z_init_dedup.row_map[static_cast<size_t>(u)] : 0;
@@ -3278,6 +3581,37 @@ inline uint64_t splitmix64(uint64_t x) {
       if (!eval_row_probs(xr, zr, z_uid, z_init_dedup.use_cache, pu, 1.0)) {
         err_code_ptr[d] = 1;
         return;
+      }
+    }
+    if (has_mix_start) {
+      if (has_npo && z_init_mix_dedup.use_cache) {
+        if (!fill_z_cache(z_init_mix_dedup)) {
+          err_code_ptr[d] = 1;
+          return;
+        }
+      }
+      const double* pw_draw = p0_ptr + (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0);
+      for (int im = 0; im < U_miss; ++im) {
+        const int u = miss_u_0[static_cast<size_t>(im)];
+        if (!active_u[static_cast<size_t>(u)]) continue;
+        double* pu = p_cur.data() + static_cast<size_t>(u) * K;
+        const double* pw = pw_draw + static_cast<R_xlen_t>(im) * S_mix;
+        for (int s = 0; s < S_mix; ++s) {
+          const double ws = pw[s];
+          if (!std::isfinite(ws)) {
+            err_code_ptr[d] = 1;
+            return;
+          }
+          if (ws == 0.0) continue;
+          const size_t rmix = static_cast<size_t>(im) * S_mix + s;
+          const double* xr = (p_loc > 0) ? (X_init_mix_rm.data() + rmix * p_loc) : nullptr;
+          const double* zr = has_npo ? (Z_init_mix_rm.data() + rmix * q_tot) : nullptr;
+          const int z_uid = (has_npo && z_init_mix_dedup.use_cache) ? z_init_mix_dedup.row_map[rmix] : 0;
+          if (!eval_row_probs(xr, zr, z_uid, z_init_mix_dedup.use_cache, pu, ws)) {
+            err_code_ptr[d] = 1;
+            return;
+          }
+        }
       }
     }
     record_visit(0);
@@ -3366,7 +3700,19 @@ inline uint64_t splitmix64(uint64_t x) {
             const int lv = src_visit_0[static_cast<size_t>(l_src)];
             if (lv < 0) {
               const int st = start_state_0[static_cast<size_t>(u_idx)];
-              if (st >= 0) dst[st] += w_l;
+              if (st >= 0) {
+                dst[st] += w_l;
+              } else if (has_mix_start) {
+                const int im = u_to_miss[static_cast<size_t>(u_idx)];
+                if (im >= 0) {
+                  const double* pw = p0_ptr +
+                    (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+                    static_cast<R_xlen_t>(im) * S_mix;
+                  for (int s = 0; s < S_mix; ++s) {
+                    dst[fitted_pos_0[static_cast<size_t>(start_state_idx_0[static_cast<size_t>(s)])]] += w_l * pw[s];
+                  }
+                }
+              }
             } else {
               const double* src = p_all.data() + (static_cast<size_t>(u_idx) * T + lv) * K;
               for (int k = 0; k < K; ++k) dst[fitted_pos_0[static_cast<size_t>(k)]] += w_l * src[k];
@@ -3374,7 +3720,19 @@ inline uint64_t splitmix64(uint64_t x) {
             const int rv = src_visit_0[static_cast<size_t>(r_src)];
             if (rv < 0) {
               const int st = start_state_0[static_cast<size_t>(u_idx)];
-              if (st >= 0) dst[st] += w_r;
+              if (st >= 0) {
+                dst[st] += w_r;
+              } else if (has_mix_start) {
+                const int im = u_to_miss[static_cast<size_t>(u_idx)];
+                if (im >= 0) {
+                  const double* pw = p0_ptr +
+                    (p0_per_draw ? static_cast<R_xlen_t>(d) * S_mix * U_miss : 0) +
+                    static_cast<R_xlen_t>(im) * S_mix;
+                  for (int s = 0; s < S_mix; ++s) {
+                    dst[fitted_pos_0[static_cast<size_t>(start_state_idx_0[static_cast<size_t>(s)])]] += w_r * pw[s];
+                  }
+                }
+              }
             } else {
               const double* src = p_all.data() + (static_cast<size_t>(u_idx) * T + rv) * K;
               for (int k = 0; k < K; ++k) dst[fitted_pos_0[static_cast<size_t>(k)]] += w_r * src[k];
