@@ -156,6 +156,15 @@ bmostr_extract_draws_array <- function(x) {
     }
   }
 
+  # 8. Joint starting-state parameters (`pi_start[...]`, `Intercept_start[...]`,
+  #    `b_start[...]`; `sds_start[...]` is already included via block 6).
+  if (is.list(x$draws_start)) {
+    st_mat <- bmostr_assemble_start_summary_mat(x$draws_start)
+    if (is.matrix(st_mat) && ncol(st_mat) > 0L) {
+      blocks[[length(blocks) + 1L]] <- st_mat
+    }
+  }
+
   full_mat <- do.call(cbind, blocks)
   var_names <- colnames(full_mat)
   if (anyDuplicated(var_names)) {

@@ -4,16 +4,24 @@
 \alias{default_priors}
 \title{Inspect default priors for \code{engine = "bmostr"}}
 \usage{
-default_priors(formula, data, non_po = NULL, p_var = "yprev", p2_var = NULL)
+default_priors(
+  formula,
+  data,
+  non_po = NULL,
+  p_var = "yprev",
+  p2_var = NULL,
+  start_states = NULL,
+  start_formula = ~1
+)
 }
 \arguments{
-\item{formula}{A model formula with the ordinal state as the response,
-optionally including penalized smooths \code{s(...)} and uncorrelated random
-effects such as \code{(1 | center)}, \code{(1 | center / id)}, \code{(1 + tx || group)},
-or \code{(0 + tx | group)}.}
+\item{formula}{A model formula with the ordinal state (or \code{Ocens(lo, hi)})
+as the response, optionally including penalized smooths \code{s(...)} and
+uncorrelated random effects such as \code{(1 | center)}, \code{(1 | center / id)},
+\code{(1 + tx || group)}, or \code{(0 + tx | group)}.}
 
-\item{data}{A data frame containing the variables referenced by \code{formula}
-and \code{non_po}.}
+\item{data}{A data frame containing the variables referenced by \code{formula},
+\code{non_po}, and \code{start_formula}.}
 
 \item{non_po}{Optional one-sided formula specifying predictors with
 non-proportional-odds log-spacing effects (for example \code{~ tx} or
@@ -26,6 +34,14 @@ persistence is not over-shrunk.}
 
 \item{p2_var}{Optional name of the second-order previous-state column
 (\code{NULL} by default).}
+
+\item{start_states}{Optional vector of allowed non-absorbing starting state
+labels when modeling unknown starting states jointly in Stan.}
+
+\item{start_formula}{Optional one-sided formula for the joint Bayesian
+starting-state model used with \code{start_states} (default \code{~ 1}; supports
+baseline covariates and \code{s()} smooths, such as \code{~ age + site} or
+\code{~ s(age) + site}).}
 }
 \value{
 A data frame of class \code{c("mostr_priors", "data.frame")} with columns
@@ -40,15 +56,16 @@ together with the exact parameter names that can be overridden through the
 \details{
 Pass overrides to \code{mostm(..., engine = "bmostr", prior = list(...))} using
 the \code{class} names (\code{"intercept"}, \code{"b_yprev"}, \code{"b"}, \code{"sds"},
-\code{"sd_non_po"}, \code{"sd"}). Each slot accepts either a single prior string
-(applied to every parameter in that class) or a named character vector
-overriding individual \code{coef} names (with an optional \code{default = "..."}
-fallback for remaining parameters in that class).
+\code{"sd_non_po"}, \code{"sd"}, and when \code{start_states} is supplied,
+\code{"intercept_start"}, \code{"b_start"}, \code{"sds_start"}). Each slot accepts either a
+single prior string (applied to every parameter in that class) or a named
+character vector overriding individual \code{coef} names (with an optional
+\code{default = "..."} fallback for remaining parameters in that class).
 
 Supported prior distribution strings are \code{"normal(m, s)"},
 \code{"half_normal(0, s)"}, \code{"student_t(df, m, s)"}, \code{"exponential(rate)"},
-\code{"dirichlet(c)"} (for \code{intercept}), and \code{"flat"} (for \code{b} and \code{b_yprev}
-only).
+\code{"dirichlet(c)"} (for \code{intercept} and \code{intercept_start}), and \code{"flat"} (for
+\code{b}, \code{b_yprev}, and \code{b_start} only).
 }
 \examples{
 trajectories <- sim_markov("actt2", n_patients = 60, times = 1:6, seed = 1)

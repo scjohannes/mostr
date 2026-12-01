@@ -835,7 +835,7 @@ mostm <- function(
     p_var = p_var,
     coefficients_only = coefficients_only
   )
-  start_info <- if (!is.null(start_spec)) {
+  start_info <- if (!is.null(start_spec) && engine != "bmostr") {
     markov_fit_start_weights(
       spec = start_spec,
       data = data,
@@ -871,6 +871,7 @@ mostm <- function(
     p_var = p_var,
     absorb = absorb,
     start_states = if (!is.null(start_spec)) start_spec$start_pos,
+    start_spec = start_spec,
     start_info = start_info
   )
   use_mostr_nonpo <- engine == "mostr" &&
@@ -897,9 +898,25 @@ mostm <- function(
           coefficients_only = coefficients_only
         )
       },
-      bmostr = mostr_abort(
-        "Intermittent missingness for engine = 'bmostr' is not yet wired."
+      bmostr = mostm_fit_bmostr_paths(
+        setup,
+        ranges = ranges,
+        path = path,
+        non_po = non_po,
+        p_var = p_var,
+        p2_var = p2_var,
+        ...
       )
+    )
+  } else if (engine == "bmostr" && !is.null(start_spec)) {
+    mostm_fit_bmostr_paths(
+      setup,
+      ranges = ranges,
+      path = path,
+      non_po = non_po,
+      p_var = p_var,
+      p2_var = p2_var,
+      ...
     )
   } else {
     switch(

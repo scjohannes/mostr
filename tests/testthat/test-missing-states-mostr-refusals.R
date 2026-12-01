@@ -175,23 +175,37 @@ test_that("orm and vglm accept missing_states = 'drop' on plain NA data", {
   }
 })
 
-test_that("engine = 'bmostr' aborts with Stage-3 placeholder on unobserved states", {
+test_that("engine = 'bmostr' refuses p2_var and invalid start_formula with unobserved states", {
   dat <- make_small_deterministic_markov()
   idx_t2 <- which(dat$id == 1L & dat$time == 2L)
   idx_t3 <- which(dat$id == 1L & dat$time == 3L)
+  dat$yprev2 <- dat$yprev
   dat$y[idx_t2] <- NA_integer_
   dat$yprev[idx_t3] <- NA
 
+  expect_error(
+    mostm(
+      ordered(y) ~ yprev + yprev2 + time + tx,
+      data = dat,
+      id_var = "id",
+      p2_var = "yprev2",
+      absorb = "3",
+      engine = "bmostr"
+    ),
+    class = "mostr_error",
+    regexp = "second-order"
+  )
   expect_error(
     mostm(
       ordered(y) ~ yprev + time + tx,
       data = dat,
       id_var = "id",
       absorb = "3",
-      engine = "bmostr"
+      engine = "bmostr",
+      start_formula = ~ x
     ),
     class = "mostr_error",
-    regexp = "Intermittent missingness for engine = 'bmostr' is not yet wired\\."
+    regexp = "start_states"
   )
 })
 

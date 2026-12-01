@@ -103,7 +103,8 @@ soprob_markov_r_engine <- function(
       settings = settings,
       draw_indices = draw_indices,
       re_mode = re_mode,
-      cond_vars = dots$.cond_vars %||% character(0)
+      cond_vars = dots$.cond_vars %||% character(0),
+      start_context = dots$.start_context
     ))
   }
   unknown_dots <- setdiff(

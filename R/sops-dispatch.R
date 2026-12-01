@@ -126,7 +126,8 @@ predict_markov_sops <- function(
       settings = settings,
       draw_indices = draw_indices,
       re_mode = re_mode,
-      cond_vars = dots$.cond_vars %||% character(0)
+      cond_vars = dots$.cond_vars %||% character(0),
+      start_context = start_context
     ))
   }
   if (is.null(start_context)) {

@@ -499,7 +499,17 @@ bmostr_eval_re_slope <- function(re_term, newdata) {
 # =============================================================================
 
 bmostr_valid_prior_classes <- function() {
-  c("intercept", "b_yprev", "b", "sds", "sd_non_po", "sd")
+  c(
+    "intercept",
+    "b_yprev",
+    "b",
+    "sds",
+    "sd_non_po",
+    "sd",
+    "intercept_start",
+    "b_start",
+    "sds_start"
+  )
 }
 
 # Compute default Dirichlet concentration for K outcome states.
@@ -524,11 +534,11 @@ bmostr_parse_prior_string <- function(spec, class_name) {
     )
   }
   txt <- trimws(spec)
-  sd_classes <- c("sds", "sd_non_po", "sd")
-  slope_classes <- c("b_yprev", "b")
+  sd_classes <- c("sds", "sd_non_po", "sd", "sds_start")
+  intercept_classes <- c("intercept", "intercept_start")
 
   if (identical(tolower(txt), "flat")) {
-    if (class_name %in% c(sd_classes, "intercept")) {
+    if (class_name %in% c(sd_classes, intercept_classes)) {
       mostr_abort(
         "A \"flat\" prior is not allowed for `",
         class_name,
@@ -549,7 +559,7 @@ bmostr_parse_prior_string <- function(spec, class_name) {
       class_name,
       "`. Supported forms: `\"normal(m, s)\"`, `\"half_normal(0, s)\"`, ",
       "`\"student_t(df, m, s)\"`, `\"exponential(rate)\"`, `\"dirichlet(c)\"`, ",
-      "or `\"flat\"` (for `b` / `b_yprev` only)."
+      "or `\"flat\"` (for `b` / `b_yprev` / `b_start` only)."
     )
   }
   dist <- tolower(parts[2L])
@@ -599,9 +609,9 @@ bmostr_parse_prior_string <- function(spec, class_name) {
 
   # Class-specific domain & positivity checks.
   if (dist == "dirichlet") {
-    if (class_name != "intercept") {
+    if (!class_name %in% intercept_classes) {
       mostr_abort(
-        "`dirichlet(c)` is only valid for `intercept`, not `",
+        "`dirichlet(c)` is only valid for `intercept` or `intercept_start`, not `",
         class_name,
         "`."
       )
@@ -613,7 +623,7 @@ bmostr_parse_prior_string <- function(spec, class_name) {
     if (!class_name %in% sd_classes) {
       mostr_abort(
         "`exponential(rate)` is only valid for positive SD classes ",
-        "(`sds`, `sd_non_po`, `sd`), not `",
+        "(`sds`, `sd_non_po`, `sd`, `sds_start`), not `",
         class_name,
         "`."
       )
@@ -625,7 +635,7 @@ bmostr_parse_prior_string <- function(spec, class_name) {
     if (!class_name %in% sd_classes) {
       mostr_abort(
         "`half_normal(0, s)` is only valid for positive SD classes ",
-        "(`sds`, `sd_non_po`, `sd`), not `",
+        "(`sds`, `sd_non_po`, `sd`, `sds_start`), not `",
         class_name,
         "`."
       )
@@ -768,8 +778,54 @@ bmostr_partition_loc_columns <- function(design, p_var = "yprev", p2_var = NULL)
   )
 }
 
-# Build the default `mostr_priors` data frame from `design` + `re_spec`.
-bmostr_build_default_priors <- function(design, re_spec, p_var = "yprev", p2_var = NULL) {
+# Partition `start_design$X_loc` columns into unpenalized slopes (`b_start`)
+# and penalized smooth blocks (`sds_start`).
+bmostr_partition_start_columns <- function(start_design) {
+  if (is.null(start_design)) {
+    return(list(
+      unpen_cols = integer(0),
+      unpen_names = character(0),
+      smooth_blocks = list()
+    ))
+  }
+  p_loc <- as.integer(start_design$p_loc)
+  loc_names <- start_design$loc_names %||% character(0)
+  pen_cols <- integer(0)
+  smooth_blocks <- list()
+  for (sm in start_design$smooth_meta) {
+    if (!identical(sm$part, "formula")) {
+      next
+    }
+    if (!sm$component %in% c("smooth", "smooth_interaction")) {
+      next
+    }
+    cols_1 <- as.integer(sm$idx0)
+    pen_cols <- c(pen_cols, cols_1)
+    smooth_blocks[[length(smooth_blocks) + 1L]] <- list(
+      term_label = sm$term_label,
+      component = sm$component,
+      cols = cols_1,
+      is_interaction = identical(sm$component, "smooth_interaction")
+    )
+  }
+  unpen_cols <- setdiff(seq_len(p_loc), pen_cols)
+  list(
+    unpen_cols = unpen_cols,
+    unpen_names = loc_names[unpen_cols],
+    smooth_blocks = smooth_blocks
+  )
+}
+
+# Build the default `mostr_priors` data frame from `design` + `re_spec`
+# (+ optional joint starting-state model `start_spec` / `start_design`).
+bmostr_build_default_priors <- function(
+  design,
+  re_spec,
+  p_var = "yprev",
+  p2_var = NULL,
+  start_spec = NULL,
+  start_design = NULL
+) {
   part <- bmostr_partition_loc_columns(design, p_var = p_var, p2_var = p2_var)
   K <- design$K
   conc <- bmostr_default_dirichlet_conc(K)
@@ -851,10 +907,58 @@ bmostr_build_default_priors <- function(design, re_spec, p_var = "yprev", p2_var
     )
   }
 
+  conc_start <- NULL
+  if (!is.null(start_spec) && length(start_spec$start_labels) >= 2L) {
+    S_start <- length(start_spec$start_labels)
+    conc_start <- bmostr_default_dirichlet_conc(S_start)
+    conc_start_str <- sprintf("dirichlet(%s)", formatC(conc_start, digits = 4L, format = "g"))
+    rows[[length(rows) + 1L]] <- data.frame(
+      class = "intercept_start",
+      coef = "(Intercept)",
+      prior = conc_start_str,
+      description = sprintf(
+        "Centered baseline starting-state probabilities (Dirichlet concentration for S = %d starting states)",
+        S_start
+      ),
+      stringsAsFactors = FALSE
+    )
+
+    if (!is.null(start_design)) {
+      spart <- bmostr_partition_start_columns(start_design)
+      if (length(spart$unpen_names) > 0L) {
+        rows[[length(rows) + 1L]] <- data.frame(
+          class = "b_start",
+          coef = spart$unpen_names,
+          prior = "normal(0, 2.5)",
+          description = "Starting-state covariate slope",
+          stringsAsFactors = FALSE
+        )
+      }
+      if (length(spart$smooth_blocks) > 0L) {
+        ss_coefs <- vapply(spart$smooth_blocks, function(b) b$term_label, character(1))
+        ss_is_int <- vapply(spart$smooth_blocks, function(b) isTRUE(b$is_interaction), logical(1))
+        rows[[length(rows) + 1L]] <- data.frame(
+          class = "sds_start",
+          coef = ss_coefs,
+          prior = ifelse(ss_is_int, "exponential(2)", "exponential(1)"),
+          description = ifelse(
+            ss_is_int,
+            "Starting-state smooth interaction penalty SD",
+            "Starting-state smooth penalty SD"
+          ),
+          stringsAsFactors = FALSE
+        )
+      }
+    }
+  }
+
   out <- do.call(rbind, rows)
   rownames(out) <- NULL
   class(out) <- c("mostr_priors", "data.frame")
   attr(out, "dirichlet_conc_exact") <- conc
+  if (!is.null(conc_start)) {
+    attr(out, "dirichlet_conc_start_exact") <- conc_start
+  }
   out
 }
 
@@ -907,14 +1011,18 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
       }
 
       nms <- names(val)
-      if (cls == "intercept") {
+      if (cls %in% c("intercept", "intercept_start")) {
         if (length(val) != 1L || (!is.null(nms) && any(nzchar(nms) & nms != "(Intercept)"))) {
           mostr_abort(
-            "`prior$intercept` must be a single prior string, e.g. ",
-            "`prior = list(intercept = \"dirichlet(1)\")`."
+            "`prior$",
+            cls,
+            "` must be a single prior string, e.g. ",
+            "`prior = list(",
+            cls,
+            " = \"dirichlet(1)\")`."
           )
         }
-        bmostr_parse_prior_string(unname(val[1L]), "intercept")
+        bmostr_parse_prior_string(unname(val[1L]), cls)
         tbl$prior[cls_rows] <- trimws(unname(val[1L]))
         tbl$source[cls_rows] <- "user"
         next
@@ -990,7 +1098,7 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
   parsed_list <- vector("list", nrow(tbl))
   for (i in seq_len(nrow(tbl))) {
     p <- bmostr_parse_prior_string(tbl$prior[i], tbl$class[i])
-    # Preserve full double precision for untouched default Dirichlet concentration.
+    # Preserve full double precision for untouched default Dirichlet concentrations.
     if (
       tbl$class[i] == "intercept" &&
         tbl$source[i] == "default" &&
@@ -998,6 +1106,13 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
         !is.null(attr(defaults, "dirichlet_conc_exact"))
     ) {
       p$args <- as.double(attr(defaults, "dirichlet_conc_exact"))
+    } else if (
+      tbl$class[i] == "intercept_start" &&
+        tbl$source[i] == "default" &&
+        p$dist == "dirichlet" &&
+        !is.null(attr(defaults, "dirichlet_conc_start_exact"))
+    ) {
+      p$args <- as.double(attr(defaults, "dirichlet_conc_start_exact"))
     }
     parsed_list[[i]] <- p
   }
@@ -1013,12 +1128,12 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
 #' together with the exact parameter names that can be overridden through the
 #' `prior = list(...)` argument.
 #'
-#' @param formula A model formula with the ordinal state as the response,
-#'   optionally including penalized smooths `s(...)` and uncorrelated random
-#'   effects such as `(1 | center)`, `(1 | center / id)`, `(1 + tx || group)`,
-#'   or `(0 + tx | group)`.
-#' @param data A data frame containing the variables referenced by `formula`
-#'   and `non_po`.
+#' @param formula A model formula with the ordinal state (or `Ocens(lo, hi)`)
+#'   as the response, optionally including penalized smooths `s(...)` and
+#'   uncorrelated random effects such as `(1 | center)`, `(1 | center / id)`,
+#'   `(1 + tx || group)`, or `(0 + tx | group)`.
+#' @param data A data frame containing the variables referenced by `formula`,
+#'   `non_po`, and `start_formula`.
 #' @param non_po Optional one-sided formula specifying predictors with
 #'   non-proportional-odds log-spacing effects (for example `~ tx` or
 #'   `~ tx + s(time)`).
@@ -1028,6 +1143,12 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
 #'   persistence is not over-shrunk.
 #' @param p2_var Optional name of the second-order previous-state column
 #'   (`NULL` by default).
+#' @param start_states Optional vector of allowed non-absorbing starting state
+#'   labels when modeling unknown starting states jointly in Stan.
+#' @param start_formula Optional one-sided formula for the joint Bayesian
+#'   starting-state model used with `start_states` (default `~ 1`; supports
+#'   baseline covariates and `s()` smooths, such as `~ age + site` or
+#'   `~ s(age) + site`).
 #'
 #' @return A data frame of class `c("mostr_priors", "data.frame")` with columns
 #'   `class`, `coef`, `prior`, and `description`.
@@ -1035,15 +1156,16 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
 #' @details
 #' Pass overrides to `mostm(..., engine = "bmostr", prior = list(...))` using
 #' the `class` names (`"intercept"`, `"b_yprev"`, `"b"`, `"sds"`,
-#' `"sd_non_po"`, `"sd"`). Each slot accepts either a single prior string
-#' (applied to every parameter in that class) or a named character vector
-#' overriding individual `coef` names (with an optional `default = "..."`
-#' fallback for remaining parameters in that class).
+#' `"sd_non_po"`, `"sd"`, and when `start_states` is supplied,
+#' `"intercept_start"`, `"b_start"`, `"sds_start"`). Each slot accepts either a
+#' single prior string (applied to every parameter in that class) or a named
+#' character vector overriding individual `coef` names (with an optional
+#' `default = "..."` fallback for remaining parameters in that class).
 #'
 #' Supported prior distribution strings are `"normal(m, s)"`,
 #' `"half_normal(0, s)"`, `"student_t(df, m, s)"`, `"exponential(rate)"`,
-#' `"dirichlet(c)"` (for `intercept`), and `"flat"` (for `b` and `b_yprev`
-#' only).
+#' `"dirichlet(c)"` (for `intercept` and `intercept_start`), and `"flat"` (for
+#' `b`, `b_yprev`, and `b_start` only).
 #'
 #' @examples
 #' trajectories <- sim_markov("actt2", n_patients = 60, times = 1:6, seed = 1)
@@ -1057,13 +1179,19 @@ default_priors <- function(
   data,
   non_po = NULL,
   p_var = "yprev",
-  p2_var = NULL
+  p2_var = NULL,
+  start_states = NULL,
+  start_formula = ~1
 ) {
+  start_formula_supplied <- !missing(start_formula)
   if (!inherits(formula, "formula") || length(formula) != 3L) {
     mostr_abort("`formula` must be a two-sided model formula.")
   }
   if (missing(data) || !is.data.frame(data)) {
     mostr_abort("`data` must be supplied as a data frame.")
+  }
+  if (is.null(start_states) && isTRUE(start_formula_supplied)) {
+    mostr_abort("`start_formula` can only be used together with `start_states`.")
   }
 
   eval_env <- parent.frame()
@@ -1076,13 +1204,27 @@ default_priors <- function(
   )
   on.exit(options(old_contrasts), add = TRUE)
 
+  ranges <- mostm_state_ranges(fixed_formula, data, engine = "bmostr")
+  is_ocens <- isTRUE(ranges$ocens)
+  work_data <- data
+  work_fixed <- fixed_formula
+  if (is_ocens) {
+    exact_st <- markov_exact_states(ranges)
+    work_data$.markov_state <- factor(
+      exact_st,
+      levels = ranges$labels,
+      ordered = TRUE
+    )
+    work_fixed[[2L]] <- quote(.markov_state)
+  }
+
   all_needed_vars <- unique(c(
-    all.vars(fixed_formula),
+    all.vars(work_fixed),
     if (!is.null(non_po)) all.vars(non_po) else character(0),
     re_parsed$group_vars,
     re_parsed$slope_vars
   ))
-  resp_expr <- fixed_formula[[2L]]
+  resp_expr <- work_fixed[[2L]]
   rhs_plain_vars <- setdiff(all_needed_vars, all.vars(resp_expr))
   plain_rhs <- if (length(rhs_plain_vars) > 0L) {
     paste(sprintf("`%s`", rhs_plain_vars), collapse = " + ")
@@ -1095,7 +1237,7 @@ default_priors <- function(
   )
   mf_plain <- stats::model.frame(
     plain_fml,
-    data = data,
+    data = work_data,
     na.action = stats::na.omit,
     drop.unused.levels = TRUE
   )
@@ -1103,20 +1245,59 @@ default_priors <- function(
   if (is.null(Y) || NCOL(Y) > 1L) {
     mostr_abort("`default_priors()` requires a univariate ordinal response.")
   }
-  nact <- attr(mf_plain, "na.action")
-  omitted <- na_action_omitted_rows(nact)
-  fit_data <- if (length(omitted) == 0L) {
-    data
+
+  if (length(Y) >= 2L && (is.null(ranges) || length(unique(as.character(Y))) == length(ranges$labels))) {
+    nact <- attr(mf_plain, "na.action")
+    omitted <- na_action_omitted_rows(nact)
+    fit_data <- if (length(omitted) == 0L) {
+      work_data
+    } else {
+      work_data[-omitted, , drop = FALSE]
+    }
+    rec <- mostr_recode_y(Y)
+    K <- length(rec$ylevels)
+    kmid <- rec$kmid
   } else {
-    data[-omitted, , drop = FALSE]
+    # Sparse / intermittent missingness (e.g., n_obs == 0) where no or few
+    # rows are simultaneously complete in y and yprev: build design metadata
+    # from rows with complete covariates and all observed states in `ranges`.
+    if (is.null(ranges) || length(ranges$labels) < 2L) {
+      mostr_abort("`default_priors()` requires at least two observed outcome states.")
+    }
+    K <- length(ranges$labels)
+    exact_lo <- ranges$lo[!is.na(ranges$lo) & ranges$lo == ranges$hi]
+    if (length(exact_lo) > 0L) {
+      freq_ex <- tabulate(exact_lo, nbins = K)
+      wm <- which(cumsum(freq_ex) >= 0.5 * length(exact_lo))[1L]
+      kmid <- if (K == 2L) 1L else max(as.integer(wm) - 1L, 1L)
+    } else {
+      kmid <- max(1L, as.integer(ceiling((K - 1L) / 2)))
+    }
+    cov_vars <- setdiff(rhs_plain_vars, p_var)
+    ok_cov <- if (length(cov_vars) > 0L) {
+      stats::complete.cases(work_data[, cov_vars, drop = FALSE])
+    } else {
+      rep(TRUE, nrow(work_data))
+    }
+    fit_data <- work_data[ok_cov, , drop = FALSE]
+    if (nrow(fit_data) < 2L) {
+      mostr_abort("`default_priors()` requires at least two rows with complete covariates.")
+    }
+    if (p_var %in% names(fit_data) && anyNA(fit_data[[p_var]])) {
+      non_na_p <- fit_data[[p_var]][!is.na(fit_data[[p_var]])]
+      fill_p <- if (length(non_na_p) > 0L) non_na_p[1L] else ranges$labels[1L]
+      fit_data[[p_var]][is.na(fit_data[[p_var]])] <- fill_p
+    }
+    fit_data$.markov_state <- factor(
+      rep_len(ranges$labels, nrow(fit_data)),
+      levels = ranges$labels,
+      ordered = TRUE
+    )
+    work_fixed[[2L]] <- quote(.markov_state)
   }
 
-  rec <- mostr_recode_y(Y)
-  K <- length(rec$ylevels)
-  kmid <- rec$kmid
-
   design <- mostr_build_nonpo_design(
-    formula = fixed_formula,
+    formula = work_fixed,
     non_po = non_po,
     fit_data = fit_data,
     K = K,
@@ -1130,11 +1311,104 @@ default_priors <- function(
     warn_small_j = FALSE
   )
 
+  start_spec_dp <- NULL
+  start_design_dp <- NULL
+  if (!is.null(start_states)) {
+    labels_all <- if (!is.null(ranges)) ranges$labels else as.character(rec$ylevels)
+    start_labels <- unique(as_state_labels(start_states))
+    if (!length(start_labels) || anyNA(start_labels) || any(!nzchar(start_labels))) {
+      mostr_abort(
+        "`start_states` must be a non-empty vector of state labels with no ",
+        "missing values."
+      )
+    }
+    unknown <- setdiff(start_labels, labels_all)
+    if (length(unknown)) {
+      mostr_abort(
+        "`start_states` names ",
+        paste(unknown, collapse = ", "),
+        if (length(unknown) == 1L) ", which is not a state" else ", which are not states",
+        " of the response (the states are ",
+        paste(labels_all, collapse = ", "),
+        ")."
+      )
+    }
+    start_pos <- sort(match(start_labels, labels_all))
+    start_labels <- labels_all[start_pos]
+
+    if (!inherits(start_formula, "formula") || length(start_formula) != 2L) {
+      mostr_abort(
+        "`start_formula` must be a one-sided formula, such as `~ 1` or ",
+        "`~ age + site`."
+      )
+    }
+    if (terms_has_offset(stats::terms(start_formula, specials = "offset"))) {
+      mostr_abort("Offsets are not supported in `start_formula`.")
+    }
+    mostm_check_random_effects(start_formula, engine = "mostr")
+    mostm_check_strata(start_formula, engine = "mostr")
+    mostm_check_smooth_and_nonpo(start_formula, non_po = NULL, engine = "mostr")
+
+    st_vars <- all.vars(start_formula)
+    missing_st <- setdiff(st_vars, names(data))
+    if (length(missing_st)) {
+      mostr_abort(
+        "Variable",
+        if (length(missing_st) > 1L) "s " else " ",
+        paste0("`", missing_st, "`", collapse = ", "),
+        " in `start_formula` ",
+        if (length(missing_st) > 1L) "are" else "is",
+        " not in `data`."
+      )
+    }
+    rw_chk <- mostr_rewrite_s_calls(start_formula[[2L]], prefix = ".__mostr_st_")
+    terms_chk <- stats::terms(stats::as.formula(call("~", rw_chk$expr)))
+    has_cov <- length(attr(terms_chk, "term.labels")) > 0L
+
+    start_spec_dp <- list(
+      labels = labels_all,
+      start_labels = start_labels,
+      start_pos = start_pos,
+      formula = start_formula,
+      has_covariates = has_cov,
+      vars = st_vars
+    )
+
+    if (isTRUE(has_cov) && length(start_labels) >= 2L) {
+      st_df <- data
+      if (length(st_vars) > 0L) {
+        st_df <- st_df[stats::complete.cases(st_df[, st_vars, drop = FALSE]), , drop = FALSE]
+      }
+      if (nrow(st_df) < 2L) {
+        mostr_abort(
+          "Not enough complete rows in `data` to inspect `start_formula` priors."
+        )
+      }
+      S_st <- length(start_labels)
+      st_df$.markov_start_state <- factor(
+        rep_len(start_labels, nrow(st_df)),
+        levels = start_labels,
+        ordered = TRUE
+      )
+      start_fml <- stats::update(start_formula, .markov_start_state ~ .)
+      start_design_dp <- mostr_build_nonpo_design(
+        formula = start_fml,
+        non_po = NULL,
+        fit_data = st_df,
+        K = S_st,
+        kmid = max(1L, as.integer(ceiling((S_st - 1L) / 2))),
+        eval_env = environment(start_formula) %||% eval_env
+      )
+    }
+  }
+
   bmostr_build_default_priors(
     design = design,
     re_spec = re_spec,
     p_var = p_var,
-    p2_var = p2_var
+    p2_var = p2_var,
+    start_spec = start_spec_dp,
+    start_design = start_design_dp
   )
 }
 

@@ -396,7 +396,8 @@ sops_impl <- function(
       return_draws = return_draws,
       newdata_orig = newdata_orig,
       refit_data = refit_data,
-      newdata_supplied = newdata_supplied
+      newdata_supplied = newdata_supplied,
+      start_context = .start_context
     ))
   }
 
@@ -1057,6 +1058,13 @@ avg_sops_impl <- function(
   if (inherits(model, "bmostr_fit")) {
     posterior_summary <- match.arg(posterior_summary)
     re_mode <- .re_mode %||% bmostr_resolve_re_mode(model, include_re, FALSE, list(...))
+    start_context_bm <- .start_context %||% markov_start_prediction_context(
+      model = model,
+      newdata_pred = newdata_expanded,
+      settings = settings,
+      newdata_supplied = newdata_supplied,
+      base_newdata = baseline_data
+    )
     result <- avg_sops_bmostr(
       model = model,
       newdata_expanded = newdata_expanded,
@@ -1071,7 +1079,8 @@ avg_sops_impl <- function(
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
-      return_draws = return_draws
+      return_draws = return_draws,
+      start_context = start_context_bm
     )
     attr(result, "newdata_orig") <- newdata_orig
     attr(result, "newdata_pred") <- newdata_expanded
@@ -1348,7 +1357,8 @@ sops_bmostr <- function(
   return_draws,
   newdata_orig,
   refit_data,
-  newdata_supplied
+  newdata_supplied,
+  start_context = NULL
 ) {
   y_levels <- settings$y_levels
   draw_indices <- select_posterior_draws(model, n_draws, seed)
@@ -1385,7 +1395,8 @@ sops_bmostr <- function(
       settings = settings,
       draw_indices = chunk,
       re_mode = re_mode,
-      cond_vars = character(0)
+      cond_vars = character(0),
+      start_context = start_context
     )
     for (i in seq_along(chunk)) {
       draw_values[row_cursor, ] <- as.vector(arr[i, , , ])
@@ -1458,7 +1469,8 @@ avg_sops_bmostr <- function(
   seed,
   posterior_summary,
   conf_level,
-  return_draws
+  return_draws,
+  start_context = NULL
 ) {
   y_levels <- settings$y_levels
   time_res <- resolve_sop_times(
@@ -1511,7 +1523,9 @@ avg_sops_bmostr <- function(
       settings = settings,
       draw_indices = chunk,
       re_mode = re_mode,
-      cond_vars = by %||% character(0)
+      cond_vars = by %||% character(0),
+      start_context = start_context,
+      orig_row_idx = group_setup$rows
     )
     reduced <- reduce_sops_draw_array(
       arr,

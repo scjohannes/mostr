@@ -685,6 +685,7 @@ markov_path_plan_design <- function(
       stringsAsFactors = FALSE
     ),
     step_data_rows = step_data_row,
+    kept_step_data_rows = as.integer(step_data_row[kept_steps]),
     n_steps_total = n_steps
   )
   if (!is.null(first_cluster)) {
@@ -796,6 +797,7 @@ markov_empty_path_plan <- function(labels, absorb) {
       stringsAsFactors = FALSE
     ),
     step_data_rows = integer(),
+    kept_step_data_rows = integer(),
     n_steps_total = 0L
   )
 }

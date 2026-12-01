@@ -88,6 +88,65 @@ bmostr_ppc_encode_y <- function(y_col, ylevels, yname = "y") {
   as.integer(codes)
 }
 
+# Encode exact observed outcomes for a `bmostr_fit`, supporting both plain
+# univariate responses and `Ocens(lo, hi)` (where `lo == hi` is exact and
+# multi-state ranges `lo != hi` or `NA` return `NA_integer_`).
+bmostr_ppc_encode_obs_response <- function(object, df, yname, ylevels) {
+  if (!is.data.frame(df) || nrow(df) == 0L) {
+    return(NULL)
+  }
+  if (
+    !is.null(object) &&
+      inherits(object$fixed_formula, "formula") &&
+      length(object$fixed_formula) == 3L &&
+      markov_is_ocens_call(object$fixed_formula[[2L]])
+  ) {
+    rng <- tryCatch(
+      markov_state_ranges(object$fixed_formula, df, environment(object$formula)),
+      error = function(e) NULL
+    )
+    if (is.null(rng)) {
+      return(NULL)
+    }
+    exact <- !is.na(rng$lo) & rng$lo == rng$hi
+    out <- rep(NA_integer_, nrow(df))
+    if (any(exact)) {
+      out[exact] <- as.integer(match(rng$labels[rng$lo[exact]], ylevels))
+    }
+    return(out)
+  }
+  if (!is.null(yname) && yname %in% names(df)) {
+    return(bmostr_ppc_encode_y(df[[yname]], ylevels, yname = yname))
+  }
+  NULL
+}
+
+# Vectorized categorical sampler over `[S_start * U_miss x S_draws]` probability
+# columns (state inner, patient outer), returning `[U_miss x S_draws]` indices
+# in `1..S_start`.
+bmostr_ppc_sample_categorical <- function(w_mat, U_miss, S_start, S_draws) {
+  if (U_miss == 0L || S_draws == 0L) {
+    return(matrix(integer(0), nrow = U_miss, ncol = S_draws))
+  }
+  if (S_start == 1L) {
+    return(matrix(1L, nrow = U_miss, ncol = S_draws))
+  }
+  u_rand <- matrix(stats::runif(U_miss * S_draws), nrow = U_miss, ncol = S_draws)
+  res <- matrix(as.integer(S_start), nrow = U_miss, ncol = S_draws)
+  cum_p <- matrix(0.0, nrow = U_miss, ncol = S_draws)
+  assigned <- matrix(FALSE, nrow = U_miss, ncol = S_draws)
+  row_base <- (seq_len(U_miss) - 1L) * S_start
+  for (s in seq_len(S_start - 1L)) {
+    cum_p <- cum_p + w_mat[row_base + s, , drop = FALSE]
+    hit <- !assigned & (u_rand <= cum_p)
+    if (any(hit)) {
+      res[hit] <- as.integer(s)
+      assigned[hit] <- TRUE
+    }
+  }
+  res
+}
+
 # Resolve `times` and `time_info` for `bmostr_fit`, handling numeric, character,
 # and factor visit times consistently with `resolve_sop_times()`.
 bmostr_ppc_resolve_times <- function(object, ref_data, times, time_var) {
@@ -197,7 +256,9 @@ bmostr_ppc_build_observed_grid <- function(
   time_var,
   yname,
   ylevels,
-  absorb_idx
+  absorb_idx,
+  object = NULL,
+  refit_data = NULL
 ) {
   n_pat <- nrow(start_profiles)
   n_times <- length(resolved_times)
@@ -206,18 +267,32 @@ bmostr_ppc_build_observed_grid <- function(
   y_grid <- matrix(NA_integer_, nrow = n_pat, ncol = n_times)
   obs_row_grid <- matrix(NA_integer_, nrow = n_pat, ncol = n_times)
 
-  if (
-    is.data.frame(fit_data) &&
-      nrow(fit_data) > 0L &&
-      id_var %in% names(fit_data) &&
-      time_var %in% names(fit_data) &&
-      !is.null(yname) &&
-      yname %in% names(fit_data)
+  is_path_or_ocens <- !is.null(object) && (
+    markov_is_path_fit(object) ||
+      (inherits(object$fixed_formula, "formula") &&
+        length(object$fixed_formula) == 3L &&
+        markov_is_ocens_call(object$fixed_formula[[2L]]))
+  )
+  obs_src <- if (is_path_or_ocens && is.data.frame(refit_data) && nrow(refit_data) > 0L) {
+    refit_data
+  } else {
+    fit_data
+  }
+  fit_y <- if (
+    is.data.frame(obs_src) &&
+      nrow(obs_src) > 0L &&
+      id_var %in% names(obs_src) &&
+      time_var %in% names(obs_src)
   ) {
-    fit_ids <- as.character(fit_data[[id_var]])
+    bmostr_ppc_encode_obs_response(object, obs_src, yname, ylevels)
+  } else {
+    NULL
+  }
+
+  if (!is.null(fit_y)) {
+    fit_ids <- as.character(obs_src[[id_var]])
     fit_pidx <- match(fit_ids, pat_ids)
-    fit_y <- bmostr_ppc_encode_y(fit_data[[yname]], ylevels, yname = yname)
-    fit_t_raw <- fit_data[[time_var]]
+    fit_t_raw <- obs_src[[time_var]]
     fit_tidx <- bmostr_ppc_match_time(fit_t_raw, resolved_times, time_info)
 
     # 1. Fill directly observed visits present on `resolved_times`.
@@ -751,7 +826,8 @@ bmostr_ppc_simulate_trajectories <- function(
   draw_indices,
   re_mode = "marginal",
   start_t_idx = NULL,
-  panel_data = NULL
+  panel_data = NULL,
+  newdata_supplied = FALSE
 ) {
   n_pat <- nrow(start_profiles)
   n_times <- length(resolved_times)
@@ -773,11 +849,38 @@ bmostr_ppc_simulate_trajectories <- function(
     start_t_idx <- rep.int(1L, n_pat)
   }
 
+  # Handle missing starting states (`start_states`) by drawing concrete
+  # starting states per draw from record-updated v_{ij}^{(s)} (stored cohort +
+  # `re_mode = "fitted"`) or prior w_{ij}(psi^{(s)}) (`re_mode = "marginal"` or
+  # supplied `newdata`).
+  miss_start <- which(is.na(start_profiles[[p_var]]))
+  has_miss_start <- length(miss_start) > 0L
+  start_labels_mix <- NULL
+  S_st_mix <- 0L
+  start_profiles_safe <- start_profiles
+  if (has_miss_start) {
+    st_info <- markov_start_states_info(object)
+    if (is.null(st_info)) {
+      mostr_abort(
+        "Starting profiles contain missing `",
+        p_var,
+        "` values; refit the model with `start_states` to simulate trajectories ",
+        "for patients whose starting state is unknown."
+      )
+    }
+    start_labels_mix <- st_info$start_states
+    S_st_mix <- length(start_labels_mix)
+    start_profiles_safe[[p_var]][miss_start] <- markov_previous_state_values(
+      rep(start_labels_mix[1L], length(miss_start)),
+      start_profiles[[p_var]]
+    )
+  }
+
   # Detect time-varying covariates (in `panel_data`) and dynamic RE slopes.
   varying_cols <- bmostr_ppc_detect_varying_covariates(object, panel_data, settings)
   varying_re_vars <- unique(c(varying_cols, settings$time_var, settings$gap_var))
   visit_dfs <- bmostr_ppc_build_visit_covariates(
-    start_profiles = start_profiles,
+    start_profiles = start_profiles_safe,
     panel_data = panel_data,
     resolved_times = resolved_times,
     time_info = time_info,
@@ -791,11 +894,36 @@ bmostr_ppc_simulate_trajectories <- function(
   packed <- bmostr_ppc_unpack_theta(spec, theta_sub)
   re_drawn <- bmostr_ppc_draw_re(
     object = object,
-    data = start_profiles,
+    data = start_profiles_safe,
     draw_indices = draw_indices,
     re_mode = re_mode,
     varying_vars = varying_re_vars
   )
+
+  # Sample starting states for missing-start patients across all draws `S`.
+  y0_pos_miss <- NULL
+  if (has_miss_start) {
+    re_off_miss <- if (
+      isTRUE(object$re_spec$has_re) &&
+        !isTRUE(newdata_supplied) &&
+        identical(re_mode, "fitted")
+    ) {
+      re_drawn$static_off[miss_start, , drop = FALSE]
+    } else {
+      NULL
+    }
+    w_init <- bmostr_resolve_mixed_p0_weights(
+      model = object,
+      miss_rows_df = start_profiles[miss_start, , drop = FALSE],
+      draw_indices = draw_indices,
+      mode = if (isTRUE(newdata_supplied)) "prior" else "updated",
+      re_mode = re_mode,
+      id_var = settings$id_var,
+      re_offsets = re_off_miss,
+      n_threads = 1L
+    )
+    y0_pos_miss <- bmostr_ppc_sample_categorical(w_init, length(miss_start), S_st_mix, S)
+  }
 
   # Helper to get `[n_pat x S]` RE offset matrix at visit `m`.
   get_re_off_m <- function(m, pat_df_m) {
@@ -816,14 +944,18 @@ bmostr_ppc_simulate_trajectories <- function(
   # Output `[n_pat, S, n_times]` (time slices `[n_pat x S]` are contiguous).
   sim_arr <- array(NA_integer_, dim = c(n_pat, S, n_times))
 
-  # Starting states from `start_profiles`.
-  init_p1 <- match(as_state_labels(start_profiles[[p_var]]), ylevels)
-  if (anyNA(init_p1)) {
-    mostr_abort(
-      "Starting profiles contain `",
-      p_var,
-      "` value(s) not present in the fitted states."
-    )
+  # Starting states from `start_profiles` (validate non-missing entries).
+  known_start <- setdiff(seq_len(n_pat), miss_start)
+  init_p1 <- rep(NA_integer_, n_pat)
+  if (length(known_start) > 0L) {
+    init_p1[known_start] <- match(as_state_labels(start_profiles[[p_var]][known_start]), ylevels)
+    if (anyNA(init_p1[known_start])) {
+      mostr_abort(
+        "Starting profiles contain `",
+        p_var,
+        "` value(s) not present in the fitted states."
+      )
+    }
   }
 
   # Current state matrix `[n_pat x S]` held across steps.
@@ -834,43 +966,76 @@ bmostr_ppc_simulate_trajectories <- function(
   # time-invariant (the common fast case).
   static_edata_base <- NULL
   if (!second_order && is.null(visit_dfs) && n_times >= 2L && O > 0L) {
-    static_edata_base <- start_profiles[rep(seq_len(n_pat), times = O), , drop = FALSE]
+    static_edata_base <- start_profiles_safe[rep(seq_len(n_pat), times = O), , drop = FALSE]
     static_edata_base[[p_var]] <- make_previous_state_column(
       states = ylevels[non_absorb_idx],
-      prototype = start_profiles[[p_var]],
+      prototype = start_profiles_safe[[p_var]],
       n = n_pat,
       p_var = p_var
     )
   }
 
   for (m in seq_len(n_times)) {
-    pat_df_m <- if (!is.null(visit_dfs)) visit_dfs[[m]] else start_profiles
+    pat_df_m <- if (!is.null(visit_dfs)) visit_dfs[[m]] else start_profiles_safe
     pat_df_m <- assign_sop_visit(pat_df_m, settings, resolved_times, m, time_info)
     re_off_m <- get_re_off_m(m, pat_df_m)
 
     next_state <- matrix(NA_integer_, nrow = n_pat, ncol = S)
 
     # 1. Patients starting at this visit `m` (all patients when `m == 1` without
-    #    staggered entry): use their baseline `p_var` (and `p2_var`).
+    #    staggered entry): use their baseline `p_var` (and `p2_var`), or drawn
+    #    starting states `y0_pos_miss` for missing-start patients.
     starting_pats <- which(start_t_idx == m)
     if (length(starting_pats) > 0L) {
-      d_start <- pat_df_m[starting_pats, , drop = FALSE]
-      des_s <- mostr_nonpo_eval_design(object, d_start)
-      n_st <- length(starting_pats)
-      row_act <- rep(seq_len(n_st), times = S)
-      s_act <- rep(seq_len(S), each = n_st)
-      re_act <- as.double(re_off_m[starting_pats, , drop = FALSE])
-      y_st <- bmostr_ppc_sample_states_chunk(
-        packed = packed,
-        X_loc = des_s$X_loc,
-        Z_npo = des_s$Z_npo,
-        row_act = row_act,
-        s_act = s_act,
-        re_off_act = re_act
-      )
-      next_state[starting_pats, ] <- matrix(y_st, nrow = n_st, ncol = S)
-      if (second_order) {
-        prev2_state[starting_pats, ] <- rep(init_p1[starting_pats], times = S)
+      st_known <- if (has_miss_start) setdiff(starting_pats, miss_start) else starting_pats
+      if (length(st_known) > 0L) {
+        d_start <- pat_df_m[st_known, , drop = FALSE]
+        des_s <- mostr_nonpo_eval_design(object, d_start)
+        n_st <- length(st_known)
+        row_act <- rep(seq_len(n_st), times = S)
+        s_act <- rep(seq_len(S), each = n_st)
+        re_act <- as.double(re_off_m[st_known, , drop = FALSE])
+        y_st <- bmostr_ppc_sample_states_chunk(
+          packed = packed,
+          X_loc = des_s$X_loc,
+          Z_npo = des_s$Z_npo,
+          row_act = row_act,
+          s_act = s_act,
+          re_off_act = re_act
+        )
+        next_state[st_known, ] <- matrix(y_st, nrow = n_st, ncol = S)
+        if (second_order) {
+          prev2_state[st_known, ] <- rep(init_p1[st_known], times = S)
+        }
+      }
+
+      if (has_miss_start) {
+        st_miss <- intersect(starting_pats, miss_start)
+        if (length(st_miss) > 0L) {
+          n_sm <- length(st_miss)
+          d_sm <- pat_df_m[rep(st_miss, each = S_st_mix), , drop = FALSE]
+          d_sm[[p_var]] <- make_previous_state_column(
+            states = rep(start_labels_mix, times = n_sm),
+            prototype = start_profiles_safe[[p_var]],
+            n = 1L,
+            p_var = p_var
+          )
+          des_sm <- mostr_nonpo_eval_design(object, d_sm)
+          y0_sub <- y0_pos_miss[match(st_miss, miss_start), , drop = FALSE]
+          u_rep <- rep(seq_len(n_sm), times = S)
+          s_act <- rep(seq_len(S), each = n_sm)
+          row_act <- (u_rep - 1L) * S_st_mix + as.integer(y0_sub)
+          re_act <- as.double(re_off_m[st_miss, , drop = FALSE])
+          y_sm <- bmostr_ppc_sample_states_chunk(
+            packed = packed,
+            X_loc = des_sm$X_loc,
+            Z_npo = des_sm$Z_npo,
+            row_act = row_act,
+            s_act = s_act,
+            re_off_act = re_act
+          )
+          next_state[st_miss, ] <- matrix(y_sm, nrow = n_sm, ncol = S)
+        }
       }
     }
 
@@ -1326,11 +1491,7 @@ posterior_predict.bmostr_fit <- function(
         draw_indices = draw_indices,
         re_mode = re_mode
       )
-      y_aligned <- if (!is.null(yname) && yname %in% names(nd_use)) {
-        bmostr_ppc_encode_y(nd_use[[yname]], ylevels, yname = yname)
-      } else {
-        NULL
-      }
+      y_aligned <- bmostr_ppc_encode_obs_response(object, nd_use, yname, ylevels)
       nd_out <- drop_markov_internal_columns(nd_use)
       rownames(nd_out) <- NULL
 
@@ -1361,7 +1522,13 @@ posterior_predict.bmostr_fit <- function(
       stop_absorbing_start(start_profiles, settings, source = "stored")
       start_profiles <- prepare_prediction_rows(object, start_profiles, settings)
 
-      ref_time_data <- if (is.data.frame(fit_data) && nrow(fit_data) > 0L) {
+      is_path_fit <- markov_is_path_fit(object) ||
+        (inherits(object$fixed_formula, "formula") &&
+          length(object$fixed_formula) == 3L &&
+          markov_is_ocens_call(object$fixed_formula[[2L]]))
+      ref_time_data <- if (is_path_fit && is.data.frame(refit_data) && nrow(refit_data) > 0L) {
+        refit_data
+      } else if (is.data.frame(fit_data) && nrow(fit_data) > 0L) {
         fit_data
       } else {
         refit_data
@@ -1386,7 +1553,9 @@ posterior_predict.bmostr_fit <- function(
         time_var = time_var,
         yname = yname,
         ylevels = ylevels,
-        absorb_idx = absorb_idx
+        absorb_idx = absorb_idx,
+        object = object,
+        refit_data = refit_data
       )
       if (length(obs_grid$pat_idx) == 0L) {
         mostr_abort(
@@ -1405,7 +1574,8 @@ posterior_predict.bmostr_fit <- function(
         draw_indices = draw_indices,
         re_mode = re_mode,
         start_t_idx = rep.int(1L, nrow(start_profiles)),
-        panel_data = fit_data
+        panel_data = ref_time_data,
+        newdata_supplied = FALSE
       )
 
       # Extract kept `(patient, time)` columns into `[S x N_col]` directly
@@ -1435,12 +1605,12 @@ posterior_predict.bmostr_fit <- function(
         gaps_t <- c(resolved_times[1L], diff(as.double(resolved_times)))
         nd_out[[gap_var]] <- gaps_t[obs_grid$time_idx]
       }
-      varying_cols <- bmostr_ppc_detect_varying_covariates(object, fit_data, settings)
-      if (length(varying_cols) > 0L && is.data.frame(fit_data)) {
+      varying_cols <- bmostr_ppc_detect_varying_covariates(object, ref_time_data, settings)
+      if (length(varying_cols) > 0L && is.data.frame(ref_time_data)) {
         has_obs <- which(!is.na(obs_grid$obs_row))
         if (length(has_obs) > 0L) {
           for (col in varying_cols) {
-            nd_out[[col]][has_obs] <- fit_data[[col]][obs_grid$obs_row[has_obs]]
+            nd_out[[col]][has_obs] <- ref_time_data[[col]][obs_grid$obs_row[has_obs]]
           }
         }
       }
@@ -1528,7 +1698,8 @@ posterior_predict.bmostr_fit <- function(
         draw_indices = draw_indices,
         re_mode = re_mode,
         start_t_idx = start_t_idx,
-        panel_data = newdata
+        panel_data = newdata,
+        newdata_supplied = TRUE
       )
 
       n_col <- nrow(newdata)
@@ -1539,11 +1710,7 @@ posterior_predict.bmostr_fit <- function(
       }
       storage.mode(yrep) <- "integer"
 
-      y_aligned <- if (!is.null(yname) && yname %in% names(newdata)) {
-        bmostr_ppc_encode_y(newdata[[yname]], ylevels, yname = yname)
-      } else {
-        NULL
-      }
+      y_aligned <- bmostr_ppc_encode_obs_response(object, newdata, yname, ylevels)
       nd_out <- drop_markov_internal_columns(newdata)
       rownames(nd_out) <- NULL
 
@@ -1595,7 +1762,8 @@ posterior_predict.bmostr_fit <- function(
       draw_indices = draw_indices,
       re_mode = re_mode,
       start_t_idx = rep.int(1L, n_pat),
-      panel_data = NULL
+      panel_data = NULL,
+      newdata_supplied = TRUE
     )
 
     # Order columns patient-major `(patient, time)` matching `nd_out` row-for-row.

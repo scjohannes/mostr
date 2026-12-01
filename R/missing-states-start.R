@@ -509,6 +509,20 @@ markov_predict_start_weights <- function(start_model, newdata) {
     )
     return(out)
   }
+  if (identical(start_model$type, "bmostr_joint")) {
+    n_dr <- nrow(start_model$draws_start$pi_start)
+    w_dr <- bmostr_predict_start_weights_draws_core(
+      start_model = start_model,
+      draws_start = start_model$draws_start,
+      newdata = newdata,
+      draw_indices = seq_len(n_dr)
+    )
+    S_st <- as.integer(start_model$S_start)
+    w_mean_s <- matrix(rowMeans(w_dr), nrow = n, ncol = S_st, byrow = TRUE)
+    out <- matrix(0, nrow = n, ncol = n_states, dimnames = list(NULL, labels))
+    out[, start_model$start_pos] <- w_mean_s
+    return(out)
+  }
 
   missing_cols <- setdiff(start_model$vars, names(newdata))
   if (length(missing_cols)) {
@@ -702,6 +716,7 @@ markov_start_updated_weights_batch <- function(
   patient_ids,
   theta_draws,
   re_offsets = NULL,
+  w_prior_mat = NULL,
   n_threads = 1L
 ) {
   info <- markov_start_states_info(model)
@@ -723,21 +738,31 @@ markov_start_updated_weights_batch <- function(
     return(matrix(numeric(0), nrow = 0L, ncol = D))
   }
 
-  w_mat <- markov_stored_prior_weights_for_ids(info, patient_ids)
-  # Pack [U_miss x S] into [S * U_miss x 1] (state s inner, patient u outer).
-  w_prior_mat <- matrix(as.double(t(w_mat[, start_pos, drop = FALSE])), nrow = S * U_miss, ncol = 1L)
+  if (is.null(w_prior_mat)) {
+    w_mat <- markov_stored_prior_weights_for_ids(info, patient_ids)
+    # Pack [U_miss x S] into [S * U_miss x 1] (state s inner, patient u outer).
+    w_prior_mat <- matrix(as.double(t(w_mat[, start_pos, drop = FALSE])), nrow = S * U_miss, ncol = 1L)
+  } else {
+    w_prior_mat <- as.matrix(w_prior_mat)
+    storage.mode(w_prior_mat) <- "double"
+  }
 
   mp <- info$mixed_plan
   if (is.null(mp)) {
     # All missing-start stretches were trimmed away; return normalized prior.
+    n_wcol <- ncol(w_prior_mat)
     for (u in seq_len(U_miss)) {
       idx <- (u - 1L) * S + seq_len(S)
-      s_tot <- sum(w_prior_mat[idx, 1L])
-      if (is.finite(s_tot) && s_tot > 0) {
-        w_prior_mat[idx, 1L] <- w_prior_mat[idx, 1L] / s_tot
+      s_tot <- colSums(w_prior_mat[idx, , drop = FALSE])
+      ok <- is.finite(s_tot) & s_tot > 0
+      if (any(ok)) {
+        w_prior_mat[idx, ok] <- sweep(w_prior_mat[idx, ok, drop = FALSE], 2L, s_tot[ok], "/")
       }
     }
-    return(w_prior_mat[, rep.int(1L, D), drop = FALSE])
+    if (n_wcol == 1L && D > 1L) {
+      return(w_prior_mat[, rep.int(1L, D), drop = FALSE])
+    }
+    return(w_prior_mat)
   }
 
   stretch_idx <- unname(mp$patient_stretch[patient_ids])
@@ -749,7 +774,7 @@ markov_start_updated_weights_batch <- function(
     nstep[has_stretch] <- mp$mixed_n_steps[stretch_idx[has_stretch]]
   }
 
-  is_nonpo <- mostr_is_nonpo_fit(model)
+  is_nonpo <- mostr_is_nonpo_fit(model) || inherits(model, "bmostr_fit")
   labels <- info$model$labels
   K <- length(labels)
   if (is_nonpo) {
