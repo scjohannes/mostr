@@ -1167,6 +1167,11 @@ bmostr_resolve_priors <- function(user_prior, defaults) {
 #' `"dirichlet(c)"` (for `intercept` and `intercept_start`), and `"flat"` (for
 #' `b`, `b_yprev`, and `b_start` only).
 #'
+#' See [the Bayesian bmostr article](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
+#' for general prior customization and prior predictive checks, and
+#' [the unobserved states article](https://scjohannes.github.io/mostr/articles/missing-states.html)
+#' for `Ocens()` and joint Bayesian `start_states` / `start_formula` priors.
+#'
 #' @examples
 #' trajectories <- sim_markov("actt2", n_patients = 60, times = 1:6, seed = 1)
 #' md <- prepare_markov_data(trajectories, absorb = 8)

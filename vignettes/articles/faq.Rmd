@@ -334,7 +334,15 @@ The matrix has one row and column per estimate, so it can be large. Pass
 `rows` to request only the estimates you need:
 
 ```{r vcov}
-probabilities_ci <- inferences(probabilities, method = "delta")
+fit_orm <- mostm(
+  y ~ yprev + time + tx,
+  data = model_data,
+  id_var = "id",
+  absorb = "8",
+  engine = "orm"
+)
+probabilities_ci <- avg_sops(fit_orm, times = 1:14) |>
+  inferences(method = "delta")
 covariance <- vcov(probabilities_ci, rows = 1:3)
 unname(sqrt(diag(covariance)))
 probabilities_ci$std.error[1:3]
@@ -351,6 +359,117 @@ Pass `workers` to `inferences()`, or to `bootstrap_model_coefs()`, to refit
 the model in several R processes at once. With `engine = "vglm"`,
 `use_coefstart = TRUE` starts each refit from the original coefficients,
 which can shorten the fitting.
+
+## Visits with unobserved states
+
+### What happens to visits whose state was not recorded?
+
+With `engine = "mostr"` (the default) or `engine = "bmostr"`, they are used.
+Keep one row for every visit in time order, with `y = NA` where the state is
+unknown and `yprev = NA` on the row after it. The default,
+`missing_states = "average"`, sums the probabilities of every sequence of
+states the patient could have passed through at those visits, so a patient who
+is missed for some days and seen again, or dies, later still contributes
+everything that was recorded. A missing state between two recorded visits
+means "one of the states that are not absorbing"; after the patient's last
+recorded state it means that nothing is known, and those trailing rows give
+the same fit as removing them.
+
+`missing_states = "drop"` leaves out every row with a missing state or
+previous state. This overestimates death when deaths are recorded more
+reliably than other states, because a row that ends in death is lost only when
+the visit before it is missed, whereas transitions between living states are
+lost when either visit is missed. `missing_states = "average"` is valid when
+states are missing at random: whether a state is recorded may depend on the
+predictors and the recorded states, but not on the unrecorded state itself.
+[The article on unobserved states](missing-states.html) works through both
+frequentist (`engine = "mostr"`) and Bayesian (`engine = "bmostr"`) examples.
+
+### How do I say that a state is partly known?
+
+Use the response `Ocens(lower, upper)`, where `lower` and `upper` are columns
+holding the lowest and highest state the patient could have been in: for
+example states 3 to 7 for a day known to be spent in hospital, or all states
+except death for a day on which the patient is known to be alive. An observed
+state has `lower` equal to `upper`, and `NA` in both means that nothing is
+known (`-Inf` and `Inf` stand for the lowest and highest state when numeric).
+If every death is recorded, for example from a registry, mark the visits after
+a patient's last recorded state as alive this way: left as `NA`, they make the
+model overestimate death slightly. Do not mark patients as alive without
+knowing it. `Ocens()` is supported by `engine = "mostr"` and
+`engine = "bmostr"`, and needs no external package.
+
+### What if a patient's baseline starting state is missing?
+
+By default (`start_states = NULL`), `mostm()` drops a patient's leading rows
+until their first recorded state. With `engine = "mostr"` or
+`engine = "bmostr"`, pass the allowed non-absorbing starting states in
+`start_states` (for example `start_states = 4:7`) and optionally baseline
+covariates in `start_formula` (default `~ 1`, or covariates and `s()` smooths
+such as `~ age + site` or `~ s(age) + site`). In `engine = "mostr"`,
+starting-state weights are estimated on patients with a recorded start using
+automatic REML shrinkage; in `engine = "bmostr"`, the starting-state model is
+estimated jointly inside the same Stan model so its uncertainty propagates
+automatically into every posterior draw. Predictions for the stored cohort
+update each patient's starting weights using their own leading follow-up
+record; see [the article on unobserved states](missing-states.html).
+
+### Why does `mostm()` say that `yprev` is recorded, or missing, on some rows?
+
+With unobserved states, the previous state must be `NA` exactly on the rows
+after a visit whose state is not known exactly:
+
+- "`yprev` is recorded on ... rows whose previous visit has no exactly
+  observed state" means that `yprev` was filled in after a missed visit, for
+  example with the last recorded state. Set it to `NA`: the model sums over
+  the states the patient could have been in, and a filled-in value would claim
+  a state that was never seen.
+- "`yprev` is missing on ... rows although the patient's previous row has an
+  observed state" usually means that the rows of missed visits were deleted.
+  Add a row with `y = NA` for every visit that was not observed.
+
+`missing_states = "drop"` accepts both layouts, because it uses neither row.
+
+### Why do `engine = "orm"`, `"vglm"`, and `"blrm"` stop when some states are missing?
+
+Only `engine = "mostr"` and `engine = "bmostr"` implement the exact path
+likelihood that sums over unobserved states. The external engines (`"orm"`,
+`"vglm"`, and `"blrm"`) can only drop incomplete rows, which is biased when
+some states are recorded more reliably than others, so `mostm()` asks you to
+opt in explicitly:
+
+```{r external-engine-missing, error = TRUE}
+with_gaps <- model_data
+# Day 3 of the first patient alive then, and day 4 after it.
+missed <- which(with_gaps$time == 3 & with_gaps$y != "8")[1]
+with_gaps$y[missed] <- NA
+with_gaps$yprev[missed + 1] <- NA
+mostm(
+  y ~ yprev + time + tx,
+  data = with_gaps,
+  id_var = "id",
+  absorb = "8",
+  engine = "vglm"
+)
+```
+
+Use `engine = "mostr"` or `engine = "bmostr"` to sum over the unobserved
+states, or set `missing_states = "drop"` to accept the complete-transition-only
+bias (for plain `NA` only; `Ocens()`, `start_states`, and `start_formula` are
+available only for `"mostr"` and `"bmostr"`).
+
+### Which models can't be fitted with unobserved states?
+
+Second-order models (`p2_var`), the external engines (`"orm"`, `"vglm"`,
+`"blrm"`), and row weights that vary within a run of missed visits (one weight
+per patient is fine for `engine = "mostr"`; row `weights` are not supported
+for `engine = "bmostr"`). Penalized splines `s()`, guaranteed non-crossing
+`non_po = ~ ...`, sparse schedules with zero consecutive observed days, and
+all uncorrelated `bmostr` random-effect terms (`(1 | center)`, `(1 | id)`,
+nested `(1 | center / id)`, `(1 + tx || group)`, `(0 + tx | group)`) all work
+with unobserved states. `mostm()` also stops if a state is never observed
+exactly (a range given with `Ocens()` does not count), because the model
+cannot be set up without it; merge rarely observed states.
 
 ## Fitting problems
 
@@ -372,7 +491,9 @@ row's weight when it resamples patients, and the fractional weighted bootstrap
 multiplies each row's weight by its patient's random weight. `avg_sops()` and
 the other averaging functions give every patient the same weight, and
 `inferences(method = "delta")` offers only conditional variance for a weighted
-fit.
+fit. With unobserved states in `engine = "mostr"`, the weights must be the
+same on all visits of a run of missed visits; one weight per patient always
+works.
 
 ### How do I check that the model describes the data?
 

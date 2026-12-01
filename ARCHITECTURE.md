@@ -124,7 +124,8 @@ flowchart TD
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET patient table `violet_baseline`; previous-state conditional categorical sampling |
 | Data preparation | `R/markov-data.R`, `R/markov-model-data.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); store fitted patient profiles and refit data |
-| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-splines-nonpo.R`, `R/bmostr-priors.R`, `R/bmostr-fit.R`, `R/bmostr-bayesplot.R`, `R/bmostr-ppc.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/mostr_solver.cpp`, `src/mostr_nonpo.cpp`, `src/mostr_pipeline.cpp`, `src/mostr_boot_batch.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"bmostr"`, `"orm"`, `"vglm"`, or `"blrm"`), `default_priors`, `posterior_predict`; native zero-`rms` `"mostr"` engine (`mostr_fit`) with `s()` splines, `non_po` log-spacings, and compiled C++ Schur-complement/REML/bootstrap kernels; optional `stanli`-backed `"bmostr"` Bayesian engine (`bmostr_fit`) with lme4-style uncorrelated random effects, Dirichlet baseline simplex priors, C++ posterior SOPs, forward-simulated `posterior_predict()`, and `posterior`/`bayesplot` S3 methods; pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
+| Model fitting | `R/mostm.R`, `R/mostr-fit.R`, `R/mostr-splines-nonpo.R`, `R/missing-states-plan.R`, `R/missing-states-fit.R`, `R/missing-states-start.R`, `R/bmostr-priors.R`, `R/bmostr-fit.R`, `R/bmostr-bayesplot.R`, `R/bmostr-ppc.R`, `R/mostr-bootstrap-fast.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R`, `src/mostr_solver.cpp`, `src/mostr_nonpo.cpp`, `src/mostr_pipeline.cpp`, `src/mostr_boot_batch.cpp`, `src/mostr_path_likelihood.hpp`, `src/paths.cpp` | `mostm` (the one exported fitter; `engine = "mostr"` default, `"bmostr"`, `"orm"`, `"vglm"`, or `"blrm"`), `default_priors`, `posterior_predict`; native zero-`rms` `"mostr"` engine (`mostr_fit`) with `s()` splines, `non_po` log-spacings, intermittent missingness / `Ocens()` / auto-REML `start_states` path kernels, and compiled C++ Schur-complement/REML/bootstrap kernels; optional `stanli`-backed `"bmostr"` Bayesian engine (`bmostr_fit`) with lme4-style uncorrelated random effects, Dirichlet baseline simplex priors, mega-vectorized A3 pure-Stan hybrid HMM with joint Bayesian `start_formula`, C++ posterior SOPs, forward-simulated `posterior_predict()`, and `posterior`/`bayesplot` S3 methods; pure `rms::orm()` for `engine = "orm"` (`Suggests`); stored data and `markov_engine` provenance |
+| Unobserved states | `R/missing-states-plan.R`, `R/missing-states-fit.R`, `R/missing-states-start.R`, `R/bmostr-fit.R`, `src/mostr_path_likelihood.hpp`, `src/paths.cpp`, `src/mostr_nonpo.cpp`, `src/sops_fast.cpp` | AST-level `Ocens(lo, hi)` state-range parsing (`markov_state_ranges`, `markov_path_layout`, `markov_path_plan_design`); C++ path-likelihood & REML kernels (`cpp_path_loglik`, `cpp_mostr_path_fit`, `cpp_mostr_nonpo_path_eval`, `cpp_mostr_nonpo_path_fit`, `cpp_path_start_weights_batch`); zero-`rms` auto-REML `start_formula` (`markov_fit_start_weights`); `bmostr` mega-vectorized A3 pure-Stan hybrid HMM (`bmostr_build_a3_plan`, `bmostr_build_stan_path_model_spec`, `mostm_fit_bmostr_paths`) with joint Bayesian `start_formula`; zero-expansion `t = 0` `p0_weights` in `cpp_run_sop_nonpo_batch` and `cpp_run_sop_factorized_batch` |
 | Settings | `R/markov-settings.R` | `markov_settings` (validating constructor), `markov_model_settings` (a fit's settings), `resolve_markov_settings` (a public call's settings), `markov_result_settings` (a result's settings); see "Settings" below |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; `warn_skipped_sop_visits` checks requested `times` against the fitted visits |
 | Recursion | `R/sops-dispatch.R`, `R/sops-factorized.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp`, `src/sops_fast.cpp` | Native factorized propagation (with bit-exact profile deduplication, additive-arm shared exponentials, `splines::ns()`/`rms::rcs()` shifted-knot updates, and OpenMP batching for `mostr_fit`, `orm`, and `vglm`), stacked native execution plan, and R engine for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds; global `options(mostr.fast_path = FALSE)` opt-out |
@@ -815,6 +816,120 @@ The prediction rows keep every column of `newdata` or of the stored starting
 profiles on the way to `predict_blrm_response_markov()`, including through the
 stacked copies that `variables` makes, so a cluster column other than the
 patient ID arrives there without further handling.
+
+### Unobserved states and unknown starting states
+
+Exact marginalization over unobserved visits (`y = NA`, `Ocens(lo, hi)` state
+ranges, sparse/irregular schedules including `n_obs == 0`) and unknown baseline
+starting states (`start_states`, `start_formula`) is supported exclusively for
+`engine = "mostr"` and `engine = "bmostr"` (their default
+`missing_states = "average"`). The external engines (`"orm"`, `"vglm"`,
+`"blrm"`) refuse `"average"`, `Ocens()`, `start_states`, and `start_formula`,
+and require explicit `missing_states = "drop"` for plain `NA` states. Second-order
+models (`p2_var`) cannot be combined with unobserved states. Complete-data fast
+paths (`!use_paths` and empty `miss_u_idx`) are bypassed with zero overhead.
+
+```mermaid
+flowchart TD
+    A["mostm(..., missing_states, start_states, start_formula)"] --> B["markov_state_ranges + markov_path_layout (R/missing-states-plan.R)"]
+    B --> C{engine}
+    C -->|mostr PO| D1["mostm_fit_mostr_paths -> cpp_mostr_path_fit (src/paths.cpp, src/mostr_path_likelihood.hpp)"]
+    C -->|mostr s()/non_po| D2["mostm_fit_mostr_nonpo_paths -> cpp_mostr_nonpo_path_fit (src/mostr_nonpo.cpp)"]
+    C -->|bmostr| D3["mostm_fit_bmostr_paths -> A3 pure-Stan hybrid HMM + joint start_formula (R/bmostr-fit.R)"]
+    D1 --> E["robcov_mostr_paths + markov_fit_start_weights (auto-REML, zero rms)"]
+    D2 --> E
+    E --> F["Zero-expansion SOP/MVN/PPC: cpp_path_start_weights_batch + p0_weights (src/sops_fast.cpp)"]
+    D3 --> F
+```
+
+- **Engine-agnostic state ranges and path plan (`R/missing-states-plan.R`)**:
+  `markov_is_ocens_call()` and `markov_state_ranges()` parse `Ocens(lo, hi)`
+  directly from the formula AST without exporting `Ocens()` or depending on
+  `rms` (supporting matching factors or numeric columns with `-Inf`/`Inf` open
+  ends). `markov_path_layout()` validates contiguous non-absorbing sets between
+  recorded visits, rejects filled-in `p_var` after non-exact visits or missing
+  `p_var` after exact visits, enforces constant row weights within each stretch,
+  trims uninformative trailing `1..K` steps, and splits every patient's rows
+  into observed exact transitions and unobserved/mixed-start stretches.
+  `markov_path_plan_design()` deduplicates covariate rows (`x_gap`, `x_prev`
+  when additive, and `z_gap`/`step_z_rows` for `non_po` and `bmostr` A3 reuse)
+  and attaches stretch multiplicities (`stretch_weight`).
+- **Native `engine = "mostr"` C++ kernels (`src/mostr_path_likelihood.hpp`,
+  `src/paths.cpp`, `src/mostr_nonpo.cpp`, `R/missing-states-fit.R`)**:
+  - `mostr::paths` (`src/mostr_path_likelihood.hpp`) evaluates exact order 0, 1,
+    and 2 path log-likelihood, score, patient-grouped scores, and Hessian via
+    forward-backward recursion across stretches with fixed-chunk deterministic
+    OpenMP (`n_threads`, default `1L`, `1T == >1T` bit-exact).
+  - `src/paths.cpp` exposes `cpp_path_loglik()`, `cpp_mostr_path_fit()` (single
+    row-major conversion, damped Newton with Cholesky + Jacobi abs-eigenvalue
+    safeguard, optional `[p x p]` quadratic slope penalty), and
+    `cpp_path_start_weights_batch()` (batched OpenMP `order = 0` single
+    backward pass computing record-updated starting weights
+    $v_{ij}(\theta) \propto w_{ij} L_{ij}(\theta)$ for both pure PO and
+    log-spacing `non_po`, with fixed or per-draw prior weights and optional
+    per-draw scalar random-effect offsets).
+  - `src/mostr_nonpo.cpp` adds optional `NonpoPathData` inside `NonpoModel` plus
+    `cpp_mostr_nonpo_path_eval()` and `cpp_mostr_nonpo_path_fit()` sharing
+    `fit_nonpo_core()` verbatim (leaving complete-data `cpp_mostr_nonpo_fit()`
+    untouched). Supports `n_obs == 0`, exact analytical gradient/Hessian/`J_cluster`
+    for both `s()`-only (`q_tot == 0`) and general `non_po` (`q_tot > 0`) via
+    deduplicated `Z_npo` 3-pass forward/backward/exact-Hessian recursion with
+    deterministic chunked OpenMP, and quasi-REML using
+    `n_likelihood_terms = n_obs + m_stretches`.
+  - `mostm_fit_mostr_paths()`, `mostm_fit_mostr_nonpo_paths()`, and
+    `robcov_mostr_paths()` in `R/missing-states-fit.R` run two-start safeguards
+    and compute patient-clustered sandwich / Wood-hybrid covariances directly
+    from path scores (`get_vcov_robust()` refuses custom `cluster` on path
+    fits). Fast C++ bootstrap (`R/mostr-bootstrap-fast.R`) is gated off for
+    path/start-state fits so resamples run through the full path refitter.
+- **Zero-`rms` auto-REML starting-state model (`R/missing-states-start.R`)**:
+  `validate_mostm_start_states()` validates `start_states` and `start_formula`
+  (baseline, time-invariant covariates). For
+  `engine = "mostr"`, `markov_fit_start_weights()` uses closed-form
+  Dirichlet(0.5)-smoothed frequencies for `~ 1`, and for covariate or `s()`
+  formulas fits a case-weighted proportional-odds model via native
+  `cpp_mostr_nonpo_fit()` with `s()` smooth blocks plus a single
+  column-SD-standardized REML ridge block across parametric covariates (zero
+  penalty on intercepts), eliminating any `rms` or manual penalty dependency.
+- **Bayesian `engine = "bmostr"` A3 pure-Stan hybrid HMM & joint
+  `start_formula` (`R/bmostr-fit.R`, `R/bmostr-priors.R`, `R/bmostr-ppc.R`)**:
+  `bmostr_prepare_path_spec()`, `bmostr_build_a3_plan()`, and
+  `bmostr_build_stan_path_model_spec()` generate a mega-vectorized pure-Stan
+  hybrid HMM (compiled and run through `stanli` with zero C++ compilation):
+  - Block 1 computes lossless `w_obs`-compressed observed-to-observed
+    transitions (omitted when `N_obs == 0`).
+  - Block 2 computes all transition probabilities outside the loop and runs a
+    probability-space active-range forward recursion with zero `exp()` or
+    `inv_logit()` calls inside the stretch loop, supporting additive and
+    non-additive `yprev` interactions, `s()`, `non_po` (including `~ yprev` and
+    `~ s(time)`), arbitrary `absorb` sets, all uncorrelated `bmostr` random
+    effects (`(1 | g)`, `(1 | g1 / g2)`, `(1 + x || g)`, `(0 + x | g)`),
+    `Ocens()`, `stretch_weight` deduplication, and `sample_prior = "only"`.
+  - When `start_states` is supplied, `bmostr_prepare_start_model_data()` embeds
+    the starting-state model jointly inside the same Stan model (sufficient-statistic
+    multinomial + `pi_start` for `~ 1`; centered Dirichlet `pi_start` +
+    `beta_start` + `w_s_start` + vectorized `w_start_mix` for covariates and
+    `s()` smooths), exposing `intercept_start`, `b_start`, and `sds_start` in
+    `default_priors()` and across `print()`, `summary()`, `as.array()`,
+    `posterior`, and `bayesplot`.
+  - `posterior_predict()` (`R/bmostr-ppc.R`) draws concrete starting states for
+    missing-start profiles from record-updated weights (`re_mode = "fitted"`) or
+    prior weights (`re_mode = "marginal"` or supplied `newdata`) and masks
+    unobserved or multi-state `Ocens()` visits in `attr(yrep, "y")` while
+    carrying forward observed absorbing states.
+- **Zero-expansion `t = 0` downstream SOPs (`src/sops_fast.cpp`,
+  `R/missing-states-start.R`, `R/bmostr-fit.R`)**:
+  Rather than expanding each missing-start patient into `|S|` duplicate
+  prediction rows across all `T` visits, `cpp_run_sop_nonpo_batch()` and
+  `cpp_run_sop_factorized_batch()` accept optional mixed-start inputs
+  (`miss_u_idx`, `X_*_init_mix`, `p0_weights`, `start_state_idx`) that mix
+  exact `t = 0 -> 1` transitions across `start_states` in place and then
+  propagate one trajectory per unique profile for `t >= 2` (including tile-4 PO
+  and real-time `time_benefit` baseline anchors). `markov_prepare_mixed_start_u()`,
+  `markov_start_dedup_key()`, `markov_start_updated_weights_batch()`, and
+  `bmostr_resolve_mixed_p0_weights()` supply per-draw record-updated weights for
+  stored cohorts and prior weights for user-supplied `newdata`, with exact
+  `options(mostr.fast_path = FALSE)` pure-R parity.
 
 ### Settings
 
@@ -1766,6 +1881,23 @@ so they cannot see a bug in how those designs are made.
 `tests/testthat/test-sops.R` compare first-order `soprob_markov()` results on
 `vglm` fits with `Hmisc::soprobMarkovOrdm()`, which shares no `mostr` code.
 Hmisc is only suggested, so these tests are skipped without it.
+
+Intermittent missingness, `Ocens()`, and `start_states` are independently
+checked against a plain-R brute-force `expand.grid()` path-summation oracle and
+a plain-R iterative path-reweighting EM oracle in
+`tests/testthat/helper-missing-states-oracle.R` (calling no package likelihood
+code). `tests/testthat/test-path-likelihood-kernel.R` verifies C++ kernels
+(`cpp_path_loglik`, `cpp_mostr_path_fit`, `cpp_mostr_nonpo_path_eval`,
+`cpp_mostr_nonpo_path_fit`, `cpp_path_start_weights_batch`, and zero-expansion
+`p0_weights` in `src/sops_fast.cpp`) including bit-exact `1T == 4T` OpenMP
+parity; `tests/testthat/test-missing-states-oracle-grid.R` verifies end-to-end
+`engine = "mostr"` fits, patient-clustered covariances, EM equivalence, and
+`options(mostr.fast_path = TRUE)` vs `FALSE` downstream parity;
+`tests/testthat/test-missing-states-mostr-refusals.R` checks all engine and
+argument refusals; and `tests/testthat/test-bmostr-missing-states.R` verifies
+`stanli::log_prob_grad()` against the brute-force `expand.grid()` oracle across
+ten structural scenarios alongside live NUTS, SOP, and `posterior_predict()`
+checks.
 
 `tests/testthat/helper-slow-loop.R` closes that gap. It holds plain per-patient,
 per-visit, per-previous-state loops for first- and second-order recursion, which

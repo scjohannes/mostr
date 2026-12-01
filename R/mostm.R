@@ -252,11 +252,12 @@
 #'   Available for `engine = "mostr"` and `engine = "bmostr"` with
 #'   `missing_states = "average"`. See "Unknown starting states" below.
 #' @param start_formula One-sided formula for the starting-state weights used
-#'   with `start_states`, such as `~ 1` (the default, equal weights from the
-#'   recorded starting-state frequencies with 0.5 smoothing inside
-#'   `start_states`) or `~ age + site` or `~ s(age) + site` (a case-weighted
-#'   proportional-odds model of the recorded starting state on baseline
-#'   covariates fitted with automatic REML penalisation). Supplying
+#'   with `start_states`, such as `~ 1` (the default) or `~ age + site` or
+#'   `~ s(age) + site`. For `engine = "mostr"`, `~ 1` uses Dirichlet(0.5)-smoothed
+#'   frequencies inside `start_states` and covariate formulas fit a case-weighted
+#'   proportional-odds model with automatic REML shrinkage. For
+#'   `engine = "bmostr"`, the starting-state model is estimated jointly inside the
+#'   same Stan model (inspect priors with [default_priors()]). Supplying
 #'   `start_formula` without `start_states` is an error. Covariates must be
 #'   baseline values known before the first visit and time-invariant within
 #'   each patient. See "Unknown starting states" below.
@@ -292,24 +293,41 @@
 #'   (both factors with identical levels, or both numeric with optional
 #'   `-Inf` / `Inf` open ends; both `NA` marks an unrecorded visit).
 #'
-#' For `engine = "mostr"`, unobserved states work with proportional-odds
-#' models, penalized splines `s()`, guaranteed non-crossing `non_po = ~ ...`,
-#' irregular visit schedules with zero fully observed transitions, and
-#' patient-clustered standard errors. Second-order models (`p2_var`) cannot be
-#' combined with unobserved states.
+#' Both `engine = "mostr"` and `engine = "bmostr"` support unobserved states
+#' and `Ocens()` together with proportional-odds models, penalized splines
+#' `s()`, guaranteed non-crossing `non_po = ~ ...`, and irregular or sparse
+#' visit schedules (including schedules with zero consecutive observed visits).
+#' `engine = "mostr"` computes patient-clustered standard errors directly from
+#' the path-likelihood scores; `engine = "bmostr"` also supports all
+#' uncorrelated random-effect terms (`(1 | center)`, `(1 | id)`, nested
+#' `(1 | center / id)`, `(1 + x || g)`, `(0 + x | g)`) and forward-simulated
+#' [posterior_predict()] checks. The external engines (`"orm"`, `"vglm"`,
+#' `"blrm"`) can only drop incomplete rows (requiring explicit
+#' `missing_states = "drop"` for plain `NA`, and refusing `Ocens()`,
+#' `start_states`, and `start_formula`). Second-order models (`p2_var`) cannot
+#' be combined with unobserved states. See
+#' [the unobserved states article](https://scjohannes.github.io/mostr/articles/missing-states.html)
+#' for worked frequentist and Bayesian examples.
 #'
 #' ## Unknown starting states
 #'
 #' When a patient's first row has a missing previous state (`p_var`),
 #' `start_states` names the non-absorbing states they could have started in
-#' (covering every recorded starting state). Starting-state weights \eqn{w_{ij}}
-#' are estimated once from patients with a recorded starting state (using
-#' Dirichlet(0.5)-smoothed frequencies under `start_formula = ~ 1`, or a
-#' case-weighted REML-penalized proportional-odds model under covariate
-#' `start_formula` including optional `s()` smooths) and held fixed during the
-#' transition fit. Downstream predictions on the stored cohort update each
-#' patient's weights by their own follow-up record; predictions on user-supplied
-#' `newdata` use the prior weights \eqn{w_{ij}}.
+#' (covering every recorded starting state). For `engine = "mostr"`,
+#' starting-state weights \eqn{w_{ij}} are estimated once from patients with a
+#' recorded starting state (using Dirichlet(0.5)-smoothed frequencies under
+#' `start_formula = ~ 1`, or a case-weighted proportional-odds model with
+#' automatic REML shrinkage under covariate or `s()` `start_formula`) and held
+#' fixed during the transition fit (re-estimated in each resample under
+#' `inferences(method = "bootstrap")` or `"fwb"`). For `engine = "bmostr"`,
+#' `start_formula` is sampled jointly inside the same Stan model as the
+#' transition parameters (with priors `intercept_start`, `b_start`, and
+#' `sds_start` inspectable via [default_priors()]), so uncertainty in the
+#' starting-state distribution propagates automatically into every posterior
+#' draw. Downstream predictions on the stored cohort update each patient's
+#' weights by their own follow-up record; predictions on user-supplied
+#' `newdata` use the prior weights \eqn{w_{ij}}. See
+#' [the unobserved states article](https://scjohannes.github.io/mostr/articles/missing-states.html).
 #'
 #' ## Patients left out of the fit
 #'

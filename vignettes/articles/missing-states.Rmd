@@ -1,0 +1,984 @@
+---
+title: "Visits with Unobserved States"
+---
+
+```{r vignette-options, include = FALSE}
+source("../_setup.R", local = TRUE)
+HAS_BMOSTR <- requireNamespace("stanli", quietly = TRUE) &&
+  requireNamespace("posterior", quietly = TRUE) &&
+  requireNamespace("bayesplot", quietly = TRUE)
+```
+
+In most longitudinal trials some scheduled states are never recorded: an
+assessment is skipped, a patient at home cannot be reached, or a form is lost.
+The patient is then seen again later, or dies later, and the state on the days
+in between is unknown. Sometimes a patient's baseline starting state is missing
+as well. This article shows how to give such data to `mostm()` using the
+built-in frequentist `engine = "mostr"` and Bayesian `engine = "bmostr"`
+engines so that every recorded state is used, why leaving out the incomplete
+visits biases the results, and what assumptions the analysis rests on.
+
+The article covers:
+
+1. why dropping the visits around a missing state overestimates death;
+2. how to lay out the data, with `NA` for an unknown state and
+   `Ocens(lower, upper)` for a state that is partly known;
+3. fitting with the default `engine = "mostr"` — including penalized splines
+   `s()` and guaranteed non-crossing `non_po = ~ ...` — and comparing the
+   results with those from complete data and from dropping incomplete visits;
+4. how the calculation works, irregular or sparse visit schedules, and when
+   the method is valid;
+5. patients whose starting state is missing (`start_states` and
+   `start_formula`), including record-updated weights in `avg_sops()` and
+   `avg_comparisons()`;
+6. Bayesian fits with `engine = "bmostr"` (powered by `stanli`, with joint
+   Bayesian `start_formula`, `default_priors()`, random effects,
+   `posterior`/`bayesplot` diagnostics, and `posterior_predict()`); and
+7. restrictions and the error messages you may meet.
+
+## Why dropping incomplete visits is biased
+
+A transition model describes each visit's state given the state at the visit
+before. A row of the model data is therefore usable on its own only when both
+its state and its previous state are known. A missing state on one day removes
+two transitions: the one into that day and the one out of it.
+
+Deaths are usually recorded even when other assessments are missed, for
+example from hospital records or a death registry. Suppose a quarter of the
+states of living patients are missing, at random. A transition between two
+living states is kept only if both of its states were recorded, which happens
+for about $0.75 \times 0.75 = 56\%$ of them. A transition into death is kept
+whenever the visit before it was recorded, which happens for $75\%$ of them.
+Among the rows that are kept, deaths are therefore over-represented by a
+factor of about $0.75 / 0.56 = 1.33$, and a model fitted to those rows
+overestimates the risk of death.
+
+`mostm()` avoids this by keeping every visit. For a patient seen in state 5 on
+day 4, not seen on days 5 and 6, and dead on day 7, the model adds up the
+probabilities of every sequence of states the patient could have been in on
+days 5 and 6 and uses the resulting probability of moving from state 5 on day
+4 to death on day 7. Nothing that was recorded is thrown away, and nothing
+that was not recorded is made up.
+
+## Example data with missed visits
+
+We simulate 1,000 patients over 28 days with `sim_markov("actt2")`, which uses
+the eight-state NIAID scale described in
+[the proportional-odds article](full-po-sops.html): states 1 and 2 are outside
+hospital, 3 to 7 are in hospital with increasing need for respiratory support,
+and 8 is death. `prepare_markov_data()` removes the rows after death. These
+are the complete data, which a real trial would not have; we keep them to see
+how close each analysis comes to them.
+
+```{r setup}
+library(mostr)
+
+options(mostr.threads = 4L)
+
+N_PATIENTS <- 1000L
+FOLLOW_UP <- 28L
+SEED <- 20261115L
+ABSORB <- "8"
+
+complete <- sim_markov(
+  "actt2",
+  n_patients = N_PATIENTS,
+  times = seq_len(FOLLOW_UP),
+  treatment_effect = log(0.8),
+  seed = SEED
+)
+complete <- prepare_markov_data(complete, absorb = as.integer(ABSORB))
+complete <- complete[order(complete$id, complete$time), ]
+```
+
+Next we remove states the way a trial might lose them. Patients at home are
+harder to reach than patients in hospital: if the last state recorded for a
+patient was 1 or 2 (outside hospital), the next day's state is missing with
+probability 0.4, otherwise with probability 0.1. Deaths are always recorded.
+Because whether a state is missing depends only on states that were recorded,
+the states are *missing at random*, the assumption the method needs (see
+below).
+
+On the row after each missed visit the previous state is unknown as well, so
+`hide_states()` sets `yprev` to `NA` there too.
+
+```{r hide-states}
+hide_states <- function(data, seed) {
+  set.seed(seed)
+  data <- data[order(data$id, data$time), ]
+  y <- as.integer(as.character(data$y))
+  missed <- logical(nrow(data))
+  for (rows in split(seq_len(nrow(data)), data$id)) {
+    # The state before day 1 is the baseline state, which is always known.
+    last_recorded <- as.integer(as.character(data$yprev[rows[1L]]))
+    for (row in rows) {
+      p_missed <- if (last_recorded <= 2L) 0.4 else 0.1
+      if (y[row] != 8L && stats::runif(1L) < p_missed) {
+        missed[row] <- TRUE
+      } else {
+        last_recorded <- y[row]
+      }
+    }
+  }
+  same_patient <- c(FALSE, data$id[-1L] == data$id[-nrow(data)])
+  after_missed <- c(FALSE, missed[-nrow(data)]) & same_patient
+  data$y[missed] <- NA
+  data$yprev[after_missed] <- NA
+  data
+}
+
+observed <- hide_states(complete, seed = 1L)
+mean(is.na(observed$y[complete$y != ABSORB]))
+```
+
+About a quarter of the states of living patients are now missing. Here are the
+first 12 days of one patient, with the complete state next to what was
+recorded:
+
+```{r one-patient}
+# The first patient with a missed visit in the first week.
+patient <- observed$id[which(is.na(observed$y) & observed$time <= 7)[1L]]
+rows <- complete$id == patient & complete$time <= 12
+data.frame(
+  time = complete$time[rows],
+  y_complete = complete$y[rows],
+  y = observed$y[rows],
+  yprev = observed$yprev[rows]
+)
+```
+
+The data keep one row for every visit, in time order. Where the state was not
+recorded, `y` is `NA`, and on the following row `yprev` is `NA` as well. Do
+not carry the last recorded state forward into `yprev`: the model works out
+which states the patient could have been in, and a filled-in value would claim
+a state that was never seen. `mostm()` checks this and stops if `yprev` is
+filled in after a missing state (see the last section).
+
+What a missing state means depends on where it is:
+
+- **Between two recorded visits**, it is one of the states that are not
+  absorbing (here 1 to 7). A patient who is seen alive later, or whose death
+  is recorded later on its own visit, was alive in between.
+- **After the patient's last recorded state**, it says nothing, not even
+  whether the patient was alive: the patient may have been lost to follow-up.
+  These trailing rows do not enter the fit, so keeping them gives the same fit
+  as removing them. If you know that the patient was alive, say so with
+  `Ocens()`, as shown below.
+
+## Fit and compare with `engine = "mostr"`
+
+We fit the same model three times with the default `engine = "mostr"`: to the
+complete data, to the observed data with the default
+`missing_states = "average"`, which sums over the unknown states, and to the
+observed data with `missing_states = "drop"`, which leaves out every row with
+a missing state or previous state.
+
+```{r fits}
+formula <- y ~ yprev + time + tx
+
+fit_complete <- mostm(formula, data = complete, id_var = "id", absorb = ABSORB)
+fit_average <- mostm(formula, data = observed, id_var = "id", absorb = ABSORB)
+fit_drop <- mostm(
+  formula,
+  data = observed,
+  id_var = "id",
+  absorb = ABSORB,
+  missing_states = "drop"
+)
+```
+
+`missing_states = "average"` is the default for `engine = "mostr"` and
+`engine = "bmostr"`, so `fit_average` needs no extra argument.
+
+The helper below estimates the state occupancy probabilities (SOPs) in each
+arm with `avg_sops()`, adds 95% confidence intervals with
+`inferences(method = "mvn")`, and keeps the probability of death (state 8) and
+of state 1 (at home, without limitations) on day 28.
+
+```{r compare}
+day_28 <- function(fit, analysis) {
+  sops <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:FOLLOW_UP) |>
+    inferences(method = "mvn", n_draws = 300L, seed = 1L)
+  sops <- as.data.frame(sops)
+  sops <- sops[sops$time == FOLLOW_UP & sops$state %in% c("1", ABSORB), ]
+  data.frame(
+    analysis = analysis,
+    state = sops$state,
+    tx = sops$tx,
+    estimate = round(sops$estimate, 3L),
+    conf.low = round(sops$conf.low, 3L),
+    conf.high = round(sops$conf.high, 3L)
+  )
+}
+
+comparison <- rbind(
+  day_28(fit_complete, "complete data"),
+  day_28(fit_average, "average (default)"),
+  day_28(fit_drop, "drop")
+)
+comparison[order(comparison$state, comparison$tx), ]
+```
+
+```{r death-difference, include = FALSE}
+est_val <- function(analysis, state, arm) {
+  comparison$estimate[
+    comparison$analysis == analysis &
+      comparison$state == state &
+      comparison$tx == arm
+  ]
+}
+excess_death <- function(arm) {
+  round(1000 * (est_val("drop", ABSORB, arm) - est_val("complete data", ABSORB, arm)))
+}
+avg_gap <- max(abs(
+  comparison$estimate[comparison$analysis == "average (default)"] -
+    comparison$estimate[comparison$analysis == "complete data"]
+))
+```
+
+With the default `missing_states = "average"`, every estimate is within
+`r sprintf("%.3f", avg_gap)` of the complete-data estimate, and the intervals
+are only slightly wider because a quarter of the states are missing. Dropping
+the incomplete rows overestimates the probability of death on day 28 in both
+arms — by `r excess_death(0)` per 1,000 patients in the control arm and
+`r excess_death(1)` per 1,000 in the treated arm — just as the arithmetic at
+the start of this article predicts.
+
+This is one simulated trial. In a simulation of 500 trials with 400 patients
+each, followed for 28 days, with about a quarter of the states of living
+patients missing and deaths always recorded, dropping the incomplete rows
+overestimated the day-28 probability of death in the control arm by an average
+of 17.5 per 1,000 patients when states were missing completely at random, and
+by 34.9 per 1,000 when they were missing at random with sicker patients
+missing more often (the true probability was about 71 per 1,000). Summing over
+unknown states reduced that bias to 0.4 and 2.2 per 1,000; the small remaining
+bias comes from the visits after each patient's last recorded state, which the
+next section removes.
+
+## Partly known states with `Ocens()`, plus `s()` and `non_po`
+
+Often more is known about a missed visit than nothing. Give the possible
+states of each visit as a range using the left-hand side
+`Ocens(lower, upper)`, where `lower` and `upper` are columns of `data` holding
+the lowest and highest state the patient could have been in:
+
+- an observed state has `lower` equal to `upper`;
+- `NA` in both means that nothing is known, as for `y = NA` above;
+- `-Inf` and `Inf` stand for the lowest and the highest state (when `lower`
+  and `upper` are numeric; factor columns with identical levels work as well).
+
+`mostm()` reads `Ocens()` itself, so you do not need to attach any external
+package. Two kinds of partial knowledge are common:
+
+**Known to be alive.** In this simulation every death is recorded, so a
+patient whose death is not recorded was alive at every visit, including after
+the last recorded state. Marking those trailing visits as alive (states 1 to
+7) tells the model that only patients who survive have such visits. Without
+it, the model overestimates death slightly, as the 500-trial simulation above
+showed. Only mark a visit as alive if you know it: treating patients who were
+lost to follow-up as alive makes the model underestimate death, which is the
+larger error.
+
+**Known to be in hospital.** Suppose hospital records show whether a patient
+was in hospital on a day without an assessment. Then a missed day in hospital
+has the range 3 to 7, and a missed day at home has the range 1 to 2. In this
+simulation we take that information from the complete data.
+
+```{r ranges}
+y_observed <- as.integer(as.character(observed$y))
+y_true <- as.integer(as.character(complete$y))
+observed$lower <- y_observed
+observed$upper <- y_observed
+
+# Visits without a recorded state after the patient's last recorded state.
+recorded_later <- ave(
+  !is.na(y_observed),
+  observed$id,
+  FUN = function(recorded) rev(cumsum(rev(recorded))) > 0
+)
+after_last <- is.na(y_observed) & !recorded_later
+observed$lower[after_last] <- 1L
+observed$upper[after_last] <- 7L
+
+# Missed visits between recorded ones: in hospital (3 to 7) or at home (1 to 2).
+between <- is.na(y_observed) & recorded_later
+in_hospital <- y_true >= 3L
+observed$lower[between] <- ifelse(in_hospital[between], 3L, 1L)
+observed$upper[between] <- ifelse(in_hospital[between], 7L, 2L)
+
+observed[
+  observed$id == patient & observed$time <= 12,
+  c("time", "y", "yprev", "lower", "upper")
+]
+```
+
+The previous state stays `NA` after every visit whose state is not known
+exactly, including ranges. Fitting uses the same formula with
+`Ocens(lower, upper)` as the response:
+
+```{r fit-ranges}
+fit_ranges <- mostm(
+  Ocens(lower, upper) ~ yprev + time + tx,
+  data = observed,
+  id_var = "id",
+  absorb = ABSORB
+)
+
+comparison <- rbind(comparison, day_28(fit_ranges, "Ocens() ranges"))
+comparison[order(comparison$state, comparison$tx), ]
+```
+
+In the 500-trial simulation, marking the visits after the last recorded state
+as alive reduced the remaining overestimate of day-28 death from 0.4 to 0.03
+per 1,000 (missing completely at random) and from 2.2 to 0.04 per 1,000
+(missing at random).
+
+### Combining unobserved states with `s()` splines and `non_po`
+
+With `engine = "mostr"`, unobserved states and `Ocens()` work directly with
+self-tuning penalized cubic splines `s()` and guaranteed non-crossing partial
+proportional odds `non_po = ~ ...` (see
+[the splines and non-proportional-odds article](splines-and-non-proportional-odds.html)).
+Because adjacent threshold spacings are parameterized on the log scale,
+thresholds can never cross at any visit along a missed stretch or in any
+prediction draw.
+
+```{r fit-flex}
+fit_flex <- mostm(
+  Ocens(lower, upper) ~ yprev + s(time, k = 6) + tx,
+  non_po = ~ tx,
+  data = observed,
+  id_var = "id",
+  absorb = ABSORB
+)
+
+days_home <- avg_comparisons(
+  fit_flex,
+  variables = list(tx = c(0, 1)),
+  estimand = "time_in_state",
+  state_sets = list(outside_hospital = c("1", "2")),
+  times = 1:FOLLOW_UP
+) |>
+  inferences(method = "mvn", n_draws = 300L, seed = 1L)
+
+days_home[, c("state_set", "estimate", "std.error", "conf.low", "conf.high")]
+```
+
+## How the calculation works
+
+For each visit the model gives the probability of each state given the state
+at the visit before, the time, and the other predictors. Write $p_t(j, k)$ for
+the probability that a patient in state $j$ at visit $t - 1$ is in state $k$
+at visit $t$. Take a patient whose state is known to be $a$ at visit $u$ and
+$b$ at a later visit $v$, with unrecorded visits in between, and let $R_t$ be
+the set of states the patient could have been in at visit $t$: all
+non-absorbing states for a plain `NA` between recorded visits, or the range
+given with `Ocens()`. The probability of this part of the patient's history is
+
+$$
+P(Y_v = b \mid Y_u = a) =
+\sum_{s_{u+1} \in R_{u+1}} \cdots \sum_{s_{v-1} \in R_{v-1}}
+\; \prod_{t = u + 1}^{v} p_t(s_{t-1}, s_t),
+\qquad s_u = a,\; s_v = b,
+$$
+
+where $Y_t$ is the patient's state at visit $t$ and $s_{u+1}, \ldots, s_{v-1}$
+run over the permitted states at the unrecorded visits. Each term in the sum
+is one possible sequence of states on those days, and its probability is the
+product of the transition probabilities along it. When the state at visit $v$
+is itself a range, the probability is summed over all states $b$ in that range
+too.
+
+The number of sequences grows exponentially with gap length: a gap of 5 days
+with 7 possible states has $7^5 = 16{,}807$ sequences. Rather than enumerating
+them, `mostr` sweeps through the gap one visit at a time: starting from state
+$a$ at visit $u$, it computes the probability of being in each state of
+$R_{u+1}$ at the next visit, propagates those through $p_{u+2}$ into
+$R_{u+2}$, and so on until visit $v$. This is the same visit-by-visit forward
+recursion that `avg_sops()` uses for state occupancy probabilities.
+
+This likelihood has been used in clinical trial analysis plans before. The
+statistical analysis plan of the ACTIV-6 trial, written by Thomas G. Stewart
+and Frank Harrell, specifies it for a first-order Markov ordinal model of
+daily symptom scores
+([version 5.0, 2022, section 4.8](https://cdn.clinicaltrials.gov/large-docs/86/NCT05890586/SAP_003.pdf)):
+when outcomes are observed on days 1, 3, and 12 only, each observed outcome
+contributes its probability given the last observed outcome, and "the
+probabilities conditional on outcomes from more than a day prior are
+calculated using the Chapman-Kolmogorov equation for n-step transition
+probabilities" — which is the sum above with every state allowed at the
+unrecorded visits. `mostr` extends this with partial state ranges via
+`Ocens()`, absorbing states that cannot be passed through during a gap,
+penalized splines `s()`, non-crossing `non_po = ~ ...`, unknown starting
+states, and hierarchical Bayesian modeling.
+
+### Irregular and sparse visit schedules
+
+Because every stretch of unrecorded visits enters the likelihood through the
+same forward recursion, `mostm()` does not even require adjacent daily visits
+to be observed. For example, suppose living patients are only assessed on a
+sparse schedule — days 2, 4, 7, 14, 21, and 28 — while deaths are recorded on
+the day they occur. On that schedule, almost no two consecutive days are both
+recorded (or even zero consecutive days if day 1 is skipped), yet keeping a
+daily row grid with `y = NA` on unscheduled days lets `mostm()` estimate the
+underlying daily transition model cleanly:
+
+```{r sparse-schedule}
+sparse <- complete
+scheduled_days <- c(2L, 4L, 7L, 14L, 21L, 28L)
+unscheduled <- !(sparse$time %in% scheduled_days) & sparse$y != ABSORB
+same_pat <- c(FALSE, sparse$id[-1L] == sparse$id[-nrow(sparse)])
+after_unsched <- c(FALSE, unscheduled[-nrow(sparse)]) & same_pat
+sparse$y[unscheduled] <- NA
+sparse$yprev[after_unsched] <- NA
+
+# Number of fully observed consecutive daily transitions (only deaths on day 1):
+sum(!is.na(sparse$y) & !is.na(sparse$yprev))
+
+fit_sparse <- mostm(
+  y ~ yprev + time + tx,
+  data = sparse,
+  id_var = "id",
+  absorb = ABSORB
+)
+
+day_28(fit_sparse, "sparse schedule")
+```
+
+### When the method is valid
+
+The calculation is valid when states are **missing at random**: whether a
+state is recorded may depend on the predictors and on the patient's recorded
+states, before or after the missed visit, but not on the unrecorded state
+itself. The main example above is missing at random, because the chance of a
+missed assessment depends on the last recorded state.
+
+If instead patients are less likely to be assessed on the very days they are
+sicker, missingness depends on the unobserved state itself, and no method that
+uses only the recorded states is completely free of bias. Even then, summing
+over unknown states is far less biased than dropping incomplete rows: in the
+500-trial simulation under such missingness, summing overestimated day-28
+state-1 occupancy by about 6 per 1,000 patients, whereas dropping incomplete
+rows overestimated it by 50 to 115 per 1,000.
+
+Dropping incomplete rows is biased even when states are missing at random, as
+soon as some states (such as death) are recorded more reliably than others.
+
+## Unknown starting states (`start_states` and `start_formula`)
+
+In some studies a patient's baseline starting state — the previous state
+`yprev` on their first follow-up row — is missing. By default
+(`start_states = NULL`), `mostm()` drops a patient's leading rows until their
+first recorded state; a patient who dies before any living state is recorded
+is left out altogether, and `avg_sops()` cannot include fitted patients whose
+starting state is `NA`.
+
+Pass the allowed non-absorbing starting states in `start_states` to keep those
+leading rows in the likelihood and include those patients in predictions, for
+both `engine = "mostr"` and `engine = "bmostr"`. Each patient $i$ with a
+missing starting state contributes a weighted sum over the states $j$ in
+`start_states` (denoted $S$):
+
+$$
+L_i(\theta) = \sum_{j \in S} w_{ij}\, P(\text{leading record of patient } i \mid Y_0 = j;\, \theta),
+$$
+
+where $w_{ij} = P(Y_{i0} = j \mid X_{i0})$ is the prior probability that
+patient $i$ started in state $j$ before seeing follow-up outcomes, and
+$L_{ij}(\theta) = P(\text{leading record of patient } i \mid Y_0 = j;\, \theta)$
+is the likelihood of their follow-up stretch starting from state $j$.
+
+How $w_{ij}$ are estimated depends on `start_formula` and the engine:
+
+- With the default `start_formula = ~ 1` in `engine = "mostr"`, every patient
+  with a missing start gets the same smoothed empirical frequencies
+  $(n_j + 0.5) / \sum_{l \in S} (n_l + 0.5)$, where $n_j$ is the
+  (case-weighted) count of patients whose recorded starting state is $j$.
+- When baseline missingness depends on baseline covariates — for example,
+  certain study sites missed baseline assessments more often, or older
+  patients have a different baseline state distribution — pass those baseline
+  covariates in `start_formula` (such as `start_formula = ~ site` or
+  `start_formula = ~ s(age) + site`). In `engine = "mostr"`, `mostm()` fits a
+  case-weighted proportional-odds model on the patients with a recorded start
+  using **automatic REML shrinkage** (penalizing both curved `s()` smooths and
+  parametric covariates automatically so sparse cells or many predictors do
+  not overfit), and holds the resulting weights $w_{ij}$ fixed during the
+  transition fit.
+- In `engine = "bmostr"`, `start_formula` is estimated **jointly inside the
+  same Stan model** as the transition model (see the next section), so
+  posterior uncertainty in $w_{ij}$ propagates automatically into every
+  prediction and contrast.
+
+Covariates in `start_formula` must be baseline values known before the first
+visit and constant within each patient. In a randomized trial, do not include
+treatment in `start_formula`, because the starting state precedes
+randomization.
+
+To illustrate, we assign each patient a study site whose baseline severity
+distribution and baseline missingness rate differ, hide the starting state for
+about 20% of patients (more often at site B), and fit with
+`start_states = 4:7` and `start_formula = ~ site` (ACTT-2 patients start in
+states 4 to 7):
+
+```{r start-states}
+set.seed(2026L)
+pat_ids <- unique(observed$id)
+first_idx <- match(pat_ids, observed$id)
+y0_int <- as.integer(as.character(observed$yprev[first_idx]))
+
+# Site B enrolls slightly sicker baseline patients and misses baseline more often.
+p_site_b <- ifelse(y0_int >= 6L, 0.65, 0.35)
+pat_site <- factor(
+  ifelse(stats::runif(length(pat_ids)) < p_site_b, "SiteB", "SiteA")
+)
+p_miss_start <- ifelse(pat_site == "SiteB", 0.30, 0.10)
+miss_ids <- pat_ids[stats::runif(length(pat_ids)) < p_miss_start]
+
+obs_miss_start <- observed
+obs_miss_start$site <- pat_site[match(obs_miss_start$id, pat_ids)]
+first_row <- obs_miss_start$time == 1L
+obs_miss_start$yprev[first_row & obs_miss_start$id %in% miss_ids] <- NA
+
+fit_start <- mostm(
+  Ocens(lower, upper) ~ yprev + s(time, k = 6) + tx,
+  data = obs_miss_start,
+  id_var = "id",
+  absorb = ABSORB,
+  start_states = 4:7,
+  start_formula = ~ site
+)
+
+sops_start <- avg_sops(
+  fit_start,
+  variables = list(tx = c(0, 1)),
+  times = 1:FOLLOW_UP
+) |>
+  inferences(method = "mvn", n_draws = 200L, seed = 2026L)
+
+sops_start[
+  sops_start$time == FOLLOW_UP & sops_start$state %in% c("1", ABSORB),
+  c("state", "tx", "estimate", "conf.low", "conf.high")
+]
+```
+
+And `avg_comparisons()` uses the exact same record-updated starting weights
+for every patient in the fitted cohort:
+
+```{r start-states-comparisons}
+cmp_start <- avg_comparisons(
+  fit_start,
+  variables = list(tx = c(0, 1)),
+  estimand = "time_in_state",
+  state_sets = list(outside_hospital = c("1", "2")),
+  times = 1:FOLLOW_UP
+) |>
+  inferences(method = "mvn", n_draws = 200L, seed = 2026L)
+
+cmp_start[, c("state_set", "estimate", "std.error", "conf.low", "conf.high")]
+```
+
+### How predictions handle unknown starting states
+
+When predicting for the stored fitted cohort (`sops()`, `avg_sops()`,
+`avg_state_time()`, `avg_comparisons()`), each patient with a missing start
+enters as a weighted mixture over `start_states` using **record-updated
+weights** obtained by Bayes' rule from their own leading follow-up record:
+
+$$
+v_{ij}(\theta) = \frac{w_{ij}\, L_{ij}(\theta)}{\sum_{l \in S} w_{il}\, L_{il}(\theta)}.
+$$
+
+These weights are recomputed at each coefficient vector (the point estimate,
+each MVN or posterior draw, or each bootstrap/FWB refit) and held fixed across
+counterfactual treatment arms so treatment contrasts compare identical
+starting-state distributions. For user-supplied `newdata` with a missing
+starting state, there is no follow-up record to update with, so the prior
+weights $w_{ij}$ predicted from `start_formula` are used (and `newdata` must
+include any covariates named in `start_formula`).
+
+**Assumptions and limits for unknown starting states:**
+
+- The starting state is **missing at random given the covariates in
+  `start_formula`**: whether it is missing may not depend on the starting
+  state itself or on later states beyond what those covariates explain.
+- With `start_formula = ~ 1`, either the starting state is unrelated to the
+  transition model's covariates or its missingness is. With covariates in
+  `start_formula`, the proportional-odds model for the starting state should
+  describe how baseline state varies with those covariates.
+- In `engine = "mostr"`, because $w_{ij}$ are estimated once and held fixed
+  during the transition fit, `inferences(method = "mvn")` does not reflect
+  uncertainty in estimating $w_{ij}$. Use `method = "bootstrap"` or
+  `method = "fwb"` (which re-estimate $w_{ij}$ on every resample) — or use
+  `engine = "bmostr"`, which estimates the starting-state model jointly inside
+  Stan.
+
+## Bayesian fits with `engine = "bmostr"`
+
+`engine = "bmostr"` fits the exact same unobserved-state likelihood using
+Stan's No-U-Turn Sampler (NUTS) through the `stanli` package — with **no C++
+compiler or model compilation step** (see
+[the Bayesian bmostr article](bayesian-bmostr.html) for installation and
+workflow details). Alongside `NA` visits, `Ocens(lower, upper)`, sparse
+schedules (even with zero consecutive observed days), `s()` smooths, and
+guaranteed non-crossing `non_po = ~ ...`, `engine = "bmostr"` adds two major
+capabilities for data with unobserved states:
+
+1. **Hierarchical random effects** — `(1 | center)`, patient-level frailty
+   `(1 | id)`, nested `(1 | center / id)`, and uncorrelated random slopes
+   `(1 + tx || group)` or `(0 + tx | group)` — where each patient's random
+   effect shifts the log-odds of every transition along both observed visits
+   and unobserved stretches.
+2. **Joint Bayesian modeling of `start_states` and `start_formula`** — the
+   starting-state model is sampled jointly inside the same Stan model as the
+   transition parameters, so uncertainty in the starting-state weights
+   propagates automatically into every posterior draw of `avg_sops()`,
+   `avg_comparisons()`, and `posterior_predict()`.
+
+### Simulating a multi-center trial with missed visits, `Ocens()`, and unknown starts
+
+We simulate a 160-patient, 10-day trial across 8 centers on a 5-state ordinal
+scale (state 1 = recovered at home, states 2–4 = hospitalized with increasing
+severity, state 5 = absorbing death), with a standardized baseline age
+covariate (`age_std`) that affects both baseline severity and daily recovery.
+We then introduce intermittent missingness (with hospital/home `Ocens()`
+ranges between visits and alive ranges after the last recorded visit) and hide
+about 20% of baseline starting states.
+
+```{r bmostr-data, eval = HAS_BMOSTR}
+library(posterior)
+library(bayesplot)
+library(ggplot2)
+
+bayesplot::color_scheme_set("blue")
+
+sim_missing_trial <- function(n_patients = 160L, times = 1:10, seed = 2026L) {
+  set.seed(seed)
+  K <- 5L
+  M <- K - 1L
+  T_len <- length(times)
+  n_centers <- 8L
+
+  centers <- factor(paste0("C", seq_len(n_centers)), levels = paste0("C", seq_len(n_centers)))
+  b_center <- rnorm(n_centers, 0, 0.35)
+  pat_center <- sample(seq_len(n_centers), n_patients, replace = TRUE)
+  pat_tx <- sample(rep(c(0L, 1L), length.out = n_patients))
+  pat_age <- rnorm(n_patients, 0, 1)
+
+  # Baseline starting states in 2:4 depend on age_std.
+  y0 <- vapply(pat_age, function(a) {
+    cp0 <- plogis(c(0.5, -0.8) + 0.8 * a)
+    p0 <- c(1 - cp0[1L], cp0[1L] - cp0[2L], cp0[2L])
+    sample(2:4, size = 1L, prob = p0)
+  }, integer(1L))
+
+  beta_yprev <- c(0.0, 1.7, 3.2, 4.8)
+  alpha_base <- c(-0.3, -2.0, -3.7, -5.4)
+
+  rows <- vector("list", n_patients)
+  for (i in seq_len(n_patients)) {
+    y_vec <- integer(T_len)
+    yp_vec <- integer(T_len)
+    cur <- y0[i]
+    for (ti in seq_len(T_len)) {
+      yp_vec[ti] <- cur
+      if (cur == K) {
+        y_vec[ti] <- K
+        next
+      }
+      t_val <- times[ti]
+      loc <- beta_yprev[cur] - 0.9 * log(t_val) + 0.14 * (t_val - 1) +
+        (-0.60) * pat_tx[i] + 0.35 * pat_age[i] + b_center[pat_center[i]]
+      npo <- c(-0.25, -0.05, 0.10, 0.25) * pat_tx[i]
+      cp <- plogis(alpha_base + loc + npo)
+      probs <- pmax(c(1 - cp[1L], cp[1L:(M - 1L)] - cp[2L:M], cp[M]), 0)
+      probs <- probs / sum(probs)
+      cur <- sample.int(K, size = 1L, prob = probs)
+      y_vec[ti] <- cur
+    }
+    rows[[i]] <- data.frame(
+      id = i,
+      time = times,
+      y = ordered(y_vec, levels = seq_len(K)),
+      yprev = factor(yp_vec, levels = seq_len(K)),
+      tx = pat_tx[i],
+      age_std = pat_age[i],
+      center = centers[pat_center[i]],
+      stringsAsFactors = FALSE
+    )
+  }
+  do.call(rbind, rows)
+}
+
+bayes_complete <- prepare_markov_data(sim_missing_trial(seed = 2026L), absorb = 5)
+bayes_complete <- bayes_complete[order(bayes_complete$id, bayes_complete$time), ]
+
+# Introduce MAR intermittent missingness (deaths always recorded), Ocens ranges,
+# and 20% missing baseline starting states.
+set.seed(11L)
+y_b <- as.integer(as.character(bayes_complete$y))
+missed_b <- logical(nrow(bayes_complete))
+for (r_idx in split(seq_len(nrow(bayes_complete)), bayes_complete$id)) {
+  last_rec <- as.integer(as.character(bayes_complete$yprev[r_idx[1L]]))
+  for (rr in r_idx) {
+    p_m <- if (last_rec == 1L) 0.35 else 0.15
+    if (y_b[rr] != 5L && stats::runif(1L) < p_m) {
+      missed_b[rr] <- TRUE
+    } else {
+      last_rec <- y_b[rr]
+    }
+  }
+}
+
+bayes_obs <- bayes_complete
+same_b <- c(FALSE, bayes_obs$id[-1L] == bayes_obs$id[-nrow(bayes_obs)])
+after_b <- c(FALSE, missed_b[-nrow(bayes_obs)]) & same_b
+bayes_obs$y[missed_b] <- NA
+bayes_obs$yprev[after_b] <- NA
+
+# Construct Ocens(lower, upper): exact when observed, hospital range (2:4) when
+# a missed visit between recorded visits occurred in hospital, plain NA when
+# missed outside hospital (any non-absorbing state 1:4), and alive (1:4) after
+# the last recorded visit.
+y_obs_b <- as.integer(as.character(bayes_obs$y))
+bayes_obs$lower <- y_obs_b
+bayes_obs$upper <- y_obs_b
+rec_later_b <- ave(
+  !is.na(y_obs_b),
+  bayes_obs$id,
+  FUN = function(r) rev(cumsum(rev(r))) > 0
+)
+after_last_b <- is.na(y_obs_b) & !rec_later_b
+between_hosp_b <- is.na(y_obs_b) & rec_later_b & (y_b >= 2L)
+bayes_obs$lower[after_last_b] <- 1L
+bayes_obs$upper[after_last_b] <- 4L
+bayes_obs$lower[between_hosp_b] <- 2L
+bayes_obs$upper[between_hosp_b] <- 4L
+
+# Hide starting states for 20% of patients (MAR given age_std).
+b_ids <- unique(bayes_obs$id)
+b_first <- match(b_ids, bayes_obs$id)
+p_miss_b0 <- plogis(-1.4 + 0.5 * bayes_obs$age_std[b_first])
+miss_b0_ids <- b_ids[stats::runif(length(b_ids)) < p_miss_b0]
+bayes_obs$yprev[bayes_obs$time == 1L & bayes_obs$id %in% miss_b0_ids] <- NA
+
+c(
+  pct_missed_visits = round(100 * mean(missed_b), 1L),
+  n_missing_starts = length(miss_b0_ids)
+)
+```
+
+### Inspecting joint priors with `default_priors()`
+
+Pass `start_states` and `start_formula` to `default_priors()` to inspect both
+the transition-model priors and the joint starting-state priors
+(`intercept_start`, `b_start`, and `sds_start` whenever `start_formula`
+contains `s()` smooths):
+
+```{r bmostr-priors, eval = HAS_BMOSTR}
+default_priors(
+  Ocens(lower, upper) ~ yprev + s(time, k = 5) + tx + age_std + (1 | center),
+  non_po = ~ tx,
+  data = bayes_obs,
+  start_states = 2:4,
+  start_formula = ~ age_std
+)
+```
+
+Any of these classes can be overridden through `prior = list(...)` (for
+example, `prior = list(b = c(tx = "normal(0, 1)"), b_start = c(age_std = "normal(0, 2)"))`).
+
+### Fitting the joint Bayesian model and checking convergence
+
+We now fit the joint transition and starting-state model with `engine = "bmostr"`.
+If patient-level frailty is suspected, you can add `+ (1 | id)` to the formula
+in the same way.
+
+```{r bmostr-fit, eval = HAS_BMOSTR}
+fit_bayes <- mostm(
+  Ocens(lower, upper) ~ yprev + s(time, k = 5) + tx + age_std + (1 | center),
+  non_po = ~ tx,
+  data = bayes_obs,
+  id_var = "id",
+  absorb = "5",
+  start_states = 2:4,
+  start_formula = ~ age_std,
+  engine = "bmostr",
+  chains = 4L,
+  iter_warmup = 500L,
+  iter_sampling = 400L,
+  parallel_chains = 4L,
+  adapt_delta = 0.98,
+  seed = 2026L
+)
+fit_bayes
+```
+
+We verify multi-chain convergence with `posterior::summarise_draws()` and
+`bayesplot::mcmc_trace()` across transition slopes, hierarchical standard
+deviations, and the jointly estimated starting-state slope:
+
+```{r bmostr-diag, eval = HAS_BMOSTR, fig.height = 4.2, fig.alt = "Four-chain MCMC trace plots for the treatment slope, center random-intercept SD, non-PO SD, and starting-state age slope, showing well-mixed chains with no drift."}
+key_pars <- c(
+  "tx",
+  "age_std",
+  "sd[center:(Intercept)]",
+  "sd_non_po[tx]",
+  "b_start[age_std]"
+)
+diag_tbl <- as.data.frame(
+  posterior::summarise_draws(
+    posterior::subset_draws(as_draws(fit_bayes), variable = key_pars)
+  )
+)
+diag_tbl[, -1L] <- round(diag_tbl[, -1L], 3L)
+diag_tbl[, c("variable", "median", "sd", "q5", "q95", "rhat", "ess_bulk", "ess_tail")]
+
+bayesplot::mcmc_trace(
+  fit_bayes,
+  pars = c("tx", "sd[center:(Intercept)]", "sd_non_po[tx]", "b_start[age_std]")
+) +
+  labs(title = "Chain mixing for transition, hierarchical, and starting-state parameters")
+```
+
+### Marginalized posterior SOPs, contrasts, and posterior predictive checks
+
+`avg_sops()` and `avg_comparisons()` propagate uncertainty from both the
+transition parameters and the joint starting-state model automatically — no
+separate `inferences()` call is needed. For each patient with a missing
+starting state, record-updated weights $v_{ij}(\theta^{(s)}, \psi^{(s)})$ are
+recomputed for every posterior draw:
+
+```{r bmostr-sops, eval = HAS_BMOSTR}
+bayes_sops <- avg_sops(
+  fit_bayes,
+  variables = list(tx = c(0, 1)),
+  times = 1:10,
+  n_draws = 300L,
+  seed = 2026L
+)
+as.data.frame(bayes_sops)[
+  bayes_sops$time == 10L & bayes_sops$state %in% c("1", "5"),
+  c("tx", "state", "estimate", "conf.low", "conf.high")
+]
+
+bayes_cmp <- avg_comparisons(
+  fit_bayes,
+  variables = list(tx = c(0, 1)),
+  estimand = "time_in_state",
+  state_sets = list(recovered = "1"),
+  times = 1:10,
+  n_draws = 300L,
+  seed = 2026L
+)
+bayes_cmp[, c("state_set", "estimate", "conf.low", "conf.high")]
+```
+
+Finally, `posterior_predict()` runs full forward Markov trajectory simulation
+from the fitted Bayesian model. When the data contain unobserved visits,
+`Ocens()` ranges, or unknown starting states:
+
+- for each patient with a missing starting state, `posterior_predict()` draws
+  concrete starting states from their record-updated weights
+  (`re_mode = "fitted"`) or prior starting-state weights
+  (`re_mode = "marginal"` or user-supplied `newdata`); and
+- `attr(yrep, "y")` automatically carries forward observed absorbing states
+  and masks unobserved or interval-censored visits, so `y` contains zero `NA`s
+  and aligns column-for-column with `yrep` for `bayesplot::ppc_*()`.
+
+```{r bmostr-ppc, eval = HAS_BMOSTR, fig.height = 4.5, fig.alt = "Grouped posterior predictive bar plots on days 1, 4, 7, and 10 comparing observed exact state counts against replicated posterior predictive intervals across states 1 through 5."}
+yrep_bayes <- posterior_predict(
+  fit_bayes,
+  n_draws = 150L,
+  re_mode = "fitted",
+  seed = 2026L
+)
+y_ppc <- attr(yrep_bayes, "y")
+nd_ppc <- attr(yrep_bayes, "newdata")
+
+sel_days <- nd_ppc$time %in% c(1L, 4L, 7L, 10L)
+bayesplot::ppc_bars_grouped(
+  y = y_ppc[sel_days],
+  yrep = yrep_bayes[, sel_days, drop = FALSE],
+  group = factor(
+    paste("Day", nd_ppc$time[sel_days]),
+    levels = paste("Day", c(1L, 4L, 7L, 10L))
+  )
+) +
+  labs(
+    title = "Observed exact visits vs. forward-simulated posterior predictive intervals",
+    x = "Ordinal state",
+    y = "Number of observed visits"
+  )
+```
+
+## Restrictions and error messages
+
+**The previous state must be `NA` exactly after a visit that is not known
+exactly.** Filling it in, for example with the last recorded state, is an
+error:
+
+```{r filled-in, error = TRUE}
+carried_forward <- observed
+# The first row after a missed visit, given a previous state.
+first_after <- which(is.na(carried_forward$yprev))[1L]
+carried_forward$yprev[first_after] <- "4"
+mostm(formula, data = carried_forward, id_var = "id", absorb = ABSORB)
+```
+
+The reverse — a missing `yprev` on a row whose previous row has a recorded
+state — is an error too. It usually means that the rows of a missed visit were
+deleted instead of kept with `y = NA`: add a row for every visit in time
+order.
+
+**Every state must be observed exactly at least once**, at a visit after the
+patient's first known state; a range given with `Ocens()` does not count. When
+the previous state is a factor, every state that a missed visit can follow
+must also appear as the previous state of at least one usable transition.
+Merge rarely observed states if `mostm()` reports that a state is never
+observed or never a previous state.
+
+**Every visit needs all predictors**, including visits whose state is missing,
+because the model predicts the transitions into and out of every visit along a
+stretch.
+
+**The non-absorbing states between two recorded visits must be contiguous in
+the order of the states.** With two absorbing states at opposite ends of the
+scale (such as discharge home = 1 and death = 8), the states a missed visit
+can be in are 2 to 7; if an absorbing state sits in the middle of the scale,
+specify the permitted range of each missed visit explicitly with
+`Ocens(lower, upper)`.
+
+**Supported versus refused engines and model features:**
+
+| Feature | `engine = "mostr"` | `engine = "bmostr"` | `engine = "orm"`, `"vglm"`, `"blrm"` |
+|---|---|---|---|
+| `missing_states = "average"` (exact path sum) | Default | Default | Refused (use `missing_states = "drop"` for plain `NA` only) |
+| `Ocens(lower, upper)` partial ranges | Supported | Supported | Refused |
+| `start_states` + `start_formula` | Supported (auto-REML shrinkage) | Supported (joint Bayesian in Stan) | Refused |
+| Penalized splines `s()` & non-crossing `non_po` | Supported | Supported | Not applicable |
+| Uncorrelated random effects `(1 \| center)`, `(1 \| id)`, etc. | Not supported | Supported | Not supported with unobserved states |
+| Second-order models (`p2_var`) | Refused | Refused | `missing_states = "drop"` only |
+| Row `weights` | Constant within each stretch (e.g. one weight per patient) | Not supported | `missing_states = "drop"` only |
+
+Because dropping incomplete visits is biased when some states are recorded
+more reliably than others, `engine = "orm"`, `"vglm"`, and `"blrm"` refuse
+data with missing states unless you opt into `missing_states = "drop"`
+explicitly:
+
+```{r orm-refused, error = TRUE}
+mostm(
+  y ~ yprev + time + tx,
+  data = observed,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "orm"
+)
+```
+
+Use the default `engine = "mostr"` or `engine = "bmostr"` to keep every
+recorded state, or pass `missing_states = "drop"` if you explicitly accept the
+complete-transition-only bias. Note also that custom `cluster` arguments in
+`get_vcov_robust()` are not supported for fits with unobserved states, because
+patient-clustered standard errors are computed directly from the
+path-likelihood scores grouped by `id_var`. For more on the arguments, see
+"Unobserved states" and "Unknown starting states" in `?mostm`.

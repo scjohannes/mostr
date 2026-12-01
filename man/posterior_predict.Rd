@@ -147,10 +147,23 @@ occupancy probabilities returned by \code{avg_sops(..., re_mode = "marginal")};
 under \code{re_mode = "fitted"}, they converge to
 \code{avg_sops(..., re_mode = "fitted")}.
 
+For models fitted with unobserved states (\code{NA} or \code{Ocens(lower, upper)}) or
+unknown starting states (\code{start_states} and \code{start_formula}), exact observed
+visits (including carried-forward absorbing states) are kept in
+\code{attr(yrep, "y")}, while unobserved and multi-state \code{Ocens()} visits are
+masked so \code{attr(yrep, "y")} contains zero \code{NA}s and aligns directly with
+\code{yrep}. For patients with a missing starting state, \code{posterior_predict()}
+draws concrete starting states from their record-updated weights under
+\code{re_mode = "fitted"} (for the stored cohort) or from their prior
+starting-state weights under \code{re_mode = "marginal"} or supplied \code{newdata}.
+
 See \href{https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html}{the Bayesian bmostr article}
 for worked posterior predictive check recipes, including multi-step
 calibration, transition volatility, dwell time, and detecting unmodeled
-patient-level frailty.
+patient-level frailty, and
+\href{https://scjohannes.github.io/mostr/articles/missing-states.html}{the unobserved states article}
+for PPCs with intermittent missingness, \code{Ocens()}, and unknown starting
+states.
 }
 \examples{
 \donttest{

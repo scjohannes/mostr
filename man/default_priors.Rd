@@ -66,6 +66,11 @@ Supported prior distribution strings are \code{"normal(m, s)"},
 \code{"half_normal(0, s)"}, \code{"student_t(df, m, s)"}, \code{"exponential(rate)"},
 \code{"dirichlet(c)"} (for \code{intercept} and \code{intercept_start}), and \code{"flat"} (for
 \code{b}, \code{b_yprev}, and \code{b_start} only).
+
+See \href{https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html}{the Bayesian bmostr article}
+for general prior customization and prior predictive checks, and
+\href{https://scjohannes.github.io/mostr/articles/missing-states.html}{the unobserved states article}
+for \code{Ocens()} and joint Bayesian \code{start_states} / \code{start_formula} priors.
 }
 \examples{
 trajectories <- sim_markov("actt2", n_patients = 60, times = 1:6, seed = 1)

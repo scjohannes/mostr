@@ -31,8 +31,10 @@ Compared with the other engines in `mostr`:
   `non_po = ~ ...` formulas with full Bayesian inference, opt-in `lme4`-style
   uncorrelated random effects (`(1 | center)`, `(1 | id)`, nested
   `(1 | center / id)`, `(1 + tx || diagnosis)`, and `(0 + tx | diagnosis)`),
-  direct `posterior` and `bayesplot` integration, and forward-simulated
-  Markov posterior predictive checks through `posterior_predict()`.
+  direct `posterior` and `bayesplot` integration, forward-simulated Markov
+  posterior predictive checks through `posterior_predict()`, and exact
+  unobserved-state / `Ocens()` / joint Bayesian `start_states` modeling (see
+  [the unobserved states article](missing-states.html)).
 
 Because posterior draws are stored directly on the fit, `avg_sops()`,
 `avg_state_time()`, and `avg_comparisons()` propagate parameter uncertainty

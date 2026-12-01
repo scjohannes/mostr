@@ -1344,10 +1344,23 @@ bmostr_ppc_simulate_one_step <- function(
 #' under `re_mode = "fitted"`, they converge to
 #' `avg_sops(..., re_mode = "fitted")`.
 #'
+#' For models fitted with unobserved states (`NA` or `Ocens(lower, upper)`) or
+#' unknown starting states (`start_states` and `start_formula`), exact observed
+#' visits (including carried-forward absorbing states) are kept in
+#' `attr(yrep, "y")`, while unobserved and multi-state `Ocens()` visits are
+#' masked so `attr(yrep, "y")` contains zero `NA`s and aligns directly with
+#' `yrep`. For patients with a missing starting state, `posterior_predict()`
+#' draws concrete starting states from their record-updated weights under
+#' `re_mode = "fitted"` (for the stored cohort) or from their prior
+#' starting-state weights under `re_mode = "marginal"` or supplied `newdata`.
+#'
 #' See [the Bayesian bmostr article](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
 #' for worked posterior predictive check recipes, including multi-step
 #' calibration, transition volatility, dwell time, and detecting unmodeled
-#' patient-level frailty.
+#' patient-level frailty, and
+#' [the unobserved states article](https://scjohannes.github.io/mostr/articles/missing-states.html)
+#' for PPCs with intermittent missingness, `Ocens()`, and unknown starting
+#' states.
 #'
 #' @seealso [mostm()], [avg_sops()], [bmostr_fit-methods],
 #'   [plot_transitions()], [plot_correlation()]

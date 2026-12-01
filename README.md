@@ -87,9 +87,14 @@ default) uses mostr's built-in compiled proportional-odds engine,
 example for partial proportional-odds models, `engine = "bmostr"` fits a
 Bayesian model via `stanli` (with `s()` smooths, non-crossing `non_po = ~ ...`
 terms, and hierarchical random effects), and `engine = "blrm"` fits a Bayesian
-model with `rmsb::blrm()`. The SOP and diagnostic functions need a model fitted
-with `mostm()`, which stores the patient data they use; a model fitted directly
-with rms, VGAM, or rmsb lacks these data.
+model with `rmsb::blrm()`. Both `engine = "mostr"` and `engine = "bmostr"` also
+handle intermittent missing states, partial state ranges via `Ocens()`, and
+unknown baseline starting states (`start_states`, `start_formula`) without
+dropping incomplete visits; see
+[Visits with Unobserved States](https://scjohannes.github.io/mostr/articles/missing-states.html).
+The SOP and diagnostic functions need a model fitted with `mostm()`, which
+stores the patient data they use; a model fitted directly with rms, VGAM, or
+rmsb lacks these data.
 
 ## Learn More
 
@@ -106,6 +111,7 @@ get-started guide. The other articles are on the website:
 - [Second-Order SOPs with the orm Engine](https://scjohannes.github.io/mostr/articles/second-order-orm-sops.html)
 - [Many Outcome Levels with a Previous-State Spline](https://scjohannes.github.io/mostr/articles/many-levels-previous-state-spline.html)
 - [Time as a Factor with the orm Engine](https://scjohannes.github.io/mostr/articles/factor-time-orm-sops.html)
+- [Visits with Unobserved States](https://scjohannes.github.io/mostr/articles/missing-states.html)
 - [Bayesian Transition Models, Diagnostics, and Posterior Predictive Checks with the bmostr Engine](https://scjohannes.github.io/mostr/articles/bayesian-bmostr.html)
 - [Bayesian SOPs with the blrm Engine](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html)
 - [MVN Simulation Versus Bootstrap with the orm Engine](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html)
