@@ -21,13 +21,14 @@ build_start_row_cases <- function() {
   data <- data[order(data$id, data$time), , drop = FALSE]
   rownames(data) <- NULL
 
-  fit <- function(data, first_followup_time) {
+  fit <- function(data, first_followup_time, ...) {
     mostm(
       y ~ tx + yprev,
       data = data,
       id_var = "id",
       absorb = 3,
-      first_followup_time = first_followup_time
+      first_followup_time = first_followup_time,
+      ...
     )
   }
 
@@ -60,7 +61,7 @@ build_start_row_cases <- function() {
       times = week_labels
     ),
     screening = list(
-      model = fit(screening_data, "1"),
+      model = fit(screening_data, "1", missing_states = "drop"),
       times = c("1", "2", "3")
     )
   )

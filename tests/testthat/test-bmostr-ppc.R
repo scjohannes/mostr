@@ -341,6 +341,7 @@ test_that("posterior_predict() warns via warn_skipped_sop_visits() when times sk
 test_that("posterior_predict() trajectory, one_step, bayesplot PPC, and LLN vs avg_sops() work with s() + non_po + absorb", {
   skip_on_cran()
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
   skip_if_not_installed("bayesplot")
   skip_if_not_installed("ggplot2")
 
@@ -515,6 +516,7 @@ test_that("posterior_predict() trajectory, one_step, bayesplot PPC, and LLN vs a
 test_that("posterior_predict() handles nested hierarchical REs, unseen groups, LLN parity, and within-patient persistence", {
   skip_on_cran()
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   sim <- sim_markov("actt2", n_patients = 50L, times = 1:6, seed = 303L)
   md <- prepare_markov_data(sim, absorb = 8)
@@ -663,6 +665,7 @@ test_that("posterior_predict() handles nested hierarchical REs, unseen groups, L
 test_that("posterior_predict() supports second-order Markov models (p2_var)", {
   skip_on_cran()
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   sim <- sim_markov("violet", n_patients = 100L, times = 1:6, seed = 1L)
   md <- prepare_markov_data(sim, absorb = 4)

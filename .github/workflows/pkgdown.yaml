@@ -40,6 +40,12 @@ jobs:
             any::rstantools
             local::.
           needs: website
+      - name: Install stanli runtime
+        shell: Rscript {0}
+        run: |
+          if (requireNamespace("stanli", quietly = TRUE) && !isTRUE(stanli::stanli_available())) {
+            stanli::stanli_install()
+          }
       # pkgdown publishes every top-level .md file and has no option to skip
       # one. These are developer notes, so remove them from the CI checkout
       # before building; they stay at the top level of the repository.

@@ -314,6 +314,7 @@ test_that("mostm(engine = 'bmostr') refuses weights, type, cadjust, cluster(), a
 test_that("bmostr fits PO + s(time) + non_po = ~tx with S3 methods, SOPs, and C++/R parity", {
   skip_on_cran() # Uses MCMC sampling via stanli and seed-dependent draws.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   md <- bmostr_test_data(n_patients = 60L, times = 1:8, seed = 101L)
   fit <- suppressWarnings(mostm(
@@ -444,6 +445,7 @@ test_that("bmostr fits PO + s(time) + non_po = ~tx with S3 methods, SOPs, and C+
 test_that("bmostr supports sample_prior = 'only' prior predictive checks", {
   skip_on_cran() # Uses MCMC sampling via stanli.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   md <- bmostr_test_data(n_patients = 60L, times = 1:8, seed = 101L)
   fit_pp <- suppressWarnings(mostm(
@@ -469,6 +471,7 @@ test_that("bmostr supports sample_prior = 'only' prior predictive checks", {
 test_that("bmostr handles (1 | center) + (1 + tx || diagnosis) and unseen-center GH marginalization", {
   skip_on_cran() # Uses MCMC sampling via stanli.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   md <- bmostr_test_data(n_patients = 60L, times = 1:8, seed = 101L)
   fit_re <- suppressWarnings(mostm(
@@ -569,6 +572,7 @@ test_that("bmostr handles (1 | center) + (1 + tx || diagnosis) and unseen-center
 test_that("bmostr handles nested (1 | center / id) and fitted vs marginal RE modes", {
   skip_on_cran() # Uses MCMC sampling via stanli.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   md <- bmostr_test_data(n_patients = 60L, times = 1:8, seed = 101L)
   fit_nest <- suppressWarnings(mostm(

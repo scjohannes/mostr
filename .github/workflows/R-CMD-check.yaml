@@ -26,6 +26,7 @@ jobs:
       OMP_NUM_THREADS: 1
       OPENBLAS_NUM_THREADS: 1
       MKL_NUM_THREADS: 1
+      VECLIB_MAXIMUM_THREADS: 1
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
@@ -44,6 +45,12 @@ jobs:
             any::rstantools
           install-pandoc: false
           needs: check
+      - name: Install stanli runtime
+        shell: Rscript {0}
+        run: |
+          if (requireNamespace("stanli", quietly = TRUE) && !isTRUE(stanli::stanli_available())) {
+            stanli::stanli_install()
+          }
       - name: Check package
         run: |
           rcmdcheck::rcmdcheck(
@@ -103,7 +110,7 @@ jobs:
           grep -E -- "g\\+\\+.*-fsanitize=${SANITIZER}.* -shared .*mostr\\.so" "$log"
       - name: Run native and recursion tests
         run: |
-          Rscript -e 'testthat::test_local(".", filter = "sops-native|sops-delta|sops-hmisc-equivalence|orm-fast-path|sops-rmsb-second-order|path-likelihood-kernel", load_package = "installed", stop_on_failure = TRUE)'
+          Rscript -e 'testthat::test_local(".", filter = "sops-native|sops-delta|sops-hmisc-equivalence|orm-fast-path|sops-rmsb-second-order|path-likelihood-kernel|missing-states-mostr-refusals", load_package = "installed", stop_on_failure = TRUE)'
 
   valgrind:
     runs-on: ubuntu-latest

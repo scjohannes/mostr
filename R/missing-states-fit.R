@@ -532,14 +532,146 @@ mostm_fit_mostr_paths <- function(
     )
   }
 
-  best <- sol1
-  if (
-    is_proper(sol2) &&
-      (!is_proper(sol1) || sol2$penalized_loglik > sol1$penalized_loglik)
-  ) {
-    best <- sol2
-  } else if (!isTRUE(sol1$converged) && isTRUE(sol2$converged)) {
-    best <- sol2
+  # If neither Newton start produced a proper interior solution (for example,
+  # if Newton stalled on a non-convex region or converged only to an improper
+  # boundary stationary point), polish with exact-gradient BFGS in an
+  # unconstrained log-gap cutpoint parameterization and finish with Newton.
+  run_bfgs_fallback <- function(th_init) {
+    if (!all(is.finite(th_init))) {
+      return(NULL)
+    }
+    if (n_int >= 2L && any(diff(th_init[seq_len(n_int)]) >= 0)) {
+      return(NULL)
+    }
+    has_pen <- nrow(penmat_cpp) > 0L && p_slopes > 0L
+    u_to_theta <- function(u) {
+      if (n_int == 1L) {
+        return(u)
+      }
+      gaps <- exp(pmin(u[2:n_int], 30))
+      alpha <- c(u[1L], u[1L] - cumsum(gaps))
+      if (p_slopes > 0L) c(alpha, u[-seq_len(n_int)]) else alpha
+    }
+    theta_to_u <- function(th) {
+      if (n_int == 1L) {
+        return(th)
+      }
+      gaps <- -diff(th[seq_len(n_int)])
+      c(th[1L], log(pmax(gaps, 1e-12)), if (p_slopes > 0L) th[-seq_len(n_int)])
+    }
+    eval_path <- function(th, ord) {
+      cpp_path_loglik(
+        alpha = th[seq_len(n_int)],
+        beta = if (p_slopes > 0L) th[-seq_len(n_int)] else numeric(0),
+        x_obs = observed$x,
+        y_obs = observed$y,
+        w_obs = observed$weight,
+        group_obs = observed$group,
+        n_groups = observed$n_groups,
+        x_gap = plan$x_gap,
+        x_prev = x_prev_cpp,
+        absorb = plan$absorb,
+        stretch_first_row = plan$stretch_first_row,
+        stretch_first_prev = plan$stretch_first_prev %||% integer(),
+        stretch_first_step = plan$stretch_first_step,
+        stretch_n_steps = plan$stretch_n_steps,
+        stretch_weight = plan$stretch_weight,
+        step_lo = plan$step_lo,
+        step_hi = plan$step_hi,
+        step_rows = plan$step_rows,
+        cluster_shift = double(),
+        obs_cluster = integer(),
+        stretch_cluster = integer(),
+        start_weights = sw_cpp,
+        stretch_start_weight = ssw_cpp,
+        order = ord,
+        n_threads = n_threads
+      )
+    }
+    fn_neg <- function(u) {
+      th <- u_to_theta(u)
+      if (!all(is.finite(th))) return(1e30)
+      ev <- eval_path(th, 0L)
+      val <- ev$loglik
+      if (!is.finite(val)) return(1e30)
+      if (has_pen) {
+        b <- th[-seq_len(n_int)]
+        val <- val - 0.5 * as.numeric(crossprod(b, penmat_cpp %*% b))
+      }
+      -val
+    }
+    gr_neg <- function(u) {
+      th <- u_to_theta(u)
+      if (!all(is.finite(th))) return(rep(0, length(u)))
+      ev <- eval_path(th, 1L)
+      sc <- ev$score
+      if (!is.finite(ev$loglik) || !all(is.finite(sc))) {
+        return(rep(0, length(u)))
+      }
+      if (has_pen) {
+        b <- th[-seq_len(n_int)]
+        sc[-seq_len(n_int)] <- sc[-seq_len(n_int)] - as.numeric(penmat_cpp %*% b)
+      }
+      g_th <- -sc
+      if (n_int == 1L) {
+        return(g_th)
+      }
+      gaps <- exp(pmin(u[2:n_int], 30))
+      g_u <- numeric(length(u))
+      g_u[1L] <- sum(g_th[seq_len(n_int)])
+      for (m_idx in 2:n_int) {
+        g_u[m_idx] <- -gaps[m_idx - 1L] * sum(g_th[m_idx:n_int])
+      }
+      if (p_slopes > 0L) {
+        g_u[-seq_len(n_int)] <- g_th[-seq_len(n_int)]
+      }
+      g_u
+    }
+    opt <- tryCatch(
+      stats::optim(
+        par = theta_to_u(th_init),
+        fn = fn_neg,
+        gr = gr_neg,
+        method = "BFGS",
+        control = list(maxit = 200L, reltol = 1e-13)
+      ),
+      error = function(e) NULL
+    )
+    if (is.null(opt) || !all(is.finite(opt$par))) {
+      return(NULL)
+    }
+    th_bfgs <- u_to_theta(opt$par)
+    if (!all(is.finite(th_bfgs))) {
+      return(NULL)
+    }
+    run_one_start(th_bfgs)
+  }
+
+  candidates <- list(sol1, sol2)
+  if (!is_proper(sol1) && !is_proper(sol2)) {
+    for (th_fb in list(theta1, theta2)) {
+      sol_fb <- run_bfgs_fallback(th_fb)
+      if (!is.null(sol_fb)) {
+        candidates[[length(candidates) + 1L]] <- sol_fb
+        if (is_proper(sol_fb)) {
+          break
+        }
+      }
+    }
+  }
+
+  best <- candidates[[1L]]
+  for (cand in candidates[-1L]) {
+    if (
+      is_proper(cand) &&
+        (!is_proper(best) || cand$penalized_loglik > best$penalized_loglik)
+    ) {
+      best <- cand
+    } else if (
+      !is_proper(best) && !isTRUE(best$converged) && isTRUE(cand$converged)
+    ) {
+      best <- cand
+    }
   }
 
   if (!isTRUE(best$converged)) {

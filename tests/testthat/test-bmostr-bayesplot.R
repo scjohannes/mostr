@@ -516,6 +516,7 @@ test_that("output variable naming, multi-chain/1-chain reshaping, and missing-dr
 test_that("bmostr_fit works seamlessly with posterior and bayesplot (model & outputs)", {
   skip_on_cran() # Uses MCMC sampling via stanli and seed-dependent draws.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
   skip_if_not_installed("posterior")
   skip_if_not_installed("bayesplot")
 

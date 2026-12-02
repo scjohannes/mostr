@@ -871,6 +871,13 @@ mostm_fit_bmostr <- function(
       "  install.packages(\"stanli\", repos = \"https://seantalts.r-universe.dev\")"
     )
   }
+  if (!isTRUE(stanli::stanli_available())) {
+    mostr_abort(
+      "The 'stanli' runtime library is not installed for `engine = \"bmostr\"`. ",
+      "Run `stanli::stanli_install()` once, or set the `STANLI_RUNTIME` ",
+      "environment variable to a locally built runtime library."
+    )
+  }
 
   sample_prior <- match.arg(sample_prior)
   chains <- as.integer(chains)
@@ -3454,6 +3461,13 @@ mostm_fit_bmostr_paths <- function(
       "Package 'stanli' is required for `engine = \"bmostr\"`. ",
       "Install it with:\n",
       "  install.packages(\"stanli\", repos = \"https://seantalts.r-universe.dev\")"
+    )
+  }
+  if (!isTRUE(stanli::stanli_available())) {
+    mostr_abort(
+      "The 'stanli' runtime library is not installed for `engine = \"bmostr\"`. ",
+      "Run `stanli::stanli_install()` once, or set the `STANLI_RUNTIME` ",
+      "environment variable to a locally built runtime library."
     )
   }
 

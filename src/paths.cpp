@@ -59,17 +59,20 @@ const int* integer_pointer(SEXP x) {
 }
 
 // Lower-triangular Cholesky factorization of symmetric matrix A [n x n] (col-major).
+// Rejects machine-zero cancellation pivots (<= 1e-12 * |A_jj|) so near-singular
+// information matrices fall through to the Jacobi abs-eigenvalue safeguard.
 bool cholesky_lower_paths(const double* A, double* L, const int n) {
   for (int j = 0; j < n; ++j) {
     for (int i = 0; i < j; ++i) {
       L[static_cast<size_t>(j) * n + i] = 0.0;
     }
-    double sum = A[static_cast<size_t>(j) * n + j];
+    const double ajj = A[static_cast<size_t>(j) * n + j];
+    double sum = ajj;
     for (int k = 0; k < j; ++k) {
       const double ljk = L[static_cast<size_t>(k) * n + j];
       sum -= ljk * ljk;
     }
-    if (!(sum > 0.0) || !std::isfinite(sum)) {
+    if (!(sum > 1e-12 * std::fabs(ajj)) || !std::isfinite(sum)) {
       return false;
     }
     const double ljj = std::sqrt(sum);
@@ -125,6 +128,12 @@ void symmetric_eigen_jacobi_paths(
     }
   }
 
+  double scale_A = 1.0;
+  for (int j = 0; j < n; ++j) {
+    const double ajj = std::fabs(A[static_cast<size_t>(j) * n + j]);
+    if (ajj > scale_A) scale_A = ajj;
+  }
+
   constexpr int kMaxSweeps = 100;
   for (int sweep = 0; sweep < kMaxSweeps; ++sweep) {
     double max_off = 0.0;
@@ -134,7 +143,7 @@ void symmetric_eigen_jacobi_paths(
         if (apq > max_off) max_off = apq;
       }
     }
-    if (max_off <= 1e-15) break;
+    if (max_off <= 1e-15 * scale_A) break;
 
     for (int p = 0; p < n - 1; ++p) {
       for (int q = p + 1; q < n; ++q) {
@@ -679,9 +688,13 @@ inline void eval_cutpoints_direct(
               theta[static_cast<size_t>(i)] + alpha_ls * step[static_cast<size_t>(i)];
         }
         obj_try = eval_obj_only(theta_try);
+        // Only accept within flat_tol once step improvement is itself at
+        // floating-point noise scale (or after several halvings), so full steps
+        // that overshoot do not slip through.
         if (std::isfinite(obj_try) &&
             (obj_try >= obj_cur + 1e-4 * alpha_ls * dir_deriv ||
-             obj_try >= obj_cur - flat_tol)) {
+             ((ls >= 4 || alpha_ls * dir_deriv <= flat_tol) &&
+              obj_try >= obj_cur - flat_tol))) {
           accepted = true;
           break;
         }
@@ -689,7 +702,7 @@ inline void eval_cutpoints_direct(
       }
 
       if (!accepted) {
-        if (ginf <= 100.0 * tol) converged = true;
+        if (ginf <= 100.0 * tol * (1.0 + std::fabs(obj_cur))) converged = true;
         break;
       }
 
@@ -714,8 +727,8 @@ inline void eval_cutpoints_direct(
         converged = true;
         break;
       }
-      if (dparam <= 1e-11 * th_scale &&
-          std::fabs(obj_cur - obj_old) <= 1e-12 * (1.0 + std::fabs(obj_cur)) &&
+      if (dparam <= 1e-10 * th_scale &&
+          std::fabs(obj_cur - obj_old) <= 1e-11 * (1.0 + std::fabs(obj_cur)) &&
           ginf_new <= 1e-4) {
         converged = true;
         break;
@@ -750,16 +763,19 @@ inline void eval_cutpoints_direct(
     std::memcpy(REAL(SEXP(info_out)), info.data(), static_cast<size_t>(q) * q * sizeof(double));
   }
 
+  // Pass scalar values directly (matching mostr_nonpo.cpp) rather than
+  // single-element braced initializer_lists to avoid any platform/compiler
+  // cpp11 constructor overload ambiguity on logicals/integers/doubles.
   return writable::list({
     "theta"_nm = theta_out,
-    "loglik"_nm = writable::doubles({ll_cur}),
-    "penalized_loglik"_nm = writable::doubles({obj_cur}),
+    "loglik"_nm = ll_cur,
+    "penalized_loglik"_nm = obj_cur,
     "score"_nm = score_out,
     "information"_nm = info_out,
     "obs_group_scores"_nm = group_scores_out,
     "stretch_scores"_nm = stretch_scores_out,
-    "iterations"_nm = writable::integers({iterations}),
-    "converged"_nm = writable::logicals({converged ? TRUE : FALSE})
+    "iterations"_nm = iterations,
+    "converged"_nm = converged
   });
 }
 

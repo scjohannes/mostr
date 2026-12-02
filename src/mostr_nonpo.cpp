@@ -115,22 +115,30 @@ inline double gap_phi_only(const double u, const double d) {
 
 // Thread-safe pure-C++ Cholesky factorization of symmetric PD matrix A (n x n,
 // column-major, reads lower triangle). Writes lower-triangular L (column-major).
+// When rel_pivot_tol > 0 or abs_pivot_tol > 0, rejects numerically singular
+// pivots (e.g. machine-zero eigenvalues from complete separation whose sign can
+// flip across x86_64/ARM64 FMA rounding) so callers add deterministic jitter
+// instead of inverting 1e-12 noise into 1e+12 covariance blow-ups.
 bool cholesky_lower(
     const double* A,
     double* L,
     const int n,
-    double& logdet_out) {
+    double& logdet_out,
+    const double rel_pivot_tol = 0.0,
+    const double abs_pivot_tol = 0.0) {
   logdet_out = 0.0;
   for (int j = 0; j < n; ++j) {
     for (int i = 0; i < j; ++i) {
       L[static_cast<size_t>(j) * n + i] = 0.0;
     }
-    double sum = A[static_cast<size_t>(j) * n + j];
+    const double ajj = A[static_cast<size_t>(j) * n + j];
+    double sum = ajj;
     for (int k = 0; k < j; ++k) {
       const double ljk = L[static_cast<size_t>(k) * n + j];
       sum -= ljk * ljk;
     }
-    if (!(sum > 0.0) || !std::isfinite(sum)) {
+    const double floor_j = std::max(abs_pivot_tol, rel_pivot_tol * std::fabs(ajj));
+    if (!(sum > floor_j) || !std::isfinite(sum)) {
       return false;
     }
     const double ljj = std::sqrt(sum);
@@ -3668,7 +3676,11 @@ InnerResult solve_inner(
         }
       }
       double ld = 0.0;
-      if (cholesky_lower(H_work.data(), res.L_pen.data(), P, ld)) {
+      // Reject machine-zero pivots (~1e-12 * diag) on the unridged try so
+      // separated/rank-deficient directions trigger the LM ridge cleanly
+      // instead of taking an explosive nullspace Newton step.
+      const double rel_tol = (ridge == 0.0) ? 1e-12 : 0.0;
+      if (cholesky_lower(H_work.data(), res.L_pen.data(), P, ld, rel_tol, 0.0)) {
         for (int j = 0; j < P; ++j) step[static_cast<size_t>(j)] = -res.grad[static_cast<size_t>(j)];
         cholesky_solve_vec(res.L_pen.data(), P, step.data());
         slope = 0.0;
@@ -3780,20 +3792,72 @@ InnerResult solve_inner(
   }
 
   // Final Cholesky of H_pen for logdet and covariance.
-  res.H_pen_pd = cholesky_lower(res.H_pen.data(), res.L_pen.data(), P, res.logdet_H_pen);
+  // Under complete separation (e.g. a starting state with zero transitions out),
+  // H_pen has a near-zero eigenvalue (~ gtol = 1e-6 down to +-1e-12 roundoff)
+  // that drifts with inner Newton warm starts and can flip sign across
+  // x86_64/ARM64 FMA rounding. Without a pivot floor, 0.5*logdet(H_pen) drifts
+  // and jumps discontinuously during REML optimization and corrupts V_bayes /
+  // V_rob / edf. When a relative pivot falls below 1e-8, floor only the
+  // rank-deficient eigenvalues of the diagonally scaled matrix C = D^-1 H_pen D^-1
+  // at 1e-7 so all well-conditioned directions are untouched while separated
+  // nullspace directions have a smooth, sp-independent, platform-invariant floor.
+  double nll_scale = 1.0;
+  for (int j = 0; j < P; ++j) {
+    const double dj = std::fabs(res.H_nll[static_cast<size_t>(j) * P + j]);
+    if (dj > nll_scale) nll_scale = dj;
+  }
+  res.H_pen_pd = cholesky_lower(
+      res.H_pen.data(), res.L_pen.data(), P, res.logdet_H_pen,
+      1e-8, 1e-12 * nll_scale);
   if (!res.H_pen_pd) {
-    // Try tiny jitter so V_bayes / REML logdet remain finite if borderline singular.
-    double max_diag = 1.0;
+    std::vector<double> s_diag(static_cast<size_t>(P), 1.0);
+    const double diag_floor = 1e-12 * nll_scale;
     for (int j = 0; j < P; ++j) {
-      const double dj = std::fabs(res.H_pen[static_cast<size_t>(j) * P + j]);
-      if (dj > max_diag) max_diag = dj;
+      const double dj = res.H_pen[static_cast<size_t>(j) * P + j];
+      s_diag[static_cast<size_t>(j)] = std::sqrt((dj > diag_floor) ? dj : diag_floor);
     }
-    double jitter = 1e-10 * max_diag;
-    for (int t = 0; t < 12 && !res.H_pen_pd; ++t) {
-      std::memcpy(H_work.data(), res.H_pen.data(), static_cast<size_t>(P) * P * sizeof(double));
-      for (int j = 0; j < P; ++j) H_work[static_cast<size_t>(j) * P + j] += jitter;
-      res.H_pen_pd = cholesky_lower(H_work.data(), res.L_pen.data(), P, res.logdet_H_pen);
-      jitter *= 10.0;
+    std::vector<double> C_mat(static_cast<size_t>(P) * P, 0.0);
+    for (int j = 0; j < P; ++j) {
+      const double inv_sj = 1.0 / s_diag[static_cast<size_t>(j)];
+      for (int i = 0; i < P; ++i) {
+        const double inv_si = 1.0 / s_diag[static_cast<size_t>(i)];
+        C_mat[static_cast<size_t>(j) * P + i] =
+            res.H_pen[static_cast<size_t>(j) * P + i] * inv_si * inv_sj;
+      }
+    }
+    std::vector<double> ev, U;
+    symmetric_eigen_jacobi(C_mat.data(), P, ev, U);
+    constexpr double kCorrEvFloor = 1e-7;
+    std::fill(H_work.begin(), H_work.end(), 0.0);
+    for (int m = 0; m < P; ++m) {
+      const double dm = (ev[static_cast<size_t>(m)] > kCorrEvFloor)
+          ? ev[static_cast<size_t>(m)]
+          : kCorrEvFloor;
+      const double* um = U.data() + static_cast<size_t>(m) * P;
+      for (int j = 0; j < P; ++j) {
+        const double dm_uj = dm * um[j];
+        for (int i = j; i < P; ++i) {
+          H_work[static_cast<size_t>(j) * P + i] += dm_uj * um[i];
+        }
+      }
+    }
+    for (int j = 0; j < P; ++j) {
+      for (int i = j + 1; i < P; ++i) {
+        H_work[static_cast<size_t>(i) * P + j] = H_work[static_cast<size_t>(j) * P + i];
+      }
+    }
+    double logdet_C = 0.0;
+    res.H_pen_pd = cholesky_lower(H_work.data(), res.L_pen.data(), P, logdet_C);
+    if (res.H_pen_pd) {
+      double sum_log_s = 0.0;
+      for (int i = 0; i < P; ++i) {
+        const double si = s_diag[static_cast<size_t>(i)];
+        sum_log_s += std::log(si);
+        for (int j = 0; j <= i; ++j) {
+          res.L_pen[static_cast<size_t>(j) * P + i] *= si;
+        }
+      }
+      res.logdet_H_pen = logdet_C + 2.0 * sum_log_s;
     }
   }
   return res;

@@ -285,12 +285,14 @@ check_inference_setting <- function(setting) {
   }
 
   # N21: neither the level, the interval type nor keeping draws changes the
-  # estimates or standard errors.
+  # estimates or standard errors. Allow 1e-12 for SEs because Apple Accelerate
+  # BLAS / ARM64 FMA can introduce ~1e-15 draw rounding (~2e-14 on ratio SEs)
+  # across repeated bootstrap/FWB runs.
   for (run in list(b = b_df, c = c_df)) {
-    expect_lt(grid_gap(run, a_df, keys), 1e-14, label = paste(label, "N21 estimate"))
+    expect_lt(grid_gap(run, a_df, keys), 1e-12, label = paste(label, "N21 estimate"))
     expect_lt(
       grid_gap(run, a_df, keys, "std.error"),
-      1e-14,
+      1e-12,
       label = paste(label, "N21 standard error")
     )
   }
@@ -376,13 +378,19 @@ check_inference_setting <- function(setting) {
 
     # N4: the same seed gives the same draws, whatever the level.
     # The stored draw tables are compared directly; get_draws() adds the
-    # summary columns, which differ with the level.
+    # summary columns, which differ with the level. Use 1e-12 tolerance for
+    # draw values because Apple Accelerate BLAS / ARM64 FMA can differ by
+    # ~1e-15 across repeated dsyrk/dpotrf calls while keeping exact type/length.
     stored <- function(x) {
       table <- attr(x, "draws")
       if ("draw" %in% names(table)) table$draw else table$estimate
     }
-    expect_identical(stored(b), stored(a), label = paste(label, "N4 draws"))
-    expect_identical(length(stored(a)), nrow(draws), label = paste(label, "N4 has draws"))
+    draws_a <- stored(a)
+    draws_b <- stored(b)
+    expect_identical(typeof(draws_b), typeof(draws_a), label = paste(label, "N4 draws type"))
+    expect_identical(length(draws_b), length(draws_a), label = paste(label, "N4 draws length"))
+    expect_equal(draws_b, draws_a, tolerance = 1e-12, label = paste(label, "N4 draws"))
+    expect_identical(length(draws_a), nrow(draws), label = paste(label, "N4 has draws"))
 
     # R14 for draws: each standard error is the SD of that row's draws.
     spread <- tapply(draws$draw, grid_key(draws, keys), stats::sd)

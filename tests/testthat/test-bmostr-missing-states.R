@@ -650,6 +650,7 @@ make_random_constrained_par <- function(prep, seed_val) {
 test_that("stanli::log_prob_grad() matches plain-R expand.grid() oracle to < 1e-11 across all 6 scenarios", {
   skip_on_cran() # Compiles Stan models with stanli.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   check_scenario <- function(
     label, fml, dat, non_po = NULL, absorb = "4",
@@ -842,6 +843,7 @@ test_that("stanli::log_prob_grad() matches plain-R expand.grid() oracle to < 1e-
 test_that("Live NUTS Fit 1: Ocens + s(time) + non_po + (1|center) + start_states (~ x) end-to-end", {
   skip_on_cran() # Live NUTS MCMC sampling with stanli.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
   skip_if_not_installed("posterior")
   skip_if_not_installed("bayesplot")
 
@@ -1040,6 +1042,7 @@ test_that("Live NUTS Fit 1: Ocens + s(time) + non_po + (1|center) + start_states
 test_that("Live NUTS Fit 2: (1|id) + N_obs==0 sparse schedule + sample_prior='only'", {
   skip_on_cran() # Live NUTS MCMC sampling with stanli.
   skip_if_not_installed("stanli")
+  skip_if_not(isTRUE(stanli::stanli_available()), "stanli runtime is not installed")
 
   dat_sp <- make_bmostr_missing_det_data(
     n_pat = 32L,

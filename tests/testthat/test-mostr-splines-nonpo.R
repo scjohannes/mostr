@@ -340,9 +340,12 @@ test_that("automatic REML shrinks PO ACTT-2, recovers VIOLET non-PO, and recover
   npo_edf_actt <- f_actt$smooth_summary$edf[f_actt$smooth_summary$part == "non_po"]
   expect_lt(npo_edf_actt, 2.0)
 
-  # 2. VIOLET (time non-PO truth): non_po = ~ s(time) substantially improves logLik
+  # 2. VIOLET (time non-PO truth): non_po = ~ s(time) substantially improves logLik.
+  # Use n_patients = 1200 so the day-1->2 non-PO kink in VIOLET is well-powered
+  # for a 10-df non-PO spline under exact REML (at n = 350 the unpenalized LRT
+  # can be ~12 on 10 df, which exact REML legitimately shrinks toward PO).
   viol <- prepare_markov_data(
-    sim_markov("violet", n_patients = 350, times = 1:12, seed = 9006),
+    sim_markov("violet", n_patients = 1200, times = 1:12, seed = 9006),
     absorb = 4
   )
   f_v_po <- mostm(ordered(y) ~ yprev + s(time) + tx, data = viol, id_var = "id", absorb = "4")
@@ -355,6 +358,9 @@ test_that("automatic REML shrinks PO ACTT-2, recovers VIOLET non-PO, and recover
   )
   expect_gt(as.numeric(stats::logLik(f_v_npo)) - as.numeric(stats::logLik(f_v_po)), 5.0)
   expect_gt(f_v_npo$smooth_summary$edf[f_v_npo$smooth_summary$part == "non_po"], 0.5)
+  # Complete separation on yprev == "1" must not corrupt V_rob or REML convergence.
+  expect_true(all(diag(f_v_po$nonpo_fit_info$V_rob) >= 0))
+  expect_true(all(diag(f_v_npo$nonpo_fit_info$V_rob) >= 0))
 
   # 3. Synthetic 1-threshold step at gap 2 (true shift = +1.3 on gap 2, 0 on gaps 1,3,4)
   d_step <- make_nonpo_synthetic_step(n_patients = 500L, times = 1:5, step_gap = 2L, step_size = 1.3, seed = 9007L)

@@ -196,13 +196,42 @@ oracle_fit_and_vcov <- function(
       oracle_patient_loglik(sub, theta, lo, hi, absorb_state = 3L, start_w = sw, use_x = use_x)
     }, numeric(1))
   }
-  obj <- function(theta) -sum(pat_ll(theta))
+  obj <- function(theta) {
+    if (!all(is.finite(theta)) || theta[1L] <= theta[2L]) {
+      return(1e30)
+    }
+    val <- -sum(pat_ll(theta))
+    if (!is.finite(val)) 1e30 else val
+  }
+  gr <- function(theta) {
+    eps_g <- 1e-6
+    g <- numeric(p)
+    for (j in seq_len(p)) {
+      step <- numeric(p)
+      step[j] <- eps_g
+      g[j] <- (obj(theta + step) - obj(theta - step)) / (2 * eps_g)
+    }
+    g
+  }
   opt <- stats::optim(
     par = theta_init,
     fn = obj,
+    gr = gr,
     method = "BFGS",
-    control = list(reltol = 1e-13, maxit = 500L)
+    control = list(reltol = 1e-13, maxit = 1000L)
   )
+  if (!identical(opt$convergence, 0L)) {
+    opt2 <- stats::nlminb(
+      start = opt$par,
+      objective = obj,
+      gradient = gr,
+      control = list(rel.tol = 1e-12, iter.max = 500L, eval.max = 1000L)
+    )
+    if (is.finite(opt2$objective) && opt2$objective <= opt$value) {
+      opt$par <- opt2$par
+      opt$value <- opt2$objective
+    }
+  }
   theta_hat <- opt$par
 
   # Central finite-difference patient scores and accurate 2nd-order Hessian

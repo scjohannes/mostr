@@ -1368,6 +1368,7 @@ bmostr_ppc_simulate_one_step <- function(
 #' @examples
 #' \donttest{
 #' if (requireNamespace("stanli", quietly = TRUE) &&
+#'     isTRUE(stanli::stanli_available()) &&
 #'     requireNamespace("bayesplot", quietly = TRUE)) {
 #'   traj <- sim_markov("actt2", n_patients = 80, times = 1:7, seed = 1)
 #'   md <- prepare_markov_data(traj, absorb = 8)
