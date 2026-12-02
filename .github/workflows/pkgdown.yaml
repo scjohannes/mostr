@@ -29,6 +29,7 @@ jobs:
         with:
           r-version: '4.6.2'
           use-public-rspm: true
+          extra-repositories: https://seantalts.r-universe.dev
       - name: Preinstall rmsb build helper
         shell: Rscript {0}
         run: install.packages("rstantools")
