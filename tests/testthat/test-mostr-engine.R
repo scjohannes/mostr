@@ -482,3 +482,50 @@ test_that("mostr batch refits default to 1 thread and match full R refits across
     expect_equal(unname(t(rb1$coef_mat)), unname(as.matrix(b_ref[, -1L, drop = FALSE])), tolerance = 1e-9)
   }
 })
+
+test_that("cpp_mostr_fit protects optional info/vcov/lp outputs across GC", {
+  skip_on_cran() # Exercises base::gctorture(); runs in CI across all platforms.
+  n <- 120L
+  p <- 4L
+  X <- matrix(sin(seq_len(n * p) * 0.7), nrow = n, ncol = p)
+  y <- as.integer((seq_len(n) - 1L) %% 4L)
+  pm <- diag(2.0, p)
+
+  base::gctorture(TRUE)
+  on.exit(base::gctorture(FALSE), add = TRUE)
+  res <- mostr:::cpp_mostr_fit(
+    x = X,
+    y = y,
+    K = 4L,
+    weights = double(),
+    offset = double(),
+    penalty_matrix = pm,
+    initial = double(),
+    maxit = 30L,
+    objtol = 5e-4,
+    gradtol = 1e-3,
+    paramtol = 1e10,
+    maxetastep = 15,
+    compute_vcov = TRUE,
+    return_info = TRUE,
+    compute_lp = TRUE,
+    kmid = 2L,
+    scale_grad = TRUE,
+    n_grad_scale = n,
+    solver_mode = 0L,
+    cache_Daa = double(),
+    cache_Laa = double(),
+    cache_Z = matrix(0, 0L, 0L),
+    cache_Ls = matrix(0, 0L, 0L),
+    n_threads = 1L
+  )
+  base::gctorture(FALSE)
+
+  expect_false(isTRUE(res$fail))
+  expect_true(is.matrix(res$info_a) && identical(dim(res$info_a), c(3L, 2L)))
+  expect_true(is.matrix(res$info_ab) && identical(dim(res$info_ab), c(3L, p)))
+  expect_true(is.matrix(res$info_b) && identical(dim(res$info_b), c(p, p)))
+  expect_true(is.matrix(res$vcov) && identical(dim(res$vcov), c(3L + p, 3L + p)))
+  expect_true(is.numeric(res$lp) && identical(length(res$lp), n))
+  expect_true(all(is.finite(res$info_a)) && all(is.finite(res$info_b)))
+})

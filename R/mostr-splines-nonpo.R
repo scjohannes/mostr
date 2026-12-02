@@ -240,9 +240,53 @@ mostr_clip_psd_vcov <- function(V) {
   V
 }
 
+# Blockwise exact Jacobian covariance map: only the M threshold rows/columns
+# transform (`J_aa`), while all slope, smooth, and non-PO entries are copied
+# verbatim without dense BLAS multiplication so near-degenerate smooth
+# eigenvalues suffer zero floating-point drift on public <-> internal roundtrips.
+mostr_nonpo_vcov_block_map <- function(V, J_aa, src_int, dst_int, src_other, dst_other) {
+  P <- nrow(V)
+  out <- matrix(0.0, nrow = P, ncol = P)
+  if (length(src_other) > 0L) {
+    out[dst_other, dst_other] <- V[src_other, src_other, drop = FALSE]
+    V_io <- J_aa %*% V[src_int, src_other, drop = FALSE]
+    out[dst_int, dst_other] <- V_io
+    out[dst_other, dst_int] <- t(V_io)
+  }
+  V_ii <- J_aa %*% V[src_int, src_int, drop = FALSE] %*% t(J_aa)
+  out[dst_int, dst_int] <- 0.5 * (V_ii + t(V_ii))
+  mostr_clip_psd_vcov(out)
+}
+
 mostr_nonpo_vcov_to_public <- function(V_int, theta_int, spec, ylevels = NULL) {
-  J <- mostr_nonpo_public_jacobian(theta_int, spec, ylevels = ylevels)
-  V_pub <- mostr_clip_psd_vcov(J %*% V_int %*% t(J))
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  kmid <- spec$kmid
+  P <- spec$P_tot
+
+  J_aa <- matrix(0.0, nrow = M, ncol = M)
+  J_aa[, 1L] <- 1.0
+  if (G > 0L) {
+    gaps <- exp(as.double(theta_int[1L + p_loc + seq_len(G)]))
+    for (g in seq_len(G)) {
+      if (g < kmid) {
+        J_aa[seq_len(g), 1L + g] <- gaps[g]
+      } else {
+        J_aa[(g + 1L):M, 1L + g] <- -gaps[g]
+      }
+    }
+  }
+  src_int <- c(1L, if (G > 0L) 1L + p_loc + seq_len(G) else integer(0))
+  dst_int <- seq_len(M)
+  src_other <- c(
+    if (p_loc > 0L) 1L + seq_len(p_loc) else integer(0),
+    if (p_npo > 0L) (1L + p_loc + G + 1L):P else integer(0)
+  )
+  dst_other <- if (length(src_other) > 0L) (M + 1L):P else integer(0)
+
+  V_pub <- mostr_nonpo_vcov_block_map(V_int, J_aa, src_int, dst_int, src_other, dst_other)
   if (!is.null(ylevels)) {
     pub_names <- mostr_nonpo_public_names(spec, ylevels)
     dimnames(V_pub) <- list(pub_names, pub_names)
@@ -251,8 +295,31 @@ mostr_nonpo_vcov_to_public <- function(V_int, theta_int, spec, ylevels = NULL) {
 }
 
 mostr_nonpo_vcov_to_internal <- function(V_pub, theta_int, spec, ylevels = NULL) {
-  J_inv <- mostr_nonpo_inv_jacobian(theta_int, spec, ylevels = ylevels)
-  V_int <- mostr_clip_psd_vcov(J_inv %*% V_pub %*% t(J_inv))
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  kmid <- spec$kmid
+  P <- spec$P_tot
+
+  J_aa_inv <- matrix(0.0, nrow = M, ncol = M)
+  J_aa_inv[1L, kmid] <- 1.0
+  if (G > 0L) {
+    inv_gaps <- exp(-as.double(theta_int[1L + p_loc + seq_len(G)]))
+    for (g in seq_len(G)) {
+      J_aa_inv[1L + g, g] <- inv_gaps[g]
+      J_aa_inv[1L + g, g + 1L] <- -inv_gaps[g]
+    }
+  }
+  src_int <- seq_len(M)
+  dst_int <- c(1L, if (G > 0L) 1L + p_loc + seq_len(G) else integer(0))
+  src_other <- if (p_loc + p_npo > 0L) (M + 1L):P else integer(0)
+  dst_other <- c(
+    if (p_loc > 0L) 1L + seq_len(p_loc) else integer(0),
+    if (p_npo > 0L) (1L + p_loc + G + 1L):P else integer(0)
+  )
+
+  V_int <- mostr_nonpo_vcov_block_map(V_pub, J_aa_inv, src_int, dst_int, src_other, dst_other)
   if (!is.null(ylevels)) {
     int_names <- mostr_nonpo_internal_names(spec, ylevels)
     dimnames(V_int) <- list(int_names, int_names)
@@ -1838,9 +1905,24 @@ mostr_nonpo_assemble_vcov <- function(
 
   # Hybrid Wood-sandwich identity:
   #   V_b + V_b (adj * J - H_nll) V_b = V_b (adj * J + P) V_b
-  # Guaranteed PSD (since J >= 0 and P >= 0); reduces to exact cluster-robust
-  # sandwich when P = 0 and exact Wood Bayesian covariance when J = H_nll.
-  V_hyb <- if (!is.null(J) && nrow(J) == p) {
+  #                                    = adj * V_rob + (V_hyb - V_rob)
+  # Use the C++ Gram-form V_rob and V_hyb directly when available so complete
+  # separation (large V_b) never suffers catastrophic cancellation from
+  # multiplying V_b %*% J %*% V_b in dense form.
+  V_hyb <- if (
+    !is.null(info$V_rob) &&
+      !is.null(info$V_hyb) &&
+      is.matrix(info$V_rob) &&
+      is.matrix(info$V_hyb) &&
+      nrow(info$V_rob) == p &&
+      nrow(info$V_hyb) == p
+  ) {
+    if (adj >= 1.0) {
+      info$V_hyb + (adj - 1.0) * info$V_rob
+    } else {
+      adj * info$V_rob + (info$V_hyb - info$V_rob)
+    }
+  } else if (!is.null(J) && nrow(J) == p) {
     V_b %*% (adj * J + P_mat) %*% V_b
   } else {
     V_b

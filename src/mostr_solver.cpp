@@ -2567,10 +2567,27 @@ list cpp_mostr_fit(
   double dmax_orig = 0.0;
   for (int i = 0; i < nv; ++i) dmax_orig = std::max(dmax_orig, std::abs(u_out[i]));
 
+  // Allocate the return list before constructing optional output matrices so
+  // every R object is rooted in `out` immediately while its cpp11 wrapper is
+  // alive (avoids dangling raw SEXPs if R's GC fires between allocations).
+  writable::list out(13);
+  out[0] = writable::logicals({false});
+  out[1] = coef_out;
+  out[2] = (p > 0)
+      ? writable::doubles({null_deviance, rs.obj})
+      : writable::doubles({rs.obj});
+  out[3] = writable::doubles({rs.obj_unpen});
+  out[4] = u_out;
+  out[5] = writable::doubles({dmax_orig});
+  out[6] = writable::doubles({score_test});
+  out[7] = writable::integers({iter_done});
+  out[8] = R_NilValue;
+  out[9] = R_NilValue;
+  out[10] = R_NilValue;
+  out[11] = R_NilValue;
+  out[12] = R_NilValue;
+
   // 7. Optional original-scale info.matrix blocks
-  SEXP info_a_sexp = R_NilValue;
-  SEXP info_ab_sexp = R_NilValue;
-  SEXP info_b_sexp = R_NilValue;
   if (return_info) {
     writable::doubles_matrix<> info_a(M, 2);
     std::vector<double> r_a(M, 0.0);
@@ -2624,13 +2641,12 @@ list cpp_mostr_fit(
         }
       }
     }
-    info_a_sexp = info_a;
-    info_ab_sexp = info_ab;
-    info_b_sexp = info_b;
+    out[8] = info_a;
+    out[9] = info_ab;
+    out[10] = info_b;
   }
 
   // 8. Optional exact inverse observed information matrix V = H^{-1}
-  SEXP vcov_sexp = R_NilValue;
   if (compute_vcov) {
     std::vector<double> V_orig;
     if (!compute_exact_vcov_orig(M, p, rs, xs, is_scaled, mu, inv_sd, V_orig)) {
@@ -2641,12 +2657,11 @@ list cpp_mostr_fit(
       writable::doubles_matrix<> vmat(nv, nv);
       std::memcpy(REAL(SEXP(vmat)), V_orig.data(),
                   static_cast<size_t>(nv) * nv * sizeof(double));
-      vcov_sexp = vmat;
+      out[11] = vmat;
     }
   }
 
   // 9. Optional linear predictors lp[i] = alpha[kmid-1] + x_i^T beta + offset_i
-  SEXP lp_sexp = R_NilValue;
   if (compute_lp) {
     const int km = std::max(0, std::min(kmid - 1, M - 1));
     writable::doubles lp_out(n);
@@ -2674,27 +2689,9 @@ list cpp_mostr_fit(
         }
       }
     }
-    lp_sexp = lp_out;
+    out[12] = lp_out;
   }
 
-  writable::doubles deviance_out = (p > 0)
-      ? writable::doubles({null_deviance, rs.obj})
-      : writable::doubles({rs.obj});
-
-  writable::list out(13);
-  out[0] = writable::logicals({false});
-  out[1] = coef_out;
-  out[2] = deviance_out;
-  out[3] = writable::doubles({rs.obj_unpen});
-  out[4] = u_out;
-  out[5] = writable::doubles({dmax_orig});
-  out[6] = writable::doubles({score_test});
-  out[7] = writable::integers({iter_done});
-  out[8] = info_a_sexp;
-  out[9] = info_ab_sexp;
-  out[10] = info_b_sexp;
-  out[11] = vcov_sexp;
-  out[12] = lp_sexp;
   out.names() = {
       "fail", "coefficients", "deviance", "deviance_unpen", "u", "dmax",
       "score", "iter", "info_a", "info_ab", "info_b", "vcov", "lp"};

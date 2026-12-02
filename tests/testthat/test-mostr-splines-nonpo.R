@@ -661,12 +661,14 @@ test_that("mostr_fit (is_nonpo) derived intercepts match pure-PO fits, Jacobian 
   expect_equal(stats::coef(fit_int_set), cf_mix, tolerance = 1e-13)
 
   # MVN with default vcov = NULL matches explicit public vcov = vcov(fit)
+  # (tolerance 1e-8 absorbs cross-platform BLAS/LAPACK eigenvector rotation on
+  # near-degenerate heavily shrunk smooth eigenvalues in mvtnorm::rmvnorm).
   s_avg <- avg_sops(fit_mix, variables = list(tx = c(0, 1)), times = 1:4)
   inf_def <- inferences(s_avg, method = "mvn", n_draws = 15L, seed = 17L)
   inf_pub <- inferences(s_avg, method = "mvn", vcov = V_mix, n_draws = 15L, seed = 17L)
-  expect_equal(inf_def$std.error, inf_pub$std.error, tolerance = 1e-11)
-  expect_equal(inf_def$conf.low, inf_pub$conf.low, tolerance = 1e-11)
-  expect_equal(inf_def$conf.high, inf_pub$conf.high, tolerance = 1e-11)
+  expect_equal(inf_def$std.error, inf_pub$std.error, tolerance = 1e-8)
+  expect_equal(inf_def$conf.low, inf_pub$conf.low, tolerance = 1e-8)
+  expect_equal(inf_def$conf.high, inf_pub$conf.high, tolerance = 1e-8)
 
   # 3. Binary outcome (K = 2): "Intercept" matches pure-PO mostr_fit verbatim
   md_bin <- md

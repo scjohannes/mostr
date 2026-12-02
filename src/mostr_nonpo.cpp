@@ -3001,13 +3001,19 @@ bool eval_nll_grad_hess(
 // Compute patient-clustered score outer product J_cluster [P x P] (col-major),
 // subtracting (P * theta) / n_active_clusters from each represented cluster's
 // log-likelihood score so penalized cluster scores sum to 0 (matching robcov_orm).
+// When V_for_rob and V_rob_out are supplied, also accumulates the exact Gram
+// sandwich V_rob = sum_c (V * sc_c)(V * sc_c)^T in the same pass so every
+// diagonal entry is a sum of squares >= 0 even under complete separation (where
+// forming (V * J_cluster) * V can suffer catastrophic cancellation).
 void eval_J_cluster(
     const NonpoModel& mod,
     const double* w,
     const double* theta,
     const std::vector<double>& sp,
     const int n_threads,
-    std::vector<double>& J_out) {
+    std::vector<double>& J_out,
+    const double* V_for_rob = nullptr,
+    std::vector<double>* V_rob_out = nullptr) {
   const int P = mod.P_tot;
   const int p_loc = mod.p_loc;
   const int q_tot = mod.q_tot;
@@ -3118,19 +3124,26 @@ void eval_J_cluster(
     for (int j = 0; j < P; ++j) pen_share[static_cast<size_t>(j)] = pen_grad[static_cast<size_t>(j)] * inv_nc;
   }
 
+  const bool do_vrob = (V_for_rob != nullptr && V_rob_out != nullptr);
   const int n_chunks = (n_pat >= 256) ? 16 : 1;
   std::vector<std::vector<double>> J_ch(static_cast<size_t>(n_chunks));
+  std::vector<std::vector<double>> V_ch(static_cast<size_t>(do_vrob ? n_chunks : 0));
   for (int ch = 0; ch < n_chunks; ++ch) {
     J_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(P) * P, 0.0);
+    if (do_vrob) {
+      V_ch[static_cast<size_t>(ch)].assign(static_cast<size_t>(P) * P, 0.0);
+    }
   }
 
   auto run_chunk = [&](const int ch) {
     const int c0 = static_cast<int>((static_cast<long long>(ch) * n_pat) / n_chunks);
     const int c1 = static_cast<int>((static_cast<long long>(ch + 1) * n_pat) / n_chunks);
     double* Jloc = J_ch[static_cast<size_t>(ch)].data();
+    double* Vloc = do_vrob ? V_ch[static_cast<size_t>(ch)].data() : nullptr;
     std::vector<double> u_buf(static_cast<size_t>(std::max(G, 1)));
     std::vector<double> d_buf(static_cast<size_t>(std::max(G, 1)));
     std::vector<double> sc(static_cast<size_t>(P));
+    std::vector<double> z_rob(static_cast<size_t>(do_vrob ? P : 0));
     std::vector<double> guZ(static_cast<size_t>(G) * q_tot);
 
     // Per-chunk stretch scratch buffers (allocated only when path_active).
@@ -3494,6 +3507,26 @@ void eval_J_cluster(
           col_j[i] += sc[static_cast<size_t>(i)] * sj;
         }
       }
+
+      if (do_vrob) {
+        std::fill(z_rob.begin(), z_rob.end(), 0.0);
+        for (int j = 0; j < P; ++j) {
+          const double sj = sc[static_cast<size_t>(j)];
+          if (sj == 0.0) continue;
+          const double* vj = V_for_rob + static_cast<size_t>(j) * P;
+          for (int i = 0; i < P; ++i) {
+            z_rob[static_cast<size_t>(i)] += vj[i] * sj;
+          }
+        }
+        for (int j = 0; j < P; ++j) {
+          const double zj = z_rob[static_cast<size_t>(j)];
+          if (zj == 0.0) continue;
+          double* col_j = Vloc + static_cast<size_t>(j) * P;
+          for (int i = j; i < P; ++i) {
+            col_j[i] += z_rob[static_cast<size_t>(i)] * zj;
+          }
+        }
+      }
     }
   };
 
@@ -3511,6 +3544,9 @@ void eval_J_cluster(
   }
 
   J_out.assign(static_cast<size_t>(P) * P, 0.0);
+  if (do_vrob) {
+    V_rob_out->assign(static_cast<size_t>(P) * P, 0.0);
+  }
   for (int ch = 0; ch < n_chunks; ++ch) {
     const auto& Jc = J_ch[static_cast<size_t>(ch)];
     for (int j = 0; j < P; ++j) {
@@ -3518,10 +3554,21 @@ void eval_J_cluster(
         J_out[static_cast<size_t>(j) * P + i] += Jc[static_cast<size_t>(j) * P + i];
       }
     }
+    if (do_vrob) {
+      const auto& Vc = V_ch[static_cast<size_t>(ch)];
+      for (int j = 0; j < P; ++j) {
+        for (int i = j; i < P; ++i) {
+          (*V_rob_out)[static_cast<size_t>(j) * P + i] += Vc[static_cast<size_t>(j) * P + i];
+        }
+      }
+    }
   }
   for (int j = 0; j < P; ++j) {
     for (int i = j + 1; i < P; ++i) {
       J_out[static_cast<size_t>(i) * P + j] = J_out[static_cast<size_t>(j) * P + i];
+      if (do_vrob) {
+        (*V_rob_out)[static_cast<size_t>(i) * P + j] = (*V_rob_out)[static_cast<size_t>(j) * P + i];
+      }
     }
   }
 }
@@ -3676,10 +3723,10 @@ InnerResult solve_inner(
         }
       }
       double ld = 0.0;
-      // Reject machine-zero pivots (~1e-12 * diag) on the unridged try so
-      // separated/rank-deficient directions trigger the LM ridge cleanly
-      // instead of taking an explosive nullspace Newton step.
-      const double rel_tol = (ridge == 0.0) ? 1e-12 : 0.0;
+      // Reject machine-zero pivots (~1e-14 * diag) on the unridged try so
+      // numerically rank-deficient directions trigger the LM ridge cleanly
+      // without blocking genuine Newton steps along curved separation valleys.
+      const double rel_tol = (ridge == 0.0) ? 1e-14 : 0.0;
       if (cholesky_lower(H_work.data(), res.L_pen.data(), P, ld, rel_tol, 0.0)) {
         for (int j = 0; j < P; ++j) step[static_cast<size_t>(j)] = -res.grad[static_cast<size_t>(j)];
         cholesky_solve_vec(res.L_pen.data(), P, step.data());
@@ -3792,23 +3839,24 @@ InnerResult solve_inner(
   }
 
   // Final Cholesky of H_pen for logdet and covariance.
-  // Under complete separation (e.g. a starting state with zero transitions out),
-  // H_pen has a near-zero eigenvalue (~ gtol = 1e-6 down to +-1e-12 roundoff)
-  // that drifts with inner Newton warm starts and can flip sign across
-  // x86_64/ARM64 FMA rounding. Without a pivot floor, 0.5*logdet(H_pen) drifts
-  // and jumps discontinuously during REML optimization and corrupts V_bayes /
-  // V_rob / edf. When a relative pivot falls below 1e-8, floor only the
-  // rank-deficient eigenvalues of the diagonally scaled matrix C = D^-1 H_pen D^-1
-  // at 1e-7 so all well-conditioned directions are untouched while separated
-  // nullspace directions have a smooth, sp-independent, platform-invariant floor.
+  // Under complete separation, H_pen can have a machine-zero eigenvalue
+  // (~ 1e-15 down to negative FMA roundoff across x86_64/ARM64). Trigger the
+  // spectral check on C = D^-1 H_pen D^-1 well above the floor (pivot < 1e-10
+  // vs floor = 1e-12) so (1) the transition into the floor is strictly
+  // continuous with zero jump in logdet_H_pen / REML, and (2) legitimate curved
+  // separation valleys converging to gtol = 1e-9 (where min_ev(C) ~ 5e-12) are
+  // not prematurely floored before reaching the gradient tolerance. Exact
+  // Gram-form V_rob and V_hyb guarantee PSD covariances even when V_bayes has
+  // condition number up to 1e12.
   double nll_scale = 1.0;
   for (int j = 0; j < P; ++j) {
     const double dj = std::fabs(res.H_nll[static_cast<size_t>(j) * P + j]);
     if (dj > nll_scale) nll_scale = dj;
   }
+  constexpr double kCorrEvFloor = 1e-12;
   res.H_pen_pd = cholesky_lower(
       res.H_pen.data(), res.L_pen.data(), P, res.logdet_H_pen,
-      1e-8, 1e-12 * nll_scale);
+      1e-10, 1e-14 * nll_scale);
   if (!res.H_pen_pd) {
     std::vector<double> s_diag(static_cast<size_t>(P), 1.0);
     const double diag_floor = 1e-12 * nll_scale;
@@ -3827,7 +3875,6 @@ InnerResult solve_inner(
     }
     std::vector<double> ev, U;
     symmetric_eigen_jacobi(C_mat.data(), P, ev, U);
-    constexpr double kCorrEvFloor = 1e-7;
     std::fill(H_work.begin(), H_work.end(), 0.0);
     for (int m = 0; m < P; ++m) {
       const double dm = (ev[static_cast<size_t>(m)] > kCorrEvFloor)
@@ -4397,33 +4444,50 @@ void compute_wood_uncond_vcov(
   }
 }
 
-// Compute symmetric sandwich product V * M * V [P x P] col-major.
-void compute_sandwich(
+// Accumulate V * P_mat * V onto out [P x P] col-major in exact PSD Gram form:
+// for each penalty block S_r = sum_k d_k u_k u_k^T (d_k > 0), adds
+// sum_k (sp_r * d_k) * (V * u_k)(V * u_k)^T so V_hyb = V_rob + V P V stays
+// strictly PSD with zero cancellation even under complete separation.
+void add_penalty_sandwich_psd(
+    const NonpoModel& mod,
+    const std::vector<double>& sp,
     const double* V,
-    const double* M,
-    const int P,
     std::vector<double>& out) {
-  std::vector<double> VM(static_cast<size_t>(P) * P, 0.0);
-  for (int j = 0; j < P; ++j) {
-    const double* mj = M + static_cast<size_t>(j) * P;
-    double* vmj = VM.data() + static_cast<size_t>(j) * P;
-    for (int k = 0; k < P; ++k) {
-      const double mkj = mj[k];
-      if (mkj == 0.0) continue;
-      const double* vk = V + static_cast<size_t>(k) * P;
-      for (int i = 0; i < P; ++i) vmj[i] += vk[i] * mkj;
+  const int P = mod.P_tot;
+  std::vector<double> vu(static_cast<size_t>(P));
+  for (int r = 0; r < mod.n_sp; ++r) {
+    const double lam = sp[static_cast<size_t>(r)];
+    if (!(lam > 0.0)) continue;
+    const auto& blk = mod.S_blocks[static_cast<size_t>(r)];
+    const int m = blk.m;
+    if (m <= 0) continue;
+    std::vector<double> ev, U;
+    symmetric_eigen_jacobi(blk.S.data(), m, ev, U);
+    for (int k = 0; k < m; ++k) {
+      const double dk = ev[static_cast<size_t>(k)];
+      if (!(dk > 0.0)) continue;
+      const double w_k = lam * dk;
+      const double* uk = U.data() + static_cast<size_t>(k) * m;
+      std::fill(vu.begin(), vu.end(), 0.0);
+      for (int c = 0; c < m; ++c) {
+        const double uck = uk[c];
+        if (uck == 0.0) continue;
+        const int gj = blk.idx[static_cast<size_t>(c)];
+        const double* vj = V + static_cast<size_t>(gj) * P;
+        for (int i = 0; i < P; ++i) vu[static_cast<size_t>(i)] += vj[i] * uck;
+      }
+      for (int j = 0; j < P; ++j) {
+        const double w_vj = w_k * vu[static_cast<size_t>(j)];
+        if (w_vj == 0.0) continue;
+        for (int i = j; i < P; ++i) {
+          out[static_cast<size_t>(j) * P + i] += w_vj * vu[static_cast<size_t>(i)];
+        }
+      }
     }
   }
-  out.assign(static_cast<size_t>(P) * P, 0.0);
   for (int j = 0; j < P; ++j) {
-    const double* vj = V + static_cast<size_t>(j) * P;
-    for (int i = j; i < P; ++i) {
-      double s = 0.0;
-      for (int k = 0; k < P; ++k) {
-        s += VM[static_cast<size_t>(k) * P + i] * vj[k];
-      }
-      out[static_cast<size_t>(j) * P + i] = s;
-      out[static_cast<size_t>(i) * P + j] = s;
+    for (int i = j + 1; i < P; ++i) {
+      out[static_cast<size_t>(i) * P + j] = out[static_cast<size_t>(j) * P + i];
     }
   }
 }
@@ -4556,18 +4620,15 @@ FullFitResult fit_nonpo_core(
   }
 
   if (compute_vcov && !out.V_bayes.empty()) {
-    eval_J_cluster(mod, w, out.inner.theta.data(), out.sp, n_threads, out.J_cluster);
-    compute_sandwich(out.V_bayes.data(), out.J_cluster.data(), P, out.V_rob);
+    // Compute J_cluster and Gram-form V_rob = sum_c (V_bayes sc_c)(V_bayes sc_c)^T
+    // together so V_rob is guaranteed PSD even under complete separation.
+    eval_J_cluster(mod, w, out.inner.theta.data(), out.sp, n_threads,
+                   out.J_cluster, out.V_bayes.data(), &out.V_rob);
 
-    // V_hyb = V_bayes + V_bayes * (J_cluster - H_nll) * V_bayes
-    //       = V_bayes * (J_cluster + P_mat) * V_bayes (exact & guaranteed PSD!).
-    std::vector<double> P_mat;
-    assemble_P_mat(mod, out.sp, P_mat);
-    std::vector<double> JP(static_cast<size_t>(P) * P);
-    for (size_t idx = 0; idx < JP.size(); ++idx) {
-      JP[idx] = out.J_cluster[idx] + P_mat[idx];
-    }
-    compute_sandwich(out.V_bayes.data(), JP.data(), P, out.V_hyb);
+    // V_hyb = V_bayes * (J_cluster + P_mat) * V_bayes
+    //       = V_rob + V_bayes * P_mat * V_bayes (exact & guaranteed PSD!).
+    out.V_hyb = out.V_rob;
+    add_penalty_sandwich_psd(mod, out.sp, out.V_bayes.data(), out.V_hyb);
 
     if (compute_uncond_vcov && do_reml) {
       compute_wood_uncond_vcov(
