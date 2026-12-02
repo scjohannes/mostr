@@ -1307,8 +1307,11 @@ list cpp_mostr_factor_schur_cache(
   const int M = static_cast<int>(a_diag.size());
   const int p = b.nrow();
 
+  // Use cpp11::as_sexp() for scalar logicals: on Apple Clang (libc++),
+  // writable::logicals({TRUE/FALSE}) resolves to r_vector(R_xlen_t) and
+  // leaves the length-1 logical element uninitialized.
   writable::list fail_out(1);
-  fail_out[0] = writable::logicals({FALSE});
+  fail_out[0] = cpp11::as_sexp(false);
   fail_out.names() = {"ok"};
 
   if (M < 1 || p < 1 || ab.nrow() != M || ab.ncol() != p || b.ncol() != p) {
@@ -1375,7 +1378,7 @@ list cpp_mostr_factor_schur_cache(
   std::memcpy(REAL(SEXP(Ls_out)), Ls.data(), sizeof(double) * static_cast<size_t>(p) * p);
 
   writable::list out(5);
-  out[0] = writable::logicals({TRUE});
+  out[0] = cpp11::as_sexp(true);
   out[1] = D_out;
   out[2] = L_out;
   out[3] = Z_out;
@@ -1458,10 +1461,12 @@ list cpp_mostr_fit(
   const bool need_final_hess = compute_vcov || return_info;
 
   auto make_fail = [&](const char* reason, const int iter_done) {
+    // Use cpp11::as_sexp() for scalar outputs to avoid Apple Clang (libc++)
+    // resolving single-element braced logicals/integers({x}) to r_vector(R_xlen_t).
     writable::list out(3);
-    out[0] = writable::logicals({true});
-    out[1] = writable::strings({reason});
-    out[2] = writable::integers({iter_done});
+    out[0] = cpp11::as_sexp(true);
+    out[1] = cpp11::as_sexp(reason);
+    out[2] = cpp11::as_sexp(iter_done);
     out.names() = {"fail", "message", "iter"};
     return out;
   };
@@ -2570,17 +2575,22 @@ list cpp_mostr_fit(
   // Allocate the return list before constructing optional output matrices so
   // every R object is rooted in `out` immediately while its cpp11 wrapper is
   // alive (avoids dangling raw SEXPs if R's GC fires between allocations).
+  // Use cpp11::as_sexp() for scalar outputs to avoid Apple Clang (libc++)
+  // resolving single-element braced logicals/integers/doubles({x}) to
+  // r_vector(R_xlen_t), which leaves the element uninitialized.
   writable::list out(13);
-  out[0] = writable::logicals({false});
+  out[0] = cpp11::as_sexp(false);
   out[1] = coef_out;
-  out[2] = (p > 0)
-      ? writable::doubles({null_deviance, rs.obj})
-      : writable::doubles({rs.obj});
-  out[3] = writable::doubles({rs.obj_unpen});
+  if (p > 0) {
+    out[2] = writable::doubles({null_deviance, rs.obj});
+  } else {
+    out[2] = cpp11::as_sexp(rs.obj);
+  }
+  out[3] = cpp11::as_sexp(rs.obj_unpen);
   out[4] = u_out;
-  out[5] = writable::doubles({dmax_orig});
-  out[6] = writable::doubles({score_test});
-  out[7] = writable::integers({iter_done});
+  out[5] = cpp11::as_sexp(dmax_orig);
+  out[6] = cpp11::as_sexp(score_test);
+  out[7] = cpp11::as_sexp(iter_done);
   out[8] = R_NilValue;
   out[9] = R_NilValue;
   out[10] = R_NilValue;

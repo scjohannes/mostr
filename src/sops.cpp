@@ -94,7 +94,9 @@ struct CrossedThresholds {
       }
     }
     out.attr("crossed_profiles") = profiles;
-    out.attr("minimum_probability") = writable::doubles({minimum});
+    // Use cpp11::as_sexp() for scalar outputs to avoid Apple Clang (libc++)
+    // single-element braced r_vector(R_xlen_t) overload ambiguity.
+    out.attr("minimum_probability") = cpp11::as_sexp(minimum);
   }
 
   std::vector<bool> crossed;
@@ -773,7 +775,9 @@ bool delta_category_probabilities(
     "jacobian"_nm = output_jacobian,
     "individual_probabilities"_nm = individual_probabilities,
     "status"_nm = status,
-    "value"_nm = writable::doubles({failure.value})
+    // Use cpp11::as_sexp() for scalar outputs to avoid Apple Clang (libc++)
+    // single-element braced r_vector(R_xlen_t) overload ambiguity.
+    "value"_nm = cpp11::as_sexp(failure.value)
   });
 }
 

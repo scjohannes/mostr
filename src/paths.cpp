@@ -359,7 +359,9 @@ inline void eval_cutpoints_direct(
   mostr::paths::evaluate(d, real_pointer(alpha), real_pointer(beta), out, eff_threads);
 
   writable::list result;
-  result.push_back(cpp11::named_arg("loglik") = writable::doubles({out.loglik}));
+  // Use cpp11::as_sexp() for scalar outputs to avoid Apple Clang (libc++)
+  // single-element braced r_vector(R_xlen_t) overload ambiguity.
+  result.push_back(cpp11::named_arg("loglik") = cpp11::as_sexp(out.loglik));
   result.push_back(cpp11::named_arg("stretch_loglik") = stretch_loglik);
   if (order >= 1) {
     result.push_back(cpp11::named_arg("score") = total_score);

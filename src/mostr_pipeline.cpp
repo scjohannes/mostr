@@ -257,9 +257,12 @@ list cpp_mostr_scores(
   }
 
   if (n_crossed > 0) {
+    // Use cpp11::as_sexp() for scalar outputs: single-element braced
+    // writable::integers({x}) can resolve to r_vector(R_xlen_t) on Apple Clang
+    // (libc++), allocating an uninitialized length-x vector.
     writable::list out(2);
     out[0] = scores;
-    out[1] = writable::integers({n_crossed});
+    out[1] = cpp11::as_sexp(n_crossed);
     out.names() = {"scores", "crossed_count"};
     return out;
   }
@@ -299,7 +302,7 @@ list cpp_mostr_scores(
 
   writable::list out(2);
   out[0] = scores;
-  out[1] = writable::integers({0});
+  out[1] = cpp11::as_sexp(0);
   out.names() = {"scores", "crossed_count"};
   return out;
 }
@@ -320,8 +323,11 @@ list cpp_mostr_invert_info(
   const int p = b.nrow();
   const int nv = k + p;
 
+  // Use cpp11::as_sexp() for scalar logicals: on Apple Clang (libc++),
+  // writable::logicals({TRUE/FALSE}) resolves to r_vector(R_xlen_t) and
+  // leaves the length-1 logical element uninitialized.
   writable::list fail_out(2);
-  fail_out[0] = writable::logicals({FALSE});
+  fail_out[0] = cpp11::as_sexp(false);
   fail_out[1] = R_NilValue;
   fail_out.names() = {"ok", "inv"};
 
@@ -477,7 +483,7 @@ list cpp_mostr_invert_info(
   }
 
   writable::list out(2);
-  out[0] = writable::logicals({TRUE});
+  out[0] = cpp11::as_sexp(true);
   out[1] = inv_mat;
   out.names() = {"ok", "inv"};
   return out;
@@ -501,7 +507,7 @@ list cpp_mostr_compress_rows(
   const double* w_ptr = has_weights ? REAL(SEXP(weights)) : nullptr;
 
   writable::list not_compressed(1);
-  not_compressed[0] = writable::logicals({FALSE});
+  not_compressed[0] = cpp11::as_sexp(false);
   not_compressed.names() = {"compressed"};
 
   if (n < 64) {
@@ -653,12 +659,14 @@ list cpp_mostr_compress_rows(
     }
   }
 
+  // Use cpp11::as_sexp() for scalar outputs to avoid Apple Clang (libc++)
+  // resolving single-element braced logicals/integers({x}) to r_vector(R_xlen_t).
   writable::list out(6);
-  out[0] = writable::logicals({TRUE});
+  out[0] = cpp11::as_sexp(true);
   out[1] = X_u;
   out[2] = y_u;
   out[3] = w_u;
-  out[4] = writable::integers({n_u});
+  out[4] = cpp11::as_sexp(n_u);
   out[5] = bucket_out;
   out.names() = {"compressed", "x", "y_idx", "weights", "n_unique", "row_bucket"};
   return out;

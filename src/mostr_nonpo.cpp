@@ -3775,31 +3775,57 @@ InnerResult solve_inner(
       slope *= sc;
     }
 
-    // Armijo backtracking line search.
+    // Armijo backtracking line search. Only allow a roundoff-scale flat
+    // tolerance once the expected directional decrease is itself at float64
+    // noise scale so curved-valley overshoots (which increase nll_pen and
+    // spike |grad|) are never accepted.
     double alpha_ls = 1.0;
     double nll_try = std::numeric_limits<double>::infinity();
     double ll_try = -std::numeric_limits<double>::infinity();
     bool accepted = false;
-    const double tol_flat = 1e-12 * (1.0 + std::fabs(res.nll_pen));
+    const double nll_scale_ls = 1.0 + std::fabs(res.nll_pen);
+    const double tol_flat = 1e-14 * nll_scale_ls;
     for (int ls = 0; ls < 28; ++ls) {
       for (int j = 0; j < P; ++j) {
-        theta_try[static_cast<size_t>(j)] = res.theta[static_cast<size_t>(j)] +
-                                            alpha_ls * step[static_cast<size_t>(j)];
+        const double dj = alpha_ls * step[static_cast<size_t>(j)];
+        if (j >= off_d && j < off_d + G && dj > -0.5) {
+          // Exact linear-spacing retraction for baseline log-spacings d_g:
+          // exp(d_g + log1p(alpha * step_g)) = exp(d_g) * (1 + alpha * step_g)
+          // matches the tangent derivative step_g at alpha = 0 while keeping
+          // linear-predictor/threshold-spacing relations (such as complete
+          // separation rays beta + exp(d_g) = const) exact at full step alpha = 1.
+          theta_try[static_cast<size_t>(j)] =
+              res.theta[static_cast<size_t>(j)] + std::log1p(dj);
+        } else {
+          theta_try[static_cast<size_t>(j)] =
+              res.theta[static_cast<size_t>(j)] + dj;
+        }
       }
       nll_try = eval_nll_only(mod, w, theta_try.data(), sp, n_threads, ll_try);
       if (std::isfinite(nll_try) &&
           (nll_try <= res.nll_pen + 1e-4 * alpha_ls * slope ||
-           nll_try <= res.nll_pen + tol_flat)) {
+           (-alpha_ls * slope <= tol_flat && nll_try <= res.nll_pen + tol_flat))) {
         accepted = true;
         break;
       }
       alpha_ls *= 0.5;
     }
 
+    const double flat_ginf_tol = std::max(100.0 * gtol, 1e-7);
     if (!accepted) {
-      if (ginf <= 100.0 * gtol) {
+      if (ginf <= flat_ginf_tol) {
         res.converged = true;
       }
+      break;
+    }
+    // On a curved complete-separation asymptote (e.g. beta + exp(d) = const),
+    // the objective reaches the float64 noise floor while straight tangent
+    // steps still require heavy backtracking (alpha_ls < 0.25) and would bump
+    // theta off the valley, inflating |grad|. Stop cleanly at the on-valley
+    // iterate instead of oscillating until maxit.
+    if (ginf <= flat_ginf_tol && alpha_ls < 0.25 &&
+        res.nll_pen - nll_try <= 1e-13 * nll_scale_ls) {
+      res.converged = true;
       break;
     }
 
