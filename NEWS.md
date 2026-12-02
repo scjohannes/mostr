@@ -1,3 +1,19 @@
+# mostr 0.3.0
+
+* Added built-in standalone proportional-odds engine `engine = "mostr"` (now the
+  default in `mostm()`) with compiled C++20/OpenMP fitting, `s()` penalized
+  splines, and non-crossing partial proportional odds (`non_po = ~ ...`) with
+  automatic REML smoothing selection and derived baseline cumulative-logit
+  intercepts.
+* Added Bayesian engine `engine = "bmostr"` backed by `stanli`, with
+  hierarchical random effects, `posterior` / `bayesplot` integration, and
+  forward-simulated `posterior_predict()`.
+* Added intermittent missingness, interval-censored states (`Ocens(lo, hi)`),
+  irregular visit schedules, and unknown starting states (`start_states`,
+  `start_formula`) for `engine = "mostr"` and `engine = "bmostr"`.
+* Accelerated SOPs, MVN draw simulation, and draw reduction via compiled C++
+  factorized paths.
+
 # mostr 0.2.1
 
 ## Breaking changes
