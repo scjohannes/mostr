@@ -1513,7 +1513,7 @@ avg_sops_point_factorized <- function(
   p0_weights <- markov_resolve_mixed_p0_weights(
     model = model,
     mix_spec = mix_spec,
-    theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+    theta_draws = matrix(as.double(mostr_model_internal_coef(model_fast)), ncol = 1L),
     n_threads = 1L
   )
 
@@ -1565,7 +1565,7 @@ avg_sops_point_factorized <- function(
     }
     res <- run_sop_nonpo_batch(
       plan = plan_npo,
-      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      theta_draws = matrix(as.double(mostr_model_internal_coef(model_fast)), ncol = 1L),
       output_mode = 0L,
       n_groups = G,
       row_group = row_group,
@@ -1731,7 +1731,7 @@ avg_time_benefit_point_factorized <- function(
   p0_weights <- markov_resolve_mixed_p0_weights(
     model = model,
     mix_spec = mix_spec,
-    theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+    theta_draws = matrix(as.double(mostr_model_internal_coef(model_fast)), ncol = 1L),
     n_threads = 1L
   )
 
@@ -1778,7 +1778,7 @@ avg_time_benefit_point_factorized <- function(
     }
     res <- run_sop_nonpo_batch(
       plan = plan_npo,
-      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      theta_draws = matrix(as.double(mostr_model_internal_coef(model_fast)), ncol = 1L),
       output_mode = 2L,
       n_groups = n_by,
       row_group = by_setup$u_to_by,

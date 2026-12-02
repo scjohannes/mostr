@@ -88,9 +88,13 @@ or \code{"fitted.ind"} for individual state probabilities (\verb{n x K} matrix).
 }
 \value{
 \itemize{
-\item \code{coef()}: named numeric vector of posterior medians (or means) of all
-location, threshold log-spacing, and \code{non_po} parameters.
-\item \code{vcov()}: posterior covariance matrix of the model parameters.
+\item \code{coef()}: named numeric vector of posterior medians (or means) of the
+derived baseline cumulative-logit intercepts (\code{"Intercept"} for 2 states
+or \code{"y>=<state>"} for 3 or more states, evaluated at zero \code{non_po}
+predictors), location slopes (including any \code{s()} smooth basis
+coefficients), and \code{non_po} log-spacing shift coefficients.
+\item \code{vcov()}: exact draw-by-draw posterior covariance matrix on the same
+parameter scale as \code{coef()}.
 \item \code{nobs()}: number of fitted transition rows.
 \item \code{terms()}, \code{formula()}: model terms and formula.
 \item \code{predict()}: matrix of posterior-summary linear predictors (\code{"lp"}) or

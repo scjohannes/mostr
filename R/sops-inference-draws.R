@@ -8,6 +8,31 @@ generate_sop_coefficient_draws <- function(model, n_draws, vcov) {
     )
   }
 
+  if (mostr_is_nonpo_fit(model)) {
+    # Sample on the internal unconstrained `(alpha_mid, beta, log_gap_1..G, gamma)`
+    # scale so thresholds can never cross even under wide covariances. A custom
+    # public-scale `vcov` is mapped via the exact inverse Jacobian `J^{-1} V J^{-T}`.
+    theta_int <- mostr_nonpo_internal_coef(model)
+    Sigma_int <- if (!is.null(vcov)) {
+      V_pub <- validate_coef_vcov(stats::coef(model), vcov, arg = "vcov")
+      mostr_nonpo_vcov_to_internal(
+        V_pub = V_pub,
+        theta_int = theta_int,
+        spec = model$nonpo_spec,
+        ylevels = model$yunique
+      )
+    } else {
+      validate_coef_vcov(
+        theta_int,
+        mostr_nonpo_internal_vcov(model),
+        arg = "model vcov"
+      )
+    }
+    draws <- mvtnorm::rmvnorm(n_draws, mean = theta_int, sigma = Sigma_int)
+    colnames(draws) <- names(theta_int)
+    return(draws)
+  }
+
   beta_hat <- get_coef(model)
   Sigma <- if (!is.null(vcov)) {
     validate_coef_vcov(beta_hat, vcov, arg = "vcov")

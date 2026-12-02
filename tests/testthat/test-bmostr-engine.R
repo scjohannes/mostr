@@ -332,8 +332,23 @@ test_that("bmostr fits PO + s(time) + non_po = ~tx with S3 methods, SOPs, and C+
   expect_s3_class(fit, "bmostr_fit")
   expect_equal(nrow(fit$draws_theta), 400L)
   expect_equal(ncol(fit$draws_theta), length(coef(fit)))
+  expected_pub_names <- c(
+    paste0("y>=", as.character(fit$yunique[-1L])),
+    fit$nonpo_spec$loc_names,
+    fit$nonpo_spec$gamma_names
+  )
+  expect_identical(names(coef(fit)), expected_pub_names)
+  expect_identical(names(coef(fit, summary = "mean")), expected_pub_names)
+  expect_false(any(grepl("log_gap_|alpha_mid|^delta\\[", names(coef(fit)))))
   expect_true(is.matrix(vcov(fit)))
   expect_equal(dim(vcov(fit)), c(length(coef(fit)), length(coef(fit))))
+  expect_identical(rownames(vcov(fit)), expected_pub_names)
+  expect_identical(colnames(vcov(fit)), expected_pub_names)
+  # Exact draw-by-draw parity with bmostr_derived_thresholds() (< 1e-14)
+  pub_dr <- mostr:::bmostr_public_draws_theta(fit)
+  expect_equal(coef(fit, summary = "median"), apply(pub_dr, 2L, stats::median), tolerance = 1e-14)
+  expect_equal(coef(fit, summary = "mean"), colMeans(pub_dr), tolerance = 1e-14)
+  expect_equal(vcov(fit), stats::cov(pub_dr), tolerance = 1e-14)
   expect_equal(nobs(fit), nrow(md))
   expect_s3_class(terms(fit), "terms")
   expect_s3_class(formula(fit), "formula")
@@ -346,10 +361,16 @@ test_that("bmostr fits PO + s(time) + non_po = ~tx with S3 methods, SOPs, and C+
   expect_equal(ncol(pr), length(fit$yunique))
   expect_equal(unname(rowSums(pr)), rep(1, nrow(md)), tolerance = 1e-12)
 
-  expect_output(print(fit), "bmostr")
+  pr_out <- paste(utils::capture.output(print(fit)), collapse = "\n")
+  expect_match(pr_out, "bmostr")
+  expect_match(pr_out, "y>=2")
+  expect_false(grepl("log_gap_|alpha_mid|delta\\[", pr_out))
   sm <- summary(fit)
   expect_s3_class(sm, "summary.bmostr_fit")
-  expect_output(print(sm), "credible intervals")
+  expect_identical(rownames(sm$coefficients), expected_pub_names)
+  sm_out <- paste(utils::capture.output(print(sm)), collapse = "\n")
+  expect_match(sm_out, "credible intervals")
+  expect_false(grepl("log_gap_|alpha_mid|delta\\[", sm_out))
 
   # Downstream SOPs, state_time, comparisons, inferences, get_draws
   s_ind <- sops(fit, newdata = md[md$time == 1, ][1:4, ], times = 1:6, n_draws = 30L, seed = 1L, return_draws = TRUE)

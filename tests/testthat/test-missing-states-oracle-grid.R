@@ -693,13 +693,18 @@ test_that("Cell 5: s(time) + non_po + Ocens + start_states matches brute-force p
   expect_true(markov_is_path_fit(fit))
   expect_true(all(is.finite(stats::coef(fit))))
   expect_true(all(diag(stats::vcov(fit)) > 0))
+  expect_true(all(c("y>=2", "y>=3") %in% names(stats::coef(fit))))
+  expect_false(any(grepl("log_gap_|alpha_mid|^delta\\[", names(stats::coef(fit)))))
+  expect_identical(rownames(stats::vcov(fit)), names(stats::coef(fit)))
+  expect_identical(rownames(summary(fit)$coefficients), names(stats::coef(fit)))
 
   # Plain-R brute-force `expand.grid()` oracle for penalized NLL at fitted sp
   si <- markov_start_states_info(fit)
   spec <- fit$nonpo_spec
   sp_hat <- as.double(fit$sp)
   # Assemble exact penalty matrix S_lam = sum_l sp_l * S_l from spec$S_list
-  n_par <- length(stats::coef(fit))
+  # (spec$S_list indexes internal unconstrained `fit$theta_internal`)
+  n_par <- length(fit$theta_internal)
   S_lam <- matrix(0, nrow = n_par, ncol = n_par)
   for (l in seq_along(spec$S_list)) {
     pb <- spec$S_list[[l]]
@@ -732,8 +737,8 @@ test_that("Cell 5: s(time) + non_po + Ocens + start_states matches brute-force p
     }, numeric(1)))
   }
 
-  # 1. Exact logLik match at fitted theta
-  theta_fit <- unname(stats::coef(fit))
+  # 1. Exact logLik match at fitted internal theta
+  theta_fit <- unname(fit$theta_internal)
   expect_equal(as.numeric(stats::logLik(fit)), ll_brute(theta_fit), tolerance = 1e-10)
 
   # 2. Penalized NLL gradient must be ~0 at theta_fit (proving exact optimality!)

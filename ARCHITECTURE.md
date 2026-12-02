@@ -314,10 +314,22 @@ flowchart TD
   ($I_G$, $\mathbf{1}_G$, cubic B-spline, or smoothest eigenfunctions) with
   normalized ridge + 1st-difference penalties, and calls `cpp_mostr_nonpo_fit()`
   (`src/mostr_nonpo.cpp`) for damped Newton + Laplace quasi-REML smoothing
-  selection and Wood (2016) unconditional covariance. Downstream SOPs, MVN, and
-  batched bootstrap/FWB dispatch through `compile_sop_nonpo_plan()`,
-  `cpp_run_sop_nonpo_batch()` (`src/sops_fast.cpp`), and
-  `cpp_mostr_nonpo_bootstrap_batch()` (`src/mostr_nonpo.cpp`), with exact
+  selection and Wood (2016) unconditional covariance. Internally, the fit
+  retains the unconstrained log-spacing parameterization
+  `theta_internal = [alpha_mid, beta, log_gap_1..G, gamma]` and its covariance
+  `var_internal` / `orig.var_internal` so compiled SOPs, bootstrap refits, and
+  MVN draws (`generate_sop_coefficient_draws()`) never cross thresholds (custom
+  public-scale `vcov` matrices passed to MVN are mapped via the exact inverse
+  Jacobian `J^{-1} V J^{-T}`). On the public surface (`coef()`, `vcov()`,
+  `get_vcov_robust()`, `print()`, `summary()`, and `bootstrap_coefs()`),
+  `mostr_nonpo_theta_to_public()` and `mostr_nonpo_vcov_to_public()` (`J V J^T`)
+  expose the derived baseline cumulative-logit intercepts (`"Intercept"` for
+  $K = 2$ or `"y>=<state>"` for $K \ge 3$) followed by location slopes and
+  `non_po` shifts, matching pure-PO `mostr_fit` verbatim (`set_coef()` accepts
+  both public strictly decreasing thresholds and internal vectors). Downstream
+  SOPs, MVN, and batched bootstrap/FWB dispatch through
+  `compile_sop_nonpo_plan()`, `cpp_run_sop_nonpo_batch()` (`src/sops_fast.cpp`),
+  and `cpp_mostr_nonpo_bootstrap_batch()` (`src/mostr_nonpo.cpp`), with exact
   `options(mostr.fast_path = FALSE)` pure-R parity. Analytical
   `method = "delta"` is refused for `engine = "mostr"`
   (`stop_delta_mostr_unsupported()`, class `mostr_delta_unsupported_engine`)
@@ -348,7 +360,12 @@ flowchart TD
   conditioned `by` subgroup REs at their fitted draws). `bmostr_compute_diagnostics()`
   also stores post-warmup per-chain NUTS sampler parameter matrices
   (`diagnostics$sampler_params`) and log-posterior (`diagnostics$lp`), and
-  `R/bmostr-bayesplot.R` provides `as.array()`, `as.matrix()`, delayed
+  `R/bmostr-bayesplot.R` provides `bmostr_public_draws_theta()` (transforming
+  internal unconstrained `draws_theta` draw-by-draw into public baseline
+  cumulative-logit intercepts `"Intercept"` / `"y>=<state>"`, location slopes,
+  and `non_po` shifts for exact `coef()`, `vcov()`, `print()`, and `summary()`,
+  while keeping `draws_theta` untouched for compiled C++ SOPs and
+  `posterior_predict()`), plus `as.array()`, `as.matrix()`, delayed
   `posterior::as_draws*()` methods, and delayed `bayesplot::nuts_params()` /
   `bayesplot::log_posterior()` methods (keeping both `posterior` and
   `bayesplot` in `Suggests`) for `bmostr_fit` (including derived baseline

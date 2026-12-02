@@ -44,6 +44,58 @@ bmostr_derived_thresholds <- function(draws_theta, yunique, p_loc, M, G, kmid) {
   alpha
 }
 
+# Transform internal unconstrained `draws_theta` `[alpha_mid, beta, delta, gamma]`
+# draw-by-draw into the public `[y>=2..y>=K, beta, gamma]` matrix (or
+# `["Intercept", beta]` for K = 2) for `coef()`, `vcov()`, `print()`, `summary()`.
+bmostr_public_draws_theta_mat <- function(draws_theta, yunique, p_loc, M, G, kmid) {
+  alpha <- bmostr_derived_thresholds(
+    draws_theta = draws_theta,
+    yunique = yunique,
+    p_loc = p_loc,
+    M = M,
+    G = G,
+    kmid = kmid
+  )
+  colnames(alpha) <- mostr_intercept_names(yunique)
+  p_npo <- max(0L, ncol(draws_theta) - 1L - p_loc - G)
+  blocks <- list(alpha)
+  if (p_loc > 0L) {
+    blocks[[length(blocks) + 1L]] <- draws_theta[, 1L + seq_len(p_loc), drop = FALSE]
+  }
+  if (p_npo > 0L) {
+    g_idx <- (1L + p_loc + G + 1L):ncol(draws_theta)
+    blocks[[length(blocks) + 1L]] <- draws_theta[, g_idx, drop = FALSE]
+  }
+  out <- do.call(cbind, blocks)
+  storage.mode(out) <- "double"
+  out
+}
+
+bmostr_public_draws_theta <- function(object) {
+  draws_theta <- object$draws_theta
+  if (!is.matrix(draws_theta) || nrow(draws_theta) == 0L || ncol(draws_theta) == 0L) {
+    mostr_abort("This `bmostr_fit` object does not contain posterior draws.")
+  }
+  M <- as.integer(object$non.slopes %||% (length(object$yunique) - 1L))
+  G <- max(0L, M - 1L)
+  kmid <- as.integer(object$kmid %||% object$interceptRef %||% max(1L, ceiling(M / 2)))
+  p_loc <- as.integer(
+    if (!is.null(object$nonpo_spec$p_loc)) {
+      object$nonpo_spec$p_loc
+    } else {
+      ncol(draws_theta) - 1L - G
+    }
+  )
+  bmostr_public_draws_theta_mat(
+    draws_theta = draws_theta,
+    yunique = object$yunique,
+    p_loc = p_loc,
+    M = M,
+    G = G,
+    kmid = kmid
+  )
+}
+
 # Format `draws_hyper` column names from internal `"<prefix>:<label>"` form to
 # clean bracketed names (`sds[s(time)]`, `sd_non_po[tx]`, `sd[center:(Intercept)]`).
 bmostr_format_hyper_names <- function(hyper_names) {

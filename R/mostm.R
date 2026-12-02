@@ -448,7 +448,14 @@
 #'
 #' When `formula` contains no `s()` and `non_po` is `NULL`, `engine = "mostr"`
 #' runs its standard unpenalized proportional-odds solver with zero extra
-#' overhead. See
+#' overhead. Across pure proportional-odds `"mostr"` fits, penalized / `non_po`
+#' `"mostr"` fits, and `"bmostr"` fits, `coef()`, `vcov()`, `print()`, and
+#' `summary()` all report the baseline cumulative-logit intercepts
+#' (`"Intercept"` for 2 states or `"y>=<state>"` for 3 or more states,
+#' evaluated at zero `non_po` predictors) followed by location slopes and any
+#' `non_po` log-spacing shifts, while fitting and MVN / posterior sampling
+#' operate internally on the unconstrained positive log-spacings so thresholds
+#' can never cross. See
 #' [the splines and non-proportional-odds article](https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html)
 #' for worked examples.
 #'

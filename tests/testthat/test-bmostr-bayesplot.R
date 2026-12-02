@@ -207,6 +207,46 @@ test_that("as.array() and as.matrix() on bmostr_fit preserve exact 3D chain orde
   expect_equal(dim(arr_bin)[1L:2L], c(4L, 2L))
   expect_true("Intercept[y>=2]" %in% dimnames(arr_bin)$parameters)
   expect_identical(max(abs(arr_bin[, , "Intercept[y>=2]"] - arr_bin[, , "alpha_mid"])), 0.0)
+
+  # Public coef(), vcov(), print(), and summary() expose exact derived baseline
+  # intercepts (y>=2..y>=K for K >= 3; "Intercept" for K = 2) with zero raw
+  # log_gap_ / alpha_mid / delta[ names, matching draw-by-draw calculations < 1e-14
+  derived_k4 <- mostr:::bmostr_derived_thresholds(
+    fit$draws_theta, fit$yunique, p_loc = 3L, M = 3L, G = 2L, kmid = 2L
+  )
+  colnames(derived_k4) <- c("y>=2", "y>=3", "y>=4")
+  expected_mat <- cbind(
+    derived_k4,
+    fit$draws_theta[, c("yprev2", "tx", "s(time).lin", "npo_tx_1", "npo_tx_2"), drop = FALSE]
+  )
+  cf_med <- stats::coef(fit, summary = "median")
+  cf_mn <- stats::coef(fit, summary = "mean")
+  V_bm <- stats::vcov(fit)
+  sm_bm <- summary(fit)
+  expect_identical(names(cf_med), colnames(expected_mat))
+  expect_identical(names(cf_mn), colnames(expected_mat))
+  expect_identical(rownames(V_bm), colnames(expected_mat))
+  expect_identical(colnames(V_bm), colnames(expected_mat))
+  expect_identical(rownames(sm_bm$coefficients), colnames(expected_mat))
+  expect_false(any(grepl("log_gap_|alpha_mid|^delta\\[", names(cf_med))))
+  expect_equal(cf_med, apply(expected_mat, 2L, stats::median), tolerance = 1e-14)
+  expect_equal(cf_mn, colMeans(expected_mat), tolerance = 1e-14)
+  expect_equal(V_bm, stats::cov(expected_mat), tolerance = 1e-14)
+  expect_equal(unname(sm_bm$coefficients[, "Median"]), unname(cf_med), tolerance = 1e-14)
+  expect_equal(unname(sm_bm$coefficients[, "Mean"]), unname(cf_mn), tolerance = 1e-14)
+  expect_equal(unname(sm_bm$coefficients[, "SD"]), unname(sqrt(diag(V_bm))), tolerance = 1e-14)
+  pr_bm <- paste(utils::capture.output(print(fit)), collapse = "\n")
+  sm_pr_bm <- paste(utils::capture.output(print(sm_bm)), collapse = "\n")
+  expect_match(pr_bm, "y>=2")
+  expect_match(sm_pr_bm, "y>=2")
+  expect_false(grepl("log_gap_|alpha_mid|delta\\[", pr_bm))
+  expect_false(grepl("log_gap_|alpha_mid|delta\\[", sm_pr_bm))
+
+  # Binary K = 2 public naming matches pure-PO mostr_fit ("Intercept")
+  cf_bin <- stats::coef(syn_bin$fit)
+  expect_identical(names(cf_bin), c("Intercept", "yprev2", "tx", "s(time).lin"))
+  expect_identical(rownames(stats::vcov(syn_bin$fit)), names(cf_bin))
+  expect_identical(rownames(summary(syn_bin$fit)$coefficients), names(cf_bin))
 })
 
 test_that("nuts_params and log_posterior schema and missing-diagnostics refusals work without bayesplot", {

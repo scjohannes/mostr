@@ -479,3 +479,206 @@ test_that("fast_path TRUE vs FALSE parity and workers = 1 vs 4 bit-exactness acr
   )
   expect_s3_class(plot_transitions(fit, times = 1:3), "ggplot")
 })
+
+test_that("mostr_fit (is_nonpo) exposes derived baseline intercepts, exact Jacobian vcov, and pure-PO parity", {
+  # 1. Analytic Jacobian J and inverse J^{-1} match central finite differences
+  #    (< 1e-9) across binary (K = 2) and multi-state (K = 3, 4, 5, 6) kmid values
+  cases <- list(
+    list(K = 2L, kmid = 1L, p_loc = 2L, p_npo = 0L),
+    list(K = 3L, kmid = 1L, p_loc = 2L, p_npo = 1L),
+    list(K = 4L, kmid = 2L, p_loc = 3L, p_npo = 2L),
+    list(K = 5L, kmid = 4L, p_loc = 1L, p_npo = 3L),
+    list(K = 6L, kmid = 3L, p_loc = 2L, p_npo = 4L)
+  )
+  eps <- 1e-6
+  max_rt_err <- 0
+  max_fd_err <- 0
+  max_inv_err <- 0
+  for (cs in cases) {
+    M <- cs$K - 1L
+    G <- cs$K - 2L
+    P <- 1L + cs$p_loc + G + cs$p_npo
+    spec <- list(
+      K = cs$K,
+      M = M,
+      G = G,
+      kmid = cs$kmid,
+      p_loc = cs$p_loc,
+      p_npo = cs$p_npo,
+      P_tot = P,
+      loc_names = if (cs$p_loc > 0L) paste0("x", seq_len(cs$p_loc)) else character(0),
+      gamma_names = if (cs$p_npo > 0L) paste0("non_po:z:g", seq_len(cs$p_npo)) else character(0)
+    )
+    ylevels <- as.character(seq_len(cs$K))
+    th_int <- seq(-0.4, 0.7, length.out = P)
+    th_pub <- mostr_nonpo_theta_to_public(th_int, spec, ylevels = ylevels)
+    expected_int_nms <- if (M == 1L) "Intercept" else paste0("y>=", ylevels[-1L])
+    expect_identical(
+      names(th_pub),
+      c(expected_int_nms, spec$loc_names, spec$gamma_names)
+    )
+    expect_false(any(grepl("log_gap_|alpha_mid|^delta\\[", names(th_pub))))
+    if (M > 1L) {
+      expect_true(all(diff(th_pub[seq_len(M)]) < 0))
+    }
+
+    # Round-trip public -> internal
+    th_back <- mostr_nonpo_public_to_theta(th_pub, spec, ylevels = ylevels)
+    max_rt_err <- max(max_rt_err, max(abs(unname(th_back) - th_int)))
+
+    # Exact Jacobian vs central finite differences
+    J <- mostr_nonpo_public_jacobian(th_int, spec, ylevels = ylevels)
+    J_inv <- mostr_nonpo_inv_jacobian(th_int, spec, ylevels = ylevels)
+    J_fd <- matrix(0.0, nrow = P, ncol = P)
+    for (j in seq_len(P)) {
+      step <- numeric(P)
+      step[j] <- eps
+      f_plus <- mostr_nonpo_theta_to_public(th_int + step, spec)
+      f_minus <- mostr_nonpo_theta_to_public(th_int - step, spec)
+      J_fd[, j] <- (f_plus - f_minus) / (2 * eps)
+    }
+    max_fd_err <- max(max_fd_err, max(abs(unname(J) - J_fd)))
+    max_inv_err <- max(
+      max_inv_err,
+      max(abs(unname(J %*% J_inv) - diag(P))),
+      max(abs(unname(J_inv %*% J) - diag(P)))
+    )
+  }
+  expect_lt(max_rt_err, 1e-13)
+  expect_lt(max_fd_err, 1e-9)
+  expect_lt(max_inv_err, 1e-13)
+
+  # Refuses crossed / non-decreasing public thresholds
+  spec3 <- list(K = 4L, M = 3L, G = 2L, kmid = 2L, p_loc = 1L, p_npo = 0L, P_tot = 4L,
+                loc_names = "tx", gamma_names = character(0))
+  expect_error(
+    mostr_nonpo_public_to_theta(c(1.0, 1.0, 0.2, 0.5), spec3, ylevels = as.character(1:4)),
+    class = "mostr_error"
+  )
+})
+
+test_that("mostr_fit (is_nonpo) derived intercepts match pure-PO fits, Jacobian vcov, set_coef, and K = 2", {
+  skip_on_cran() # The pass depends on the seed.
+
+  # 1. Pure-PO vs is_nonpo parity (K = 4) using unseparated covariates
+  md <- prepare_markov_data(
+    sim_markov("violet", n_patients = 80, times = 1:5, seed = 9101),
+    absorb = 4
+  )
+  fit_po <- mostm(
+    ordered(y) ~ time + tx,
+    data = md,
+    id_var = "id",
+    absorb = "4"
+  )
+  # Huge non_po_sp shrinks non_po shifts to 0 -> exact pure-PO limit
+  fit_npo_lim <- mostm(
+    ordered(y) ~ time + tx,
+    non_po = ~ tx,
+    non_po_sp = 1e12,
+    unconditional_vcov = FALSE,
+    data = md,
+    id_var = "id",
+    absorb = "4"
+  )
+  po_nms <- names(stats::coef(fit_po))
+  npo_nms <- names(stats::coef(fit_npo_lim))
+  expect_identical(npo_nms[seq_along(po_nms)], po_nms)
+  expect_false(any(grepl("log_gap_|alpha_mid|^delta\\[", npo_nms)))
+  expect_equal(stats::coef(fit_npo_lim)[po_nms], stats::coef(fit_po), tolerance = 1e-6)
+  expect_equal(
+    stats::vcov(fit_npo_lim)[po_nms, po_nms],
+    stats::vcov(fit_po),
+    tolerance = 1e-6
+  )
+  expect_equal(
+    sqrt(diag(stats::vcov(fit_npo_lim)))[po_nms],
+    sqrt(diag(stats::vcov(fit_po))),
+    tolerance = 1e-6
+  )
+  expect_identical(
+    rownames(summary(fit_npo_lim)$coefficients)[seq_along(po_nms)],
+    rownames(summary(fit_po)$coefficients)
+  )
+
+  # 2. Real s() + non_po fit: coef, vcov, get_vcov_robust, print, summary, set_coef, MVN
+  fit_mix <- mostm(
+    ordered(y) ~ yprev + s(time, k = 4) + tx,
+    non_po = ~ tx,
+    data = md,
+    id_var = "id",
+    absorb = "4"
+  )
+  cf_mix <- stats::coef(fit_mix)
+  V_mix <- stats::vcov(fit_mix)
+  sm_mix <- summary(fit_mix)
+  expect_identical(
+    names(cf_mix),
+    c("y>=2", "y>=3", "y>=4", fit_mix$nonpo_spec$loc_names, fit_mix$nonpo_spec$gamma_names)
+  )
+  expect_identical(rownames(V_mix), names(cf_mix))
+  expect_identical(colnames(V_mix), names(cf_mix))
+  expect_identical(get_vcov_robust(fit_mix), V_mix)
+  expect_identical(rownames(sm_mix$coefficients), names(cf_mix))
+  expect_false(any(grepl("log_gap_|alpha_mid|^delta\\[", names(cf_mix))))
+  pr_txt <- paste(utils::capture.output(print(fit_mix)), collapse = "\n")
+  sm_txt <- paste(utils::capture.output(print(sm_mix)), collapse = "\n")
+  expect_match(pr_txt, "y>=2")
+  expect_match(sm_txt, "y>=2")
+  expect_false(grepl("log_gap_|alpha_mid", pr_txt))
+  expect_false(grepl("log_gap_|alpha_mid", sm_txt))
+
+  # Exact Jacobian propagation: V_mix == J V_internal J^T
+  J_mix <- mostr:::mostr_nonpo_public_jacobian(
+    fit_mix$theta_internal,
+    fit_mix$nonpo_spec,
+    ylevels = fit_mix$yunique
+  )
+  V_expected <- J_mix %*% fit_mix$var_internal %*% t(J_mix)
+  V_expected <- 0.5 * (V_expected + t(V_expected))
+  expect_equal(unname(V_mix), unname(V_expected), tolerance = 1e-12)
+
+  # set_coef() handles both public derived intercepts and internal vectors cleanly
+  cf_shifted <- cf_mix
+  cf_shifted["y>=2"] <- cf_shifted["y>=2"] + 0.15
+  cf_shifted["tx"] <- cf_shifted["tx"] - 0.1
+  fit_sh <- set_coef(fit_mix, cf_shifted)
+  expect_equal(stats::coef(fit_sh), cf_shifted, tolerance = 1e-13)
+  expect_false(isTRUE(all.equal(
+    stats::predict(fit_sh, newdata = md[1:3, ], type = "lp"),
+    stats::predict(fit_mix, newdata = md[1:3, ], type = "lp")
+  )))
+  cf_crossed <- cf_mix
+  cf_crossed["y>=2"] <- cf_crossed["y>=3"] - 0.5
+  expect_error(set_coef(fit_mix, cf_crossed), class = "mostr_error")
+  fit_int_set <- set_coef(fit_mix, fit_mix$theta_internal)
+  expect_equal(stats::coef(fit_int_set), cf_mix, tolerance = 1e-13)
+
+  # MVN with default vcov = NULL matches explicit public vcov = vcov(fit)
+  s_avg <- avg_sops(fit_mix, variables = list(tx = c(0, 1)), times = 1:4)
+  inf_def <- inferences(s_avg, method = "mvn", n_draws = 15L, seed = 17L)
+  inf_pub <- inferences(s_avg, method = "mvn", vcov = V_mix, n_draws = 15L, seed = 17L)
+  expect_equal(inf_def$std.error, inf_pub$std.error, tolerance = 1e-11)
+  expect_equal(inf_def$conf.low, inf_pub$conf.low, tolerance = 1e-11)
+  expect_equal(inf_def$conf.high, inf_pub$conf.high, tolerance = 1e-11)
+
+  # 3. Binary outcome (K = 2): "Intercept" matches pure-PO mostr_fit verbatim
+  md_bin <- md
+  md_bin$y_bin <- ordered(ifelse(as.integer(md_bin$y) >= 3L, 2L, 1L), levels = c(1L, 2L))
+  fit_bin_po <- mostm(
+    y_bin ~ yprev + tx,
+    data = md_bin,
+    id_var = "id",
+    absorb = NULL
+  )
+  fit_bin_s <- mostm(
+    y_bin ~ yprev + s(time, k = 3) + tx,
+    data = md_bin,
+    id_var = "id",
+    absorb = NULL
+  )
+  expect_identical(names(stats::coef(fit_bin_po))[1L], "Intercept")
+  expect_identical(names(stats::coef(fit_bin_s))[1L], "Intercept")
+  expect_identical(rownames(stats::vcov(fit_bin_s)), names(stats::coef(fit_bin_s)))
+  expect_identical(rownames(summary(fit_bin_s)$coefficients)[1L], "Intercept")
+})

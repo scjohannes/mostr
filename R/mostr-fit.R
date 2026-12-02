@@ -661,7 +661,7 @@ mostm_fit_mostr <- function(
   ylevels <- rec$ylevels
   k <- length(ylevels) - 1L
   kmid <- rec$kmid
-  iname <- if (k == 1L) "Intercept" else paste0("y>=", as.character(ylevels[-1L]))
+  iname <- mostr_intercept_names(ylevels)
   coef_names <- c(iname, xname)
   yname <- all.vars(formula)[1L]
 
@@ -1146,6 +1146,7 @@ robcov_mostr <- function(
     )
     result <- fit
     result$var <- assembled$vcov
+    result$var_internal <- assembled$vcov_internal
     result$clusterInfo <- list(
       name = if (is.null(cluster)) NULL else "cluster",
       n = n_clusters %||% n_represented
@@ -1315,14 +1316,19 @@ robcov_mostr <- function(
 #'   methods).
 #'
 #' @return
-#' * `coef()`: named numeric vector of fitted parameters (threshold intercepts
-#'   and slopes for pure proportional-odds fits; anchor intercept, location
-#'   slopes, baseline log-spacings, and non-PO spacing coefficients when `s()`
-#'   or `non_po` is used).
-#' * `vcov()`: covariance matrix of the coefficients (patient-clustered robust
-#'   covariance when stored on the fit, including smoothing-parameter
-#'   uncertainty for REML penalized fits, otherwise the model-based inverse
-#'   information).
+#' * `coef()`: named numeric vector of fitted parameters: baseline
+#'   cumulative-logit intercepts (`"Intercept"` for 2 states or
+#'   `"y>=<state>"` for 3 or more states), location slopes (including any `s()`
+#'   smooth basis coefficients), and, when `non_po` is supplied, `non_po`
+#'   log-spacing shift coefficients.
+#' * `vcov()`: covariance matrix on the same parameter scale as `coef()`
+#'   (patient-clustered robust covariance when stored on the fit, including
+#'   smoothing-parameter uncertainty for REML penalized fits, otherwise the
+#'   model-based inverse information). When `s()` or `non_po` is used, the
+#'   covariance of the baseline intercepts is propagated from the internal
+#'   unconstrained log-spacing covariance by the exact Jacobian, while MVN
+#'   simulation in [inferences()] continues to sample on the unconstrained
+#'   log-spacing scale so thresholds never cross.
 #' * `logLik()`: an object of class `"logLik"` with attributes `df` and `nobs`.
 #' * `nobs()`: integer number of fitted rows.
 #' * `terms()`, `formula()`: the model `terms` or `formula`.

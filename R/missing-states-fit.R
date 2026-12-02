@@ -821,7 +821,7 @@ mostm_fit_mostr_nonpo_paths <- function(
   }
 
   n_threads <- mostr_resolve_threads(workers = NULL, use_option = TRUE)
-  theta_warm <- unname(as.double(stats::coef(start)))
+  theta_warm <- unname(as.double(mostr_nonpo_internal_coef(start)))
 
   run_nonpo_fit <- function(th_init) {
     cpp_mostr_nonpo_path_fit(
@@ -884,13 +884,20 @@ mostm_fit_mostr_nonpo_paths <- function(
     )
   }
 
-  coef_names <- names(stats::coef(start))
-  kof <- as.double(z$theta)
-  names(kof) <- coef_names
+  int_names <- mostr_nonpo_internal_names(spec, labels)
+  pub_names <- mostr_nonpo_public_names(spec, labels)
+  theta_int <- as.double(z$theta)
+  names(theta_int) <- int_names
+  kof <- mostr_nonpo_theta_to_public(theta_int, spec, ylevels = labels)
 
   edf_diag <- as.double(z$edf_diag)
-  if (length(edf_diag) == length(kof)) {
-    names(edf_diag) <- coef_names
+  if (length(edf_diag) == length(theta_int)) {
+    names(edf_diag) <- int_names
+  }
+  edf_diag_pub <- if (length(edf_diag) == length(theta_int)) {
+    mostr_nonpo_edf_to_public(edf_diag, spec, labels)
+  } else {
+    edf_diag
   }
   sp_final <- as.double(z$sp)
   term_summary <- mostr_build_smooth_summary_table(
@@ -903,11 +910,18 @@ mostm_fit_mostr_nonpo_paths <- function(
     sum(w_obs > 0) + sum(plan$instances$weight > 0)
   )
 
+  J_inv <- mostr_nonpo_inv_jacobian(theta_int, spec, ylevels = labels)
+  u_pub <- stats::setNames(
+    as.double(crossprod(J_inv, as.double(z$grad))),
+    pub_names
+  )
+
   fit$coefficients <- kof
+  fit$theta_internal <- theta_int
   fit$sp <- sp_final
   fit$phi <- as.double(z$phi)
   fit$smooth_summary <- term_summary
-  fit$effective.df.diagonal <- edf_diag
+  fit$effective.df.diagonal <- edf_diag_pub
   fit$loglik <- as.double(z$ll)
   fit$deviance <- c(
     intercepts = NA_real_,
@@ -917,20 +931,29 @@ mostm_fit_mostr_nonpo_paths <- function(
   fit$df <- as.double(sum(edf_diag))
   fit$iter <- as.integer(z$iter_inner)
   fit$iter_outer <- as.integer(z$iter_outer)
-  fit$u <- stats::setNames(as.double(z$grad), coef_names)
+  fit$u <- u_pub
 
   if (!coefficients_only) {
-    V_bayes <- z$V_bayes
-    if (is.matrix(V_bayes) && nrow(V_bayes) == length(kof)) {
-      dimnames(V_bayes) <- list(coef_names, coef_names)
+    V_bayes_int <- z$V_bayes
+    V_bayes_pub <- NULL
+    if (is.matrix(V_bayes_int) && nrow(V_bayes_int) == length(theta_int)) {
+      dimnames(V_bayes_int) <- list(int_names, int_names)
+      V_bayes_pub <- mostr_nonpo_vcov_to_public(
+        V_int = V_bayes_int,
+        theta_int = theta_int,
+        spec = spec,
+        ylevels = labels
+      )
     }
-    fit$var <- V_bayes
-    fit$orig.var <- V_bayes
+    fit$var <- V_bayes_pub
+    fit$orig.var <- V_bayes_pub
+    fit$var_internal <- V_bayes_int
+    fit$orig.var_internal <- V_bayes_int
     fit$nonpo_fit_info <- list(
       H_nll = z$H_nll,
       H_pen = z$H_pen,
       J_cluster = z$J_cluster,
-      V_bayes = V_bayes,
+      V_bayes = V_bayes_int,
       V_rob = z$V_rob,
       V_hyb = z$V_hyb,
       V_uncond_add = z$V_uncond_add,
@@ -947,7 +970,7 @@ mostm_fit_mostr_nonpo_paths <- function(
       reml_tol = as.double(reml_tol)
     )
     fit$linear.predictors <- if (isTRUE(linear.predictors) && n_obs > 0L) {
-      eta_mat <- mostr_nonpo_eval_eta(spec, X_loc_obs, Z_npo_obs, kof)
+      eta_mat <- mostr_nonpo_eval_eta(spec, X_loc_obs, Z_npo_obs, theta_int)
       lp_val <- as.vector(eta_mat[, kmid])
       names(lp_val) <- rownames(fit_data)
       if (M > 1L) attr(lp_val, "intercepts") <- kmid
@@ -1028,6 +1051,7 @@ robcov_mostr_paths <- function(
     )
     result <- fit
     result$var <- assembled$vcov
+    result$var_internal <- assembled$vcov_internal
     result$clusterInfo <- list(name = "cluster", n = n_clusters)
     attr(result, "markov_robust_covariance") <- list(
       implementation = "mostr::robcov_mostr",

@@ -72,14 +72,19 @@ per fitted state.
 }
 \value{
 \itemize{
-\item \code{coef()}: named numeric vector of fitted parameters (threshold intercepts
-and slopes for pure proportional-odds fits; anchor intercept, location
-slopes, baseline log-spacings, and non-PO spacing coefficients when \code{s()}
-or \code{non_po} is used).
-\item \code{vcov()}: covariance matrix of the coefficients (patient-clustered robust
-covariance when stored on the fit, including smoothing-parameter
-uncertainty for REML penalized fits, otherwise the model-based inverse
-information).
+\item \code{coef()}: named numeric vector of fitted parameters: baseline
+cumulative-logit intercepts (\code{"Intercept"} for 2 states or
+\code{"y>=<state>"} for 3 or more states), location slopes (including any \code{s()}
+smooth basis coefficients), and, when \code{non_po} is supplied, \code{non_po}
+log-spacing shift coefficients.
+\item \code{vcov()}: covariance matrix on the same parameter scale as \code{coef()}
+(patient-clustered robust covariance when stored on the fit, including
+smoothing-parameter uncertainty for REML penalized fits, otherwise the
+model-based inverse information). When \code{s()} or \code{non_po} is used, the
+covariance of the baseline intercepts is propagated from the internal
+unconstrained log-spacing covariance by the exact Jacobian, while MVN
+simulation in \code{\link[=inferences]{inferences()}} continues to sample on the unconstrained
+log-spacing scale so thresholds never cross.
 \item \code{logLik()}: an object of class \code{"logLik"} with attributes \code{df} and \code{nobs}.
 \item \code{nobs()}: integer number of fitted rows.
 \item \code{terms()}, \code{formula()}: the model \code{terms} or \code{formula}.

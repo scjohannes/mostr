@@ -22,6 +22,355 @@ mostr_is_nonpo_fit <- function(model) {
   inherits(model, "mostr_fit") && isTRUE(model$is_nonpo)
 }
 
+# Canonical cumulative-logit intercept names matching pure-PO `mostr_fit` / `orm`:
+# `"Intercept"` for binary outcomes (K = 2, M = 1) and `"y>=<label>"` for K >= 3.
+mostr_intercept_names <- function(ylevels) {
+  labs <- as_state_labels(ylevels)
+  M <- length(labs) - 1L
+  if (M == 1L) "Intercept" else paste0("y>=", labs[-1L])
+}
+
+mostr_nonpo_public_names <- function(spec, ylevels) {
+  c(mostr_intercept_names(ylevels), spec$loc_names, spec$gamma_names)
+}
+
+mostr_nonpo_internal_names <- function(spec, ylevels) {
+  labs <- as_state_labels(ylevels)
+  anchor_name <- if (spec$M == 1L) {
+    "Intercept"
+  } else {
+    paste0("y>=", labs[spec$kmid + 1L])
+  }
+  delta_names <- if (spec$G > 0L) paste0("log_gap_", seq_len(spec$G)) else character(0)
+  c(anchor_name, spec$loc_names, delta_names, spec$gamma_names)
+}
+
+# Transform internal unconstrained `theta = [alpha_mid, beta, delta_1..G, gamma]`
+# to public `[y>=2..y>=K, beta, gamma]` (or `["Intercept", beta]` for K = 2).
+# Accepts either a length-P_tot numeric vector or a [P_tot x D] matrix.
+mostr_nonpo_theta_to_public <- function(theta, spec, ylevels = NULL) {
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  kmid <- spec$kmid
+  P <- spec$P_tot
+
+  if (is.matrix(theta)) {
+    D <- ncol(theta)
+    out <- matrix(0.0, nrow = P, ncol = D)
+    out[kmid, ] <- as.double(theta[1L, ])
+    if (G > 0L) {
+      gaps <- exp(theta[1L + p_loc + seq_len(G), , drop = FALSE])
+      if (kmid > 1L) {
+        for (m in seq(kmid - 1L, 1L, by = -1L)) {
+          out[m, ] <- out[m + 1L, ] + gaps[m, ]
+        }
+      }
+      if (kmid < M) {
+        for (m in seq(kmid + 1L, M, by = 1L)) {
+          out[m, ] <- out[m - 1L, ] - gaps[m - 1L, ]
+        }
+      }
+    }
+    if (p_loc > 0L) {
+      out[M + seq_len(p_loc), ] <- theta[1L + seq_len(p_loc), , drop = FALSE]
+    }
+    if (p_npo > 0L) {
+      out[(M + p_loc + 1L):P, ] <- theta[(1L + p_loc + G + 1L):P, , drop = FALSE]
+    }
+    if (!is.null(ylevels)) {
+      rownames(out) <- mostr_nonpo_public_names(spec, ylevels)
+    }
+    colnames(out) <- colnames(theta)
+    return(out)
+  }
+
+  th <- as.double(theta)
+  alpha <- numeric(M)
+  alpha[kmid] <- th[1L]
+  if (G > 0L) {
+    gaps <- exp(th[1L + p_loc + seq_len(G)])
+    if (kmid > 1L) {
+      for (m in seq(kmid - 1L, 1L, by = -1L)) {
+        alpha[m] <- alpha[m + 1L] + gaps[m]
+      }
+    }
+    if (kmid < M) {
+      for (m in seq(kmid + 1L, M, by = 1L)) {
+        alpha[m] <- alpha[m - 1L] - gaps[m - 1L]
+      }
+    }
+  }
+  beta <- if (p_loc > 0L) th[1L + seq_len(p_loc)] else numeric(0)
+  gamma <- if (p_npo > 0L) th[(1L + p_loc + G + 1L):P] else numeric(0)
+  out <- c(alpha, beta, gamma)
+  if (!is.null(ylevels)) {
+    names(out) <- mostr_nonpo_public_names(spec, ylevels)
+  }
+  out
+}
+
+# Inverse map: public `[y>=2..y>=K, beta, gamma]` -> internal unconstrained
+# `[alpha_mid, beta, delta_1..G, gamma]`. Refuses non-decreasing thresholds.
+mostr_nonpo_public_to_theta <- function(theta_pub, spec, ylevels = NULL) {
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  kmid <- spec$kmid
+  P <- spec$P_tot
+
+  th <- as.double(theta_pub)
+  if (length(th) != P) {
+    mostr_abort(
+      "Length of coefficients (",
+      length(th),
+      ") does not match number of model parameters (",
+      P,
+      ")."
+    )
+  }
+  alpha <- th[seq_len(M)]
+  delta <- if (G > 0L) {
+    gaps <- alpha[seq_len(G)] - alpha[seq_len(G) + 1L]
+    if (any(!is.finite(gaps)) || any(gaps <= 0)) {
+      mostr_abort(
+        "Cumulative-logit intercepts must be strictly decreasing ",
+        "(`y>=2 > y>=3 > ... > y>=K`) for non-PO / smooth `mostr_fit` models."
+      )
+    }
+    log(gaps)
+  } else {
+    numeric(0)
+  }
+  alpha_mid <- alpha[kmid]
+  beta <- if (p_loc > 0L) th[M + seq_len(p_loc)] else numeric(0)
+  gamma <- if (p_npo > 0L) th[(M + p_loc + 1L):P] else numeric(0)
+  out <- c(alpha_mid, beta, delta, gamma)
+  if (!is.null(ylevels)) {
+    names(out) <- mostr_nonpo_internal_names(spec, ylevels)
+  }
+  out
+}
+
+# Exact Jacobian J = d(theta_public) / d(theta_internal) [P_tot x P_tot].
+mostr_nonpo_public_jacobian <- function(theta_int, spec, ylevels = NULL) {
+  P <- spec$P_tot
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  kmid <- spec$kmid
+
+  J <- matrix(0.0, nrow = P, ncol = P)
+  J[seq_len(M), 1L] <- 1.0
+  if (G > 0L) {
+    gaps <- exp(as.double(theta_int[1L + p_loc + seq_len(G)]))
+    for (g in seq_len(G)) {
+      col_g <- 1L + p_loc + g
+      if (g < kmid) {
+        J[seq_len(g), col_g] <- gaps[g]
+      } else {
+        J[(g + 1L):M, col_g] <- -gaps[g]
+      }
+    }
+  }
+  if (p_loc > 0L) {
+    idx_loc <- seq_len(p_loc)
+    J[cbind(M + idx_loc, 1L + idx_loc)] <- 1.0
+  }
+  if (p_npo > 0L) {
+    idx_npo <- seq_len(p_npo)
+    J[cbind(M + p_loc + idx_npo, 1L + p_loc + G + idx_npo)] <- 1.0
+  }
+  if (!is.null(ylevels)) {
+    dimnames(J) <- list(
+      mostr_nonpo_public_names(spec, ylevels),
+      mostr_nonpo_internal_names(spec, ylevels)
+    )
+  }
+  J
+}
+
+# Exact inverse Jacobian J^{-1} = d(theta_internal) / d(theta_public) [P_tot x P_tot].
+mostr_nonpo_inv_jacobian <- function(theta_int, spec, ylevels = NULL) {
+  P <- spec$P_tot
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  kmid <- spec$kmid
+
+  J_inv <- matrix(0.0, nrow = P, ncol = P)
+  J_inv[1L, kmid] <- 1.0
+  if (p_loc > 0L) {
+    idx_loc <- seq_len(p_loc)
+    J_inv[cbind(1L + idx_loc, M + idx_loc)] <- 1.0
+  }
+  if (G > 0L) {
+    inv_gaps <- exp(-as.double(theta_int[1L + p_loc + seq_len(G)]))
+    for (g in seq_len(G)) {
+      row_g <- 1L + p_loc + g
+      J_inv[row_g, g] <- inv_gaps[g]
+      J_inv[row_g, g + 1L] <- -inv_gaps[g]
+    }
+  }
+  if (p_npo > 0L) {
+    idx_npo <- seq_len(p_npo)
+    J_inv[cbind(1L + p_loc + G + idx_npo, M + p_loc + idx_npo)] <- 1.0
+  }
+  if (!is.null(ylevels)) {
+    dimnames(J_inv) <- list(
+      mostr_nonpo_internal_names(spec, ylevels),
+      mostr_nonpo_public_names(spec, ylevels)
+    )
+  }
+  J_inv
+}
+
+# Symmetrize and clip tiny negative round-off eigenvalues on a PSD covariance.
+mostr_clip_psd_vcov <- function(V) {
+  V <- 0.5 * (V + t(V))
+  eig_v <- eigen(V, symmetric = TRUE)
+  if (min(eig_v$values) < 0) {
+    V <- eig_v$vectors %*% (pmax(eig_v$values, 0) * t(eig_v$vectors))
+    V <- 0.5 * (V + t(V))
+  }
+  V
+}
+
+mostr_nonpo_vcov_to_public <- function(V_int, theta_int, spec, ylevels = NULL) {
+  J <- mostr_nonpo_public_jacobian(theta_int, spec, ylevels = ylevels)
+  V_pub <- mostr_clip_psd_vcov(J %*% V_int %*% t(J))
+  if (!is.null(ylevels)) {
+    pub_names <- mostr_nonpo_public_names(spec, ylevels)
+    dimnames(V_pub) <- list(pub_names, pub_names)
+  }
+  V_pub
+}
+
+mostr_nonpo_vcov_to_internal <- function(V_pub, theta_int, spec, ylevels = NULL) {
+  J_inv <- mostr_nonpo_inv_jacobian(theta_int, spec, ylevels = ylevels)
+  V_int <- mostr_clip_psd_vcov(J_inv %*% V_pub %*% t(J_inv))
+  if (!is.null(ylevels)) {
+    int_names <- mostr_nonpo_internal_names(spec, ylevels)
+    dimnames(V_int) <- list(int_names, int_names)
+  }
+  V_int
+}
+
+mostr_nonpo_internal_coef <- function(model) {
+  if (!is.null(model$theta_internal)) {
+    return(model$theta_internal)
+  }
+  mostr_nonpo_public_to_theta(
+    stats::coef(model),
+    spec = model$nonpo_spec,
+    ylevels = model$yunique
+  )
+}
+
+mostr_model_internal_coef <- function(model) {
+  if (mostr_is_nonpo_fit(model)) {
+    return(mostr_nonpo_internal_coef(model))
+  }
+  if (inherits(model, "bmostr_fit")) {
+    return(apply(model$draws_theta, 2L, stats::median))
+  }
+  get_coef(model)
+}
+
+mostr_nonpo_internal_vcov <- function(model) {
+  if (mostr_stored_covariance_valid(model) && !is.null(model$var_internal)) {
+    return(model$var_internal)
+  }
+  V_pub <- get_vcov_robust(model)
+  mostr_nonpo_vcov_to_internal(
+    V_pub = V_pub,
+    theta_int = mostr_nonpo_internal_coef(model),
+    spec = model$nonpo_spec,
+    ylevels = model$yunique
+  )
+}
+
+# Resolve a user- or internal-supplied parameter vector to internal unconstrained
+# `[alpha_mid, beta, delta_1..G, gamma]` layout for a non-PO `mostr_fit` or
+# `bmostr_fit`.
+mostr_nonpo_resolve_theta_internal <- function(theta, object) {
+  spec <- object$nonpo_spec
+  ylevels <- object$yunique
+  int_names <- mostr_nonpo_internal_names(spec, ylevels)
+  pub_names <- mostr_nonpo_public_names(spec, ylevels)
+  if (length(theta) != spec$P_tot) {
+    mostr_abort(
+      "Length of new_coefs (",
+      length(theta),
+      ") does not match number of model coefficients (",
+      spec$P_tot,
+      ")"
+    )
+  }
+  nms <- names(theta)
+  if (spec$G == 0L) {
+    if (!is.null(nms) && !identical(nms, pub_names)) {
+      if (setequal(nms, pub_names)) {
+        theta <- theta[pub_names]
+      } else {
+        mostr_abort(
+          "Coefficient names do not match the model. Expected: ",
+          paste(pub_names, collapse = ", "),
+          "."
+        )
+      }
+    }
+    out <- as.double(theta)
+    names(out) <- int_names
+    return(out)
+  }
+  if (!is.null(nms)) {
+    if (identical(nms, int_names)) {
+      out <- as.double(theta)
+      names(out) <- int_names
+      return(out)
+    }
+    if (identical(nms, pub_names)) {
+      return(mostr_nonpo_public_to_theta(theta, spec, ylevels = ylevels))
+    }
+    if (setequal(nms, pub_names)) {
+      return(mostr_nonpo_public_to_theta(theta[pub_names], spec, ylevels = ylevels))
+    }
+    if (setequal(nms, int_names)) {
+      out <- as.double(theta[int_names])
+      names(out) <- int_names
+      return(out)
+    }
+    mostr_abort(
+      "Coefficient names do not match the model. Expected: ",
+      paste(pub_names, collapse = ", "),
+      "."
+    )
+  }
+  # Unnamed vectors follow the public `coef(model)` ordering.
+  mostr_nonpo_public_to_theta(theta, spec, ylevels = ylevels)
+}
+
+mostr_nonpo_edf_to_public <- function(edf_int, spec, ylevels) {
+  M <- spec$M
+  G <- spec$G
+  p_loc <- spec$p_loc
+  p_npo <- spec$p_npo
+  P <- spec$P_tot
+  edf_beta <- if (p_loc > 0L) edf_int[1L + seq_len(p_loc)] else numeric(0)
+  edf_gamma <- if (p_npo > 0L) edf_int[(1L + p_loc + G + 1L):P] else numeric(0)
+  # Intercepts (`alpha_mid` and `delta_1..G`) are never penalized, so each of
+  # the M derived baseline thresholds carries 1 effective degree of freedom.
+  stats::setNames(
+    c(rep(1.0, M), edf_beta, edf_gamma),
+    mostr_nonpo_public_names(spec, ylevels)
+  )
+}
+
 # =============================================================================
 # Formula AST Detection & Validation for `s()` and `non_po`
 # =============================================================================
@@ -1406,7 +1755,19 @@ mostr_nonpo_eval_eta <- function(spec, X_loc, Z_npo, theta) {
 
 mostr_nonpo_predict_eta <- function(object, newdata = NULL, theta = NULL) {
   spec <- object$nonpo_spec
-  theta <- theta %||% stats::coef(object)
+  if (is.null(theta)) {
+    theta_int <- if (inherits(object, "bmostr_fit")) {
+      th_pub <- stats::coef(object, summary = "median")
+      tryCatch(
+        mostr_nonpo_public_to_theta(th_pub, spec, ylevels = object$yunique),
+        error = function(e) apply(object$draws_theta, 2L, stats::median)
+      )
+    } else {
+      mostr_nonpo_internal_coef(object)
+    }
+  } else {
+    theta_int <- mostr_nonpo_resolve_theta_internal(theta, object)
+  }
   if (is.null(newdata)) {
     X_loc <- object$x
     Z_npo <- object$z_npo
@@ -1417,13 +1778,8 @@ mostr_nonpo_predict_eta <- function(object, newdata = NULL, theta = NULL) {
     Z_npo <- des$Z_npo
     rn <- rownames(newdata)
   }
-  eta <- mostr_nonpo_eval_eta(spec, X_loc, Z_npo, theta)
-  ylevels <- object$yunique
-  colnames(eta) <- if (spec$M == 1L) {
-    "Intercept"
-  } else {
-    paste0("y>=", as.character(ylevels[-1L]))
-  }
+  eta <- mostr_nonpo_eval_eta(spec, X_loc, Z_npo, theta_int)
+  colnames(eta) <- mostr_intercept_names(object$yunique)
   rownames(eta) <- rn
   eta
 }
@@ -1459,7 +1815,8 @@ mostr_nonpo_assemble_vcov <- function(
   J <- info$J_cluster
   P_mat <- info$H_pen - info$H_nll
   p <- nrow(V_b)
-  coef_names <- names(stats::coef(fit))
+  theta_int <- mostr_nonpo_internal_coef(fit)
+  int_names <- mostr_nonpo_internal_names(fit$nonpo_spec, fit$yunique)
 
   n_rep <- as.integer(n_represented %||% fit$nobs)
   n_cl <- if (!is.null(n_clusters)) as.integer(n_clusters) else info$n_clusters
@@ -1491,16 +1848,23 @@ mostr_nonpo_assemble_vcov <- function(
   if (isTRUE(unconditional_vcov) && !is.null(info$V_uncond_add) && nrow(info$V_uncond_add) == p) {
     V_hyb <- V_hyb + info$V_uncond_add
   }
-  V_hyb <- 0.5 * (V_hyb + t(V_hyb))
   # Clip tiny negative round-off eigenvalues (e.g. -1e-17 on strongly shrunk
   # smooth modes) so `mvtnorm::rmvnorm()` never warns about numerical PSD.
-  eig_v <- eigen(V_hyb, symmetric = TRUE)
-  if (min(eig_v$values) < 0) {
-    V_hyb <- eig_v$vectors %*% (pmax(eig_v$values, 0) * t(eig_v$vectors))
-    V_hyb <- 0.5 * (V_hyb + t(V_hyb))
-  }
-  dimnames(V_hyb) <- list(coef_names, coef_names)
-  list(vcov = V_hyb, adjustment_factor = adj, cadjust = isTRUE(cadjust), type = type)
+  V_hyb <- mostr_clip_psd_vcov(V_hyb)
+  dimnames(V_hyb) <- list(int_names, int_names)
+  V_pub <- mostr_nonpo_vcov_to_public(
+    V_int = V_hyb,
+    theta_int = theta_int,
+    spec = fit$nonpo_spec,
+    ylevels = fit$yunique
+  )
+  list(
+    vcov = V_pub,
+    vcov_internal = V_hyb,
+    adjustment_factor = adj,
+    cadjust = isTRUE(cadjust),
+    type = type
+  )
 }
 
 mostm_fit_mostr_nonpo <- function(
@@ -1684,17 +2048,26 @@ mostm_fit_mostr_nonpo <- function(
     }
   }
 
-  # Parameter names.
-  anchor_name <- if (M == 1L) "Intercept" else paste0("y>=", as.character(ylevels[kmid + 1L]))
-  delta_names <- if (G > 0L) paste0("log_gap_", seq_len(G)) else character(0)
-  coef_names <- c(anchor_name, design$loc_names, delta_names, design$gamma_names)
+  # Parameter names: internal unconstrained `(alpha_mid, beta, log_gap_1..G, gamma)`
+  # for C++ solver/MVN, and public `(y>=2..y>=K, beta, gamma)` for coef/vcov/summary.
+  int_names <- mostr_nonpo_internal_names(design, ylevels)
+  pub_names <- mostr_nonpo_public_names(design, ylevels)
 
   init_vec <- initial_override %||%
     initial %||%
     (if (coefficients_only) markov_refit_initial_override() else NULL)
   if (!is.null(init_vec)) {
-    init_vec <- as.double(init_vec)
-    if (length(init_vec) != design$P_tot || any(!is.finite(init_vec))) {
+    if (length(init_vec) == design$P_tot && all(is.finite(init_vec))) {
+      init_nms <- names(init_vec)
+      if (design$G > 0L && !is.null(init_nms) && identical(init_nms, pub_names)) {
+        init_vec <- tryCatch(
+          as.double(mostr_nonpo_public_to_theta(init_vec, design, ylevels = ylevels)),
+          error = function(e) double()
+        )
+      } else {
+        init_vec <- as.double(init_vec)
+      }
+    } else {
       init_vec <- double()
     }
   } else {
@@ -1740,18 +2113,25 @@ mostm_fit_mostr_nonpo <- function(
     )
   }
 
-  kof <- as.double(z$theta)
-  names(kof) <- coef_names
+  theta_int <- as.double(z$theta)
+  names(theta_int) <- int_names
 
   # Store lightweight spec (without duplicate training X_loc / Z_npo).
   nonpo_spec <- design
   nonpo_spec$X_loc <- NULL
   nonpo_spec$Z_npo <- NULL
 
-  # Per-term EDF & smoothing summary table.
+  kof <- mostr_nonpo_theta_to_public(theta_int, nonpo_spec, ylevels = ylevels)
+
+  # Per-term EDF & smoothing summary table (computed on internal indices).
   edf_diag <- as.double(z$edf_diag)
-  if (length(edf_diag) == length(kof)) {
-    names(edf_diag) <- coef_names
+  if (length(edf_diag) == length(theta_int)) {
+    names(edf_diag) <- int_names
+  }
+  edf_diag_pub <- if (length(edf_diag) == length(theta_int)) {
+    mostr_nonpo_edf_to_public(edf_diag, nonpo_spec, ylevels)
+  } else {
+    edf_diag
   }
   sp_final <- as.double(z$sp)
   term_summary <- mostr_build_smooth_summary_table(
@@ -1777,6 +2157,7 @@ mostm_fit_mostr_nonpo <- function(
         assign = design$loc_spec$col_assign,
         na.action = nact,
         coefficients = kof,
+        theta_internal = theta_int,
         non.slopes = as.integer(M),
         interceptRef = as.integer(kmid),
         yunique = ylevels,
@@ -1790,6 +2171,8 @@ mostm_fit_mostr_nonpo <- function(
         smooth_summary = term_summary,
         var = NULL,
         orig.var = NULL,
+        var_internal = NULL,
+        orig.var_internal = NULL,
         deviance = NULL,
         loglik = as.double(z$ll),
         nobs = as.integer(n),
@@ -1819,16 +2202,23 @@ mostm_fit_mostr_nonpo <- function(
   llnull <- -2 * sum(pos_wty * log(pos_wty / sumwt))
   deviance <- c(intercepts = llnull, `intercepts+x` = -2 * as.double(z$ll))
 
-  V_bayes <- z$V_bayes
-  if (is.matrix(V_bayes) && nrow(V_bayes) == length(kof)) {
-    dimnames(V_bayes) <- list(coef_names, coef_names)
+  V_bayes_int <- z$V_bayes
+  V_bayes_pub <- NULL
+  if (is.matrix(V_bayes_int) && nrow(V_bayes_int) == length(theta_int)) {
+    dimnames(V_bayes_int) <- list(int_names, int_names)
+    V_bayes_pub <- mostr_nonpo_vcov_to_public(
+      V_int = V_bayes_int,
+      theta_int = theta_int,
+      spec = nonpo_spec,
+      ylevels = ylevels
+    )
   }
 
   fit_info <- list(
     H_nll = z$H_nll,
     H_pen = z$H_pen,
     J_cluster = z$J_cluster,
-    V_bayes = V_bayes,
+    V_bayes = V_bayes_int,
     V_rob = z$V_rob,
     V_hyb = z$V_hyb,
     V_uncond_add = z$V_uncond_add,
@@ -1846,7 +2236,7 @@ mostm_fit_mostr_nonpo <- function(
   )
 
   lp <- if (isTRUE(linear.predictors)) {
-    eta_mat <- mostr_nonpo_eval_eta(nonpo_spec, X_loc, Z_npo, kof)
+    eta_mat <- mostr_nonpo_eval_eta(nonpo_spec, X_loc, Z_npo, theta_int)
     lp_val <- as.vector(eta_mat[, kmid])
     names(lp_val) <- names(Y)
     if (M > 1L) {
@@ -1856,6 +2246,12 @@ mostm_fit_mostr_nonpo <- function(
   } else {
     NULL
   }
+
+  J_inv <- mostr_nonpo_inv_jacobian(theta_int, nonpo_spec, ylevels = ylevels)
+  u_pub <- stats::setNames(
+    as.double(crossprod(J_inv, as.double(z$grad))),
+    pub_names
+  )
 
   fit <- structure(
     list(
@@ -1868,6 +2264,7 @@ mostm_fit_mostr_nonpo <- function(
       assign = design$loc_spec$col_assign,
       na.action = nact,
       coefficients = kof,
+      theta_internal = theta_int,
       non.slopes = as.integer(M),
       interceptRef = as.integer(kmid),
       yunique = ylevels,
@@ -1880,10 +2277,12 @@ mostm_fit_mostr_nonpo <- function(
       sp = sp_final,
       phi = as.double(z$phi),
       smooth_summary = term_summary,
-      effective.df.diagonal = edf_diag,
-      var = V_bayes,
-      orig.var = V_bayes,
-      u = stats::setNames(as.double(z$grad), coef_names),
+      effective.df.diagonal = edf_diag_pub,
+      var = V_bayes_pub,
+      orig.var = V_bayes_pub,
+      var_internal = V_bayes_int,
+      orig.var_internal = V_bayes_int,
+      u = u_pub,
       deviance = deviance,
       loglik = as.double(z$ll),
       nobs = as.integer(n),
@@ -2196,7 +2595,7 @@ mostr_nonpo_build_bootstrap_context <- function(model, refit_data, id_var) {
     return(NULL)
   }
 
-  theta_init <- as.double(stats::coef(model))
+  theta_init <- as.double(mostr_nonpo_internal_coef(model))
   coef_names <- names(stats::coef(model))
   if (length(theta_init) != spec$P_tot || any(!is.finite(theta_init))) {
     return(NULL)

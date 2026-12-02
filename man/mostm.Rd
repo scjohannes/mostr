@@ -527,7 +527,14 @@ quasi-REML selection.
 
 When \code{formula} contains no \code{s()} and \code{non_po} is \code{NULL}, \code{engine = "mostr"}
 runs its standard unpenalized proportional-odds solver with zero extra
-overhead. See
+overhead. Across pure proportional-odds \code{"mostr"} fits, penalized / \code{non_po}
+\code{"mostr"} fits, and \code{"bmostr"} fits, \code{coef()}, \code{vcov()}, \code{print()}, and
+\code{summary()} all report the baseline cumulative-logit intercepts
+(\code{"Intercept"} for 2 states or \code{"y>=<state>"} for 3 or more states,
+evaluated at zero \code{non_po} predictors) followed by location slopes and any
+\code{non_po} log-spacing shifts, while fitting and MVN / posterior sampling
+operate internally on the unconstrained positive log-spacings so thresholds
+can never cross. See
 \href{https://scjohannes.github.io/mostr/articles/splines-and-non-proportional-odds.html}{the splines and non-proportional-odds article}
 for worked examples.
 }

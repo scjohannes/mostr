@@ -1279,10 +1279,11 @@ comparison_simulation_draws_fast <- function(
 
   row_expand <- NULL
   if (can_dedup_base) {
+    theta_pt_mat <- matrix(as.double(mostr_model_internal_coef(model_fast)), ncol = 1L)
     p0_pt <- markov_resolve_mixed_p0_weights(
       model = model,
       mix_spec = mix_spec,
-      theta_draws = matrix(as.double(get_coef(model_fast)), ncol = 1L),
+      theta_draws = theta_pt_mat,
       n_threads = 1L
     )
     # Map every row of `object` to its corresponding row in `u_template` using
@@ -1290,7 +1291,7 @@ comparison_simulation_draws_fast <- function(
     u_vals0 <- if (is_nonpo) {
       as.double(run_sop_nonpo_batch(
         plan = plan,
-        theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+        theta_draws = theta_pt_mat,
         output_mode = 1L,
         p0_weights = p0_pt,
         n_threads = 1L

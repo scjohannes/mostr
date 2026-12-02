@@ -173,7 +173,7 @@ predict_markov_sops <- function(
         arr = arr,
         model = model,
         context = start_context,
-        theta = get_coef(model)
+        theta = mostr_model_internal_coef(model)
       )
     } else {
       arr
@@ -225,10 +225,11 @@ predict_markov_sops <- function(
       start_context = start_context,
       orig_row_idx = orig_row_idx
     )
+    theta_int_mat <- matrix(as.double(mostr_model_internal_coef(model_fast)), ncol = 1L)
     p0_weights <- markov_resolve_mixed_p0_weights(
       model = model,
       mix_spec = mix_spec,
-      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      theta_draws = theta_int_mat,
       n_threads = 1L
     )
     plan_npo <- compile_sop_nonpo_plan(
@@ -245,7 +246,7 @@ predict_markov_sops <- function(
     }
     res <- run_sop_nonpo_batch(
       plan = plan_npo,
-      theta_draws = matrix(as.double(stats::coef(model_fast)), ncol = 1L),
+      theta_draws = theta_int_mat,
       output_mode = 1L,
       p0_weights = p0_weights,
       n_threads = 1L

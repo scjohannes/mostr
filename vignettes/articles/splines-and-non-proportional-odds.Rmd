@@ -57,7 +57,12 @@ the model collapses smoothly to exact proportional odds.
 Each non-proportional-odds term is penalized toward $\mathbf{0}$ (pure
 proportional odds) using automatic quasi-REML smoothing selection, so you pay
 extra effective degrees of freedom only when the data actually support
-non-proportional odds.
+non-proportional odds. Although fitting and MVN simulation operate internally
+on the unconstrained log-spacings so thresholds can never cross, `coef()`,
+`vcov()`, `print()`, and `summary()` report the derived baseline
+cumulative-logit intercepts (`y>=2`, `y>=3`, ..., `y>=K`, evaluated at zero
+`non_po` predictors) followed by the location slopes and `non_po` log-spacing
+deviations — matching standard proportional-odds fits directly.
 
 ## Example 1: ACTT-2 (true proportional odds — automatic shrinkage)
 

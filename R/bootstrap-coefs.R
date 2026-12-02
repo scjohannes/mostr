@@ -261,7 +261,11 @@ bootstrap_model_coefs <- function(
         n_threads = n_threads
       )
       list(
-        coef_mat = res_npo$theta_mat,
+        coef_mat = mostr_nonpo_theta_to_public(
+          res_npo$theta_mat,
+          spec = mostr_ctx$spec,
+          ylevels = mostr_ctx$ylevels
+        ),
         fallback = (res_npo$status != 0L) | !res_npo$converged
       )
     } else {
@@ -438,7 +442,8 @@ bootstrap_coef_positions <- function(fit, column) {
 
   if (mostr_is_nonpo_fit(fit)) {
     spec <- fit$nonpo_spec
-    pos <- c(1L, if (spec$G > 0L) 1L + spec$p_loc + seq_len(spec$G))
+    # Public `coef(fit)` layout is `[y>=2..y>=K (M), beta (p_loc), gamma (p_npo)]`.
+    pos <- seq_len(spec$M)
     tf_loc <- attr(spec$loc_spec$terms, "factors")
     if (is.matrix(tf_loc) && nrow(tf_loc) > 0L) {
       inv_loc <- vapply(
@@ -454,7 +459,7 @@ bootstrap_coef_positions <- function(fit, column) {
       )
       loc_tm <- which(colSums(tf_loc[inv_loc, , drop = FALSE]) > 0L)
       if (length(loc_tm) > 0L) {
-        pos <- c(pos, 1L + which(spec$loc_spec$col_assign %in% loc_tm))
+        pos <- c(pos, spec$M + which(spec$loc_spec$col_assign %in% loc_tm))
       }
     }
     if (!is.null(spec$npo_spec)) {
@@ -477,7 +482,7 @@ bootstrap_coef_positions <- function(fit, column) {
             ts <- spec$npo_term_specs[[ti]]
             pos <- c(
               pos,
-              1L + spec$p_loc + spec$G + ts$gamma_offset + seq_len(ts$n_params)
+              spec$M + spec$p_loc + ts$gamma_offset + seq_len(ts$n_params)
             )
           }
         }

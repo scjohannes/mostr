@@ -81,6 +81,16 @@ set_coef.default <- function(model, new_coefs) {
 #' @rdname set_coef
 #' @export
 set_coef.mostr_fit <- function(model, new_coefs) {
+  if (mostr_is_nonpo_fit(model)) {
+    theta_int <- mostr_nonpo_resolve_theta_internal(new_coefs, model)
+    model$theta_internal <- theta_int
+    model$coefficients <- mostr_nonpo_theta_to_public(
+      theta_int,
+      spec = model$nonpo_spec,
+      ylevels = model$yunique
+    )
+    return(model)
+  }
   set_coef.default(model, new_coefs)
 }
 

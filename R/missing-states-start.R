@@ -862,7 +862,7 @@ markov_start_updated_weights <- function(
     return(matrix(numeric(0), 0L, n_states, dimnames = list(character(), labels)))
   }
   if (is.null(theta)) {
-    theta <- get_coef(model)
+    theta <- mostr_model_internal_coef(model)
   }
   theta_mat <- matrix(as.double(unname(theta)), ncol = 1L)
   v_compact <- markov_start_updated_weights_batch(

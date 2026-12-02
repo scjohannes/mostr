@@ -1185,9 +1185,16 @@ mostm_fit_bmostr <- function(
     )
   }
 
-  # Posterior medians for `coefficients`.
-  kof <- apply(draws_theta, 2L, stats::median)
-  names(kof) <- coef_names
+  # Posterior medians on the public `[y>=2..y>=K, beta, gamma]` scale.
+  pub_draws_theta <- bmostr_public_draws_theta_mat(
+    draws_theta = draws_theta,
+    yunique = ylevels,
+    p_loc = design$p_loc,
+    M = M,
+    G = G,
+    kmid = kmid
+  )
+  kof <- apply(pub_draws_theta, 2L, stats::median)
 
   # Strip training row indices/vectors from stored `re_spec` & `nonpo_spec` to
   # keep the fitted object lightweight.
@@ -3800,8 +3807,15 @@ mostm_fit_bmostr_paths <- function(
     )
   }
 
-  kof <- apply(draws_theta, 2L, stats::median)
-  names(kof) <- coef_names
+  pub_draws_theta <- bmostr_public_draws_theta_mat(
+    draws_theta = draws_theta,
+    yunique = labels,
+    p_loc = design$p_loc,
+    M = M,
+    G = G,
+    kmid = kmid
+  )
+  kof <- apply(pub_draws_theta, 2L, stats::median)
 
   nonpo_spec <- design
   nonpo_spec$X_loc <- NULL
@@ -4113,9 +4127,13 @@ bmostr_resolve_mixed_p0_weights <- function(
 #'   `posterior::as_draws_*()`).
 #'
 #' @return
-#' * `coef()`: named numeric vector of posterior medians (or means) of all
-#'   location, threshold log-spacing, and `non_po` parameters.
-#' * `vcov()`: posterior covariance matrix of the model parameters.
+#' * `coef()`: named numeric vector of posterior medians (or means) of the
+#'   derived baseline cumulative-logit intercepts (`"Intercept"` for 2 states
+#'   or `"y>=<state>"` for 3 or more states, evaluated at zero `non_po`
+#'   predictors), location slopes (including any `s()` smooth basis
+#'   coefficients), and `non_po` log-spacing shift coefficients.
+#' * `vcov()`: exact draw-by-draw posterior covariance matrix on the same
+#'   parameter scale as `coef()`.
 #' * `nobs()`: number of fitted transition rows.
 #' * `terms()`, `formula()`: model terms and formula.
 #' * `predict()`: matrix of posterior-summary linear predictors (`"lp"`) or
@@ -4145,16 +4163,17 @@ bmostr_resolve_mixed_p0_weights <- function(
 #' @export
 coef.bmostr_fit <- function(object, summary = c("median", "mean"), ...) {
   summary <- match.arg(summary)
+  pub_draws <- bmostr_public_draws_theta(object)
   if (summary == "median") {
-    return(object$coefficients)
+    return(apply(pub_draws, 2L, stats::median))
   }
-  colMeans(object$draws_theta)
+  colMeans(pub_draws)
 }
 
 #' @rdname bmostr_fit-methods
 #' @export
 vcov.bmostr_fit <- function(object, ...) {
-  stats::cov(object$draws_theta)
+  stats::cov(bmostr_public_draws_theta(object))
 }
 
 #' @rdname bmostr_fit-methods
@@ -4186,8 +4205,22 @@ predict.bmostr_fit <- function(
 ) {
   type <- match.arg(type)
   summary <- match.arg(summary)
-  theta <- stats::coef(object, summary = summary)
-  eta <- mostr_nonpo_predict_eta(object, newdata = newdata, theta = theta)
+  theta_pub <- stats::coef(object, summary = summary)
+  theta_int <- tryCatch(
+    mostr_nonpo_public_to_theta(
+      theta_pub,
+      spec = object$nonpo_spec,
+      ylevels = object$yunique
+    ),
+    error = function(e) {
+      if (summary == "median") {
+        apply(object$draws_theta, 2L, stats::median)
+      } else {
+        colMeans(object$draws_theta)
+      }
+    }
+  )
+  eta <- mostr_nonpo_predict_eta(object, newdata = newdata, theta = theta_int)
   if (type == "lp") {
     return(eta)
   }
@@ -4364,7 +4397,7 @@ summary.bmostr_fit <- function(object, conf_level = 0.95, ...) {
       } else {
         NULL
       },
-      coefficients = summarize_mat(object$draws_theta),
+      coefficients = summarize_mat(bmostr_public_draws_theta(object)),
       hyperparameters = summarize_mat(object$draws_hyper),
       start_parameters = summarize_mat(st_mat)
     ),
