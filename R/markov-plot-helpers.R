@@ -37,6 +37,7 @@ plot_markov_settings <- function(
   )
 }
 
+# Find response levels from model object, fail when not found
 markov_model_ylevels <- function(model, y_levels = NULL) {
   if (!is.null(y_levels)) {
     return(y_levels)
@@ -113,7 +114,12 @@ complete_plot_recursion_times <- function(
   newdata_supplied = FALSE
 ) {
   if (isTRUE(time_info$is_factor)) {
-    return(complete_plot_factor_times(times, time_info, model, newdata_supplied))
+    return(complete_plot_factor_times(
+      times,
+      time_info,
+      model,
+      newdata_supplied
+    ))
   }
 
   if (!is.numeric(times)) {
@@ -195,8 +201,11 @@ complete_plot_numeric_times <- function(
     mostr_abort(
       "`times` includes ",
       format_sop_visit_list(labels),
-      if (length(labels) == 1L) ", which is not a fitted visit" else
-        ", which are not fitted visits",
+      if (length(labels) == 1L) {
+        ", which is not a fitted visit"
+      } else {
+        ", which are not fitted visits"
+      },
       ". The fitted visits are ",
       format_sop_visit_list(format_sop_time_labels(visits)),
       ". The plot runs one transition per fitted visit, so a time between ",

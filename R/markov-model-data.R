@@ -13,6 +13,7 @@ markov_rms_model_frame <- function(
   na_action <- if (!is.null(dots$na.action)) {
     eval(dots$na.action, eval_env)
   } else {
+    # na.delete is the orm default na.action
     utils::getFromNamespace("na.delete", "Hmisc")
   }
   args <- list(formula = formula, data = data)
@@ -29,14 +30,14 @@ markov_rms_model_frame <- function(
 
 validate_markov_id_var <- function(id_var, data, data_arg = "data") {
   if (!is.character(id_var) || length(id_var) != 1 || is.na(id_var)) {
-    mostr_abort("`id_var` must be a single column name.")
+    mostr_abort("`id_var` must be a character giving a single column name.")
   }
   if (!id_var %in% names(data)) {
     mostr_abort("ID variable '", id_var, "' not found in ", data_arg, ".")
   }
   id_var
 }
-
+#! consider moving to utils.R
 stop_missing_mostm_id_var <- function() {
   mostr_abort(
     "`mostm()` needs `id_var`, the name of the column in `data` that ",
@@ -52,7 +53,7 @@ warn_duplicate_markov_id_time <- function(data, id_var, time_var = "time") {
   if (anyDuplicated(key) == 0L) {
     return(invisible(NULL))
   }
-
+  #! consider giving examples of the first few duplicates
   warning(
     "mostm() received data with duplicate `",
     id_var,
@@ -112,6 +113,7 @@ markov_eval_prior_weights <- function(expr, data, eval_env) {
     weights <- as.matrix(weights)
   }
   if (is.matrix(weights) && ncol(weights) == 1L) {
+    # convert to vector
     weights <- weights[, 1L]
   }
   n_weights <- if (is.matrix(weights)) nrow(weights) else length(weights)
@@ -129,6 +131,7 @@ markov_eval_prior_weights <- function(expr, data, eval_env) {
   weights
 }
 
+# Attaches model metadata as attributes to a model object.
 markov_attach_model_data <- function(
   model,
   data,
@@ -458,7 +461,7 @@ markov_subset_source_data <- function(data, subset) {
   }
 
   rows <- seq_len(nrow(data))[subset]
-  rows <- rows[!is.na(rows)]
+  rows <- rows[!is.na(rows)] #! shouldn't this rather warn than silently drop?
   list(data = data[rows, , drop = FALSE], rows = rows)
 }
 
@@ -475,6 +478,7 @@ markov_first_followup_time <- function(time, first_followup_time) {
       mostr_abort("The numeric time variable must contain only finite values.")
     }
     if (any(scheduled < 1)) {
+      #! debateable; what if someone starts time at 0? Can the engine handle it downstream?
       mostr_abort(
         "The numeric time variable contains a value below 1; follow-up time ",
         "must begin at 1 or later."
@@ -485,7 +489,7 @@ markov_first_followup_time <- function(time, first_followup_time) {
       if (!1 %in% scheduled) {
         mostr_abort(
           "The default `first_followup_time = 1` is not observed in the ",
-          "numeric time variable."
+          "numeric time variable. Try setting `first_followup_time` explicitly."
         )
       }
       return(1)
@@ -561,6 +565,8 @@ markov_prepare_stored_data <- function(
   source <- markov_subset_source_data(data, subset)
   refit_data <- source$data
   if (!starting_profiles) {
+    # mostm input is !coefficients_only
+    # Doesn't save starting _profiles when bootstrapping coefficients only
     return(list(
       refit_data = refit_data,
       starting_profile_data = NULL,
@@ -596,6 +602,7 @@ markov_prepare_stored_data <- function(
   # `markov_internal_column()`.
   starting_profile_data$.markov_source_row <- source_rows[at_start]
 
+  #? whats the relation of these predictor terms to the predict_markov_sops() terms? Reused?
   predictor_terms <- stats::delete.response(stats::terms(formula, data = data))
   predictor_variables <- all.vars(predictor_terms)
   required <- unique(c(

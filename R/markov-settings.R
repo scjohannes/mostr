@@ -324,7 +324,11 @@ validate_mostm_previous_state_vars <- function(p_var, p2_var, data) {
         is.na(value) ||
         !nzchar(value)
     ) {
-      mostr_abort("`", arg, "` must be a single column name.")
+      mostr_abort(
+        "`",
+        arg,
+        "` must be a character giving a single column name."
+      )
     }
   }
   if (identical(p_var, p2_var)) {
@@ -496,7 +500,7 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
       is.na(gap_var) ||
       !nzchar(gap_var)
   ) {
-    mostr_abort("`gap_var` must be a single column name.")
+    mostr_abort("`gap_var` must be a single character column name.")
   }
   if (!gap_var %in% names(data)) {
     mostr_abort(

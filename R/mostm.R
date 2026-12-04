@@ -414,11 +414,13 @@ mostm <- function(
   type = c("HC0", "HC1"),
   cadjust = NULL
 ) {
+  #! general comment: many helper functions named "markov_*". Might think of a better name
+
   # Get the function call (match.call) and compare to the function arguments
   # of mostm (formals(sys.function())) to get the relevant variables for refitting
-  #! used only here??
   model_call <- match.call()
   refit_args <- markov_capture_refit_args(
+    #! used only here??
     model_call,
     environment(),
     names(formals(sys.function())),
@@ -430,7 +432,6 @@ mostm <- function(
   dots <- match.call(expand.dots = FALSE)$...
   mostm_check_engine_args(engine, dots, refit_args)
 
-  #CONTINUE_CHECK#
   if (engine == "blrm") {
     if (!missing(type) || !is.null(cadjust)) {
       mostr_abort(
@@ -462,12 +463,16 @@ mostm <- function(
     mostr_abort("`data` must be supplied as a data frame.")
   }
   if (
+    #! consider removing (2-line function)
     terms_has_offset(stats::terms(formula, specials = "offset", data = data))
   ) {
     stop_unsupported_offset()
   }
+
   if (engine %in% c("orm", "blrm")) {
+    # Check for transformation of variables inside the formula
     mostm_check_inline_factors(formula, engine, time_var)
+    # Check for inappropriate spline functions inide the formula
     mostm_check_data_dependent_bases(formula, engine)
   }
   # The `ppo` design goes through the same `rms::predictrms()` call
@@ -510,6 +515,8 @@ mostm <- function(
   validate_mostm_previous_state_vars(p_var, p2_var, data)
   # The default is checked like a supplied name: the fit records it, and
   # `absorb` is checked against this column.
+  #! consider integrating this bit into validate_mostm_previous_state_vars()
+  #! the only problem with this could be usage in a different place
   if (!p_var %in% names(data)) {
     mostr_abort(
       "The column `p_var = \"",
@@ -520,6 +527,7 @@ mostm <- function(
   }
   # Bootstrap refits use only the coefficients, so they skip the duplicate
   # check, the starting rows, and the patient-clustered covariance.
+  #! consider resolving this function in place (removing)
   coefficients_only <- markov_refit_coefficients_only()
   if (!coefficients_only) {
     warn_duplicate_markov_id_time(data, id_var, time_var = time_var)
@@ -586,6 +594,7 @@ mostm <- function(
       character()
     }
   )
+
   fitted <- switch(
     engine,
     orm = mostm_fit_orm(setup, ...),
@@ -641,8 +650,10 @@ mostm <- function(
     model <- markov_set_settings(model, settings)
     markov_set_engine(model, engine)
   }
-
+  #? is this needed for robcov_*? Check below
   fit <- attach_data(markov_set_model_call(fitted$fit, model_call))
+
+  # Stop here for bootstrap or bayesian
   if (coefficients_only || engine == "blrm") {
     return(fit)
   }
@@ -652,6 +663,8 @@ mostm <- function(
     stop_unsupported_markov_link(fit$family)
   }
 
+  #CONTINUE_CHECK#
+  #? is it right that we only export robust, no model-based SEs?
   robust <- switch(
     engine,
     orm = robcov_orm(
@@ -673,6 +686,7 @@ mostm <- function(
 # Patients with no row left in the fit are silently absent from every result
 # otherwise, and a user who expects them in the standardised cohort would not
 # know. `$ids` holds every ID; the message shows at most ten.
+#! consider using a more general term instead of patient
 warn_dropped_patients <- function(ids, id_var, limit = 10L) {
   n <- length(ids)
   shown <- paste(utils::head(ids, limit), collapse = ", ")
@@ -683,15 +697,15 @@ warn_dropped_patients <- function(ids, id_var, limit = 10L) {
   warning(warningCondition(
     paste0(
       n,
-      if (several) " patients have" else " patient has",
+      if (several) " participants have" else " participant has",
       " a missing value in a model variable on every row, so ",
-      if (several) "they are" else "the patient is",
+      if (several) "they are" else "the participant is",
       " not part of the fit (`",
       id_var,
       "`: ",
       shown,
       "). ",
-      if (several) "They are" else "The patient is",
+      if (several) "They are" else "The participant is",
       " left out of predictions from the stored starting rows and out of ",
       "bootstrap resamples."
     ),
@@ -726,7 +740,7 @@ mostm_fit_orm <- function(setup, ...) {
   if (isTRUE(fit$fail)) {
     stop_failed_orm_fit()
   }
-
+  #? what do we need here in addition to rms::orm's saved data and for which follow-up functions?
   fit_frame <- markov_rms_model_frame(
     formula,
     data,
@@ -753,7 +767,7 @@ mostm_fit_blrm <- function(setup, ...) {
     fit_call$subset <- quote(subset_rows)
   }
   fit <- eval(fit_call)
-
+  #? fit_fail handling?
   fit_frame <- markov_rms_model_frame(
     formula,
     data,
@@ -966,7 +980,6 @@ mostm_check_inline_factors <- function(
     converted[[2L]] <- column
     example <- deparse1(call("<-", column, converted))
   }
-
   converts_time <- is.character(time_var) &&
     any(vapply(calls, function(call) any(time_var %in% all.vars(call)), TRUE))
 
@@ -981,6 +994,7 @@ mostm_check_inline_factors <- function(
     " inside ",
     where,
     ": ",
+    # A helper putting ", and " before the last element of a list
     format_sop_visit_list(paste0("`", labels, "`")),
     ". Create ",
     if (several) "each factor" else "the factor",
@@ -1168,6 +1182,7 @@ mostm_check_strata <- function(formula, engine) {
   } else {
     " would leave the variable out of the model without a warning. "
   }
+  # Strat might be used to model partial proportional odds, so suggest alternatives
   ppo_engines <- switch(
     engine,
     orm = paste0(
@@ -1217,8 +1232,8 @@ formula_inline_factor_calls <- function(formula) {
   formula_rhs_calls(formula, c("factor", "as.factor", "ordered", "as.ordered"))
 }
 
-# Calls to `functions`, with or without a package prefix, on the right-hand side
-# of `formula`, wherever they appear. A matching call is not searched further.
+# Finds and returns calls to `functions`, with or without a package prefix, on
+# the right-hand side of `formula`, wherever they appear. A matching call is not searched further.
 formula_rhs_calls <- function(formula, functions) {
   find_calls <- function(expr) {
     fun <- expr[[1L]]
