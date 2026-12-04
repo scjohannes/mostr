@@ -50,6 +50,7 @@ Suggests:
     rmsb,
     rmarkdown,
     stanli,
+    tibble,
     tidyr,
     testthat (>= 3.0.0),
     Hmisc,
