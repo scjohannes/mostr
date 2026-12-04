@@ -126,6 +126,7 @@ test_that("avg_state_time(by = 'time') agrees on both paths", {
 })
 
 test_that("inferences() on avg_sops(by = 'time') runs on both paths", {
+  skip_on_cran() # Slow (> 0.3 s); point-estimate `by = 'time'` parity runs on CRAN.
   model <- by_collision_case()$model
   res <- both_paths(inferences(
     avg_sops(model, variables = tx, times = 1:3, by = "time"),
@@ -181,6 +182,7 @@ test_that("`by = 'estimate'` is refused on both paths", {
 })
 
 test_that("time benefit with `time_map` validates `baseline_time` on both paths", {
+  skip_on_cran() # Slow (> 0.7 s); `validate_interpolation_baseline_time()` is covered on CRAN.
   model <- by_collision_case()$model
   time_map <- c("1" = 1, "2" = 3, "3" = 4, "4" = 7)
   time_benefit <- function(baseline_time) {

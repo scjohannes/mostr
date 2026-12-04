@@ -56,6 +56,7 @@ test_that("non_po_sp = 0 with a REML-selected s() fits and is the limit of a tin
 })
 
 test_that("s(time, sp = 0) with a REML-selected non_po penalty fits and is the limit of a tiny fixed sp", {
+  skip_on_cran() # Slow (> 0.4 s); fixed `non_po_sp = 0` with REML `s()` runs on CRAN above.
   d <- sim_zero_sp_data()
   fit0 <- mostm(y ~ yprev + s(time, sp = 0) + tx, non_po = ~tx, data = d, id_var = "id")
   fit_eps <- mostm(y ~ yprev + s(time, sp = 1e-10) + tx, non_po = ~tx, data = d, id_var = "id")

@@ -64,7 +64,7 @@ test_that("non_po bootstrap refits agree between the batch and R paths when the 
 
   n_draws <- 8L
   rd <- markov_model_refit_data(fit)
-  samp <- withr::with_seed(42L, bootstrap_sample_matrix(rd, "id", n_draws))
+  samp <- withr::with_seed(43L, bootstrap_sample_matrix(rd, "id", n_draws))
   kmids <- draw_kmids(rd, samp$unique_ids, samp$sampled_pos)
   # Without a flipped draw the comparison below could not catch the bug.
   expect_true(any(kmids != fit$nonpo_spec$kmid))
@@ -72,11 +72,11 @@ test_that("non_po bootstrap refits agree between the batch and R paths when the 
 
   batch <- withr::with_options(
     list(mostr.fast_path = TRUE),
-    withr::with_seed(42L, bootstrap_model_coefs(fit, n_draws = n_draws))
+    withr::with_seed(43L, bootstrap_model_coefs(fit, n_draws = n_draws))
   )
   r_path <- withr::with_options(
     list(mostr.fast_path = FALSE),
-    withr::with_seed(42L, bootstrap_model_coefs(fit, n_draws = n_draws))
+    withr::with_seed(43L, bootstrap_model_coefs(fit, n_draws = n_draws))
   )
   expect_equal(r_path, batch, tolerance = 1e-6)
 
@@ -85,11 +85,11 @@ test_that("non_po bootstrap refits agree between the batch and R paths when the 
   s <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3)
   sop_batch <- withr::with_options(
     list(mostr.sop_bootstrap_batch = TRUE),
-    inferences(s, method = "bootstrap", n_draws = n_draws, seed = 42L, workers = 1L)
+    inferences(s, method = "bootstrap", n_draws = n_draws, seed = 43L, workers = 1L)
   )
   sop_r <- withr::with_options(
     list(mostr.sop_bootstrap_batch = FALSE),
-    inferences(s, method = "bootstrap", n_draws = n_draws, seed = 42L, workers = 1L)
+    inferences(s, method = "bootstrap", n_draws = n_draws, seed = 43L, workers = 1L)
   )
   expect_equal(sop_r$std.error, sop_batch$std.error, tolerance = 1e-6)
   expect_equal(sop_r$conf.low, sop_batch$conf.low, tolerance = 1e-6)
@@ -102,14 +102,14 @@ test_that("an R-path non_po refit of a flipped resample equals mostm() on that r
 
   n_draws <- 8L
   rd <- markov_model_refit_data(fit)
-  samp <- withr::with_seed(42L, bootstrap_sample_matrix(rd, "id", n_draws))
+  samp <- withr::with_seed(43L, bootstrap_sample_matrix(rd, "id", n_draws))
   kmids <- draw_kmids(rd, samp$unique_ids, samp$sampled_pos)
   b <- which(kmids != fit$nonpo_spec$kmid)[1L]
   expect_false(is.na(b))
 
   r_path <- withr::with_options(
     list(mostr.fast_path = FALSE),
-    withr::with_seed(42L, bootstrap_model_coefs(fit, n_draws = n_draws))
+    withr::with_seed(43L, bootstrap_model_coefs(fit, n_draws = n_draws))
   )
   # The bootstrap fixes the smoothing parameters at the full fit's values.
   bd <- materialise_draw(rd, samp$unique_ids, samp$sampled_pos[, b])
