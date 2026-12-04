@@ -2,7 +2,7 @@
 % Please edit documentation in R/sops-api.R
 \name{avg_sops}
 \alias{avg_sops}
-\title{Calculate Averaged State Occupation Probabilities (Marginal Effects)}
+\title{Calculate Averaged State Occupancy Probabilities (Marginal Effects)}
 \usage{
 avg_sops(
   model,
@@ -20,9 +20,12 @@ avg_sops(
 )
 }
 \arguments{
-\item{model}{A fitted model object (e.g., \code{vglm}, \code{orm}, or \code{blrm}). For
-\code{vglm} models, the family must be cumulative-logit with \code{reverse = TRUE}.
-For \code{orm} models, the family must be logistic.}
+\item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
+\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
+family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
+are the defaults).}
 
 \item{newdata}{Optional data frame of standardization profiles. When
 supplied, every row supplies a separate starting state and set of
@@ -76,8 +79,7 @@ time; see the section "Choosing visits". Numeric time variables use
 numeric values; factor-valued visit indices use fitted visit levels.}
 
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
-the estimated random effects in posterior predictions. Only \code{blrm} fits
-have random effects, so \code{TRUE} gives an error for other fits. \code{newdata}
+the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with
@@ -113,7 +115,7 @@ a data frame of class \code{markov_avg_sops} with columns:
 uncertainty summaries computed directly from marginalized SOP draws}
 }
 \description{
-Averages state occupation probabilities over patients' starting states and
+Averages state occupancy probabilities over patients' starting states and
 covariates. With \code{variables = NULL}, uses each patient's observed covariates.
 Supply \code{variables} to set the specified covariates to common values before
 averaging, for example to estimate probabilities under each treatment.

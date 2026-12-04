@@ -42,6 +42,11 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
     mostr_abort("markov_msm_build() supports only vglm and orm models.")
   }
   Gamma <- get_effective_coefs(model)
+
+  #? WHy are we not directly calling
+  #
+  #   validate_sop_state_count(nrow(Gamma), y_levels)
+  #
   validate_sop_threshold_count(Gamma, settings$y_levels)
   time_res <- resolve_sop_times(
     model,
@@ -64,6 +69,7 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
     KEEP.OUT.ATTRS = FALSE
   )
   names(previous_states) <- state_vars
+  #? the function below errors if overflow. But don't we reroute at some other point if we have overflow to the r engine?
   budget <- preflight_execution_plan_designs(
     n_pat = n_pat,
     n_times = length(times),
@@ -87,6 +93,7 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
     X <- if (is_orm) {
       orm_model_matrix(model, data, include_intercept = TRUE)
     } else {
+      #? Why not vglm_model_matrix? Whats the difference in outout?
       vglm_prediction_design(model, data, terms)
     }
     missing_cols <- setdiff(colnames(Gamma), colnames(X))
@@ -325,4 +332,3 @@ normalize_probability_rows <- function(probs) {
   probs[valid, ] <- probs[valid, , drop = FALSE] / totals[valid]
   probs
 }
-

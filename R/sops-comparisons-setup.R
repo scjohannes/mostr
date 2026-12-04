@@ -1,6 +1,5 @@
 # Average comparison setup helpers.
 
-
 validate_comparison_times <- function(times, fn) {
   if (missing(times) || is.null(times)) {
     mostr_abort("`times` must be supplied to `", fn, "`.")
@@ -370,6 +369,7 @@ avg_comparison_setup <- function(
   baseline_data <- if (newdata_supplied) {
     newdata_orig
   } else {
+    # deduplicating multiple starting rows per id
     resolve_markov_prediction_data(
       newdata_orig,
       id_var = id_var,

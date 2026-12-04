@@ -353,8 +353,10 @@ comparison_profile_columns <- function(baseline_data, time_var, estimand) {
 # dropped: it holds the starting visit, not a prediction time. So are the
 # row numbers and columns that mostr adds for its own bookkeeping
 # (`markov_internal_column()`).
+#
 profile_output_columns <- function(data, time_var, reserved, fn) {
   profile_cols <- setdiff(names(data), c("rowid", "rowidcf", time_var))
+  #remove internal columns before checking intersection
   profile_cols <- profile_cols[!markov_internal_column(profile_cols)]
   clash <- intersect(profile_cols, reserved)
   if (length(clash) > 0L) {
@@ -485,6 +487,9 @@ profile_results_from_individual_sops <- function(
   conf_level,
   return_draws
 ) {
+  # x is only modified when we use a time map
+  # when time map is true, returned x is on the real-time grid (including baseline-time)
+  # and any screening state rows have been interpolated onto the same grid
   tidy <- profile_tidy_reducer(
     x,
     setup = setup,
@@ -556,8 +561,11 @@ individual_comparisons_from_array <- function(
 
   rows <- function(estimate, level_idx, state_set = NULL, by_time = FALSE) {
     out <- data.frame(
-      rowid = if (by_time) rep(seq_len(n_each), times = n_times) else
+      rowid = if (by_time) {
+        rep(seq_len(n_each), times = n_times)
+      } else {
         seq_len(n_each)
+      }
     )
     out$estimand <- estimand
     if (by_time) {
@@ -681,7 +689,7 @@ state_set_occupancy <- function(sops_array, state_index) {
   out <- array(0, dim = dims[seq_len(3L)])
   for (state in state_index) {
     out <- out +
-      array(sops_array[, , , state, drop = FALSE], dim = dims[seq_len(3L)])
+      array(sops_array[,,, state, drop = FALSE], dim = dims[seq_len(3L)])
   }
   out
 }

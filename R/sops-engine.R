@@ -94,6 +94,7 @@ soprob_markov_r_engine <- function(
   # the dots originally come from helper which have extracted draws etc from bayesian fits
   # called in sops() and avg_sops()
   dots <- list(...)
+  #? we can probably whitelist earlier and throw warning earlier?
   unknown_dots <- setdiff(
     names(dots),
     c(".draw_indices", ".gamma_draws", ".prediction_cache", ".n_draws_total") # this is the white-list
@@ -118,7 +119,7 @@ soprob_markov_r_engine <- function(
   ftype <- if (inherits(object, "blrm")) {
     "rmsb"
   } else if (inherits(object, "robcov_vglm")) {
-    "robcov"
+    "robcov" #! slighty stange name for robust vglm (orm is also robust)
   } else if (inherits(object, "orm")) {
     "rms"
   } else {
@@ -258,7 +259,7 @@ soprob_markov_r_engine <- function(
   # We create a long dataframe where every patient is repeated for every possible PREVIOUS state.
   # Order: Patient 1 (State A), Patient 2 (State A)... Patient 1 (State B)...
   # This ordering is crucial for the vectorized update logic later.
-  #* stacks patients n times, where n is the number of levels of our y
+  #* stacks patients K times, where K is the number of levels of our y
   edata_base <- data[rep(1:n_pat, times = n_yna), , drop = FALSE]
 
   # Assign the previous state variable

@@ -25,9 +25,12 @@ state_time(
 )
 }
 \arguments{
-\item{model}{A fitted model object (e.g., \code{vglm}, \code{orm}, or \code{blrm}). For
-\code{vglm} models, the family must be cumulative-logit with \code{reverse = TRUE}.
-For \code{orm} models, the family must be logistic.}
+\item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
+\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
+family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
+are the defaults).}
 
 \item{newdata}{Optional data frame of prediction profiles. Each row is one
 profile with its own starting state and covariates. If \code{NULL}, uses the
@@ -86,8 +89,7 @@ example, \code{target_times = 7:28} to total only days 7 to 28.}
 \item{time_unit}{Optional label stored in output.}
 
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
-the estimated random effects in posterior predictions. Only \code{blrm} fits
-have random effects, so \code{TRUE} gives an error for other fits. \code{newdata}
+the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with

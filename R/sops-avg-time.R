@@ -103,9 +103,9 @@
 #' to their weight.
 #'
 #' `inferences(method = "delta")` provides analytical standard errors and
-#' confidence intervals of the form estimate plus or minus a normal quantile
-#' times the standard error. These intervals are not restricted to the
-#' possible range of time and can, for example, extend below zero. Its default
+#' symmetric normal (Wald) confidence intervals (`estimate +/- z * std.error`).
+#' These intervals are not restricted to the possible range of time and can,
+#' for example, extend below zero. Its default
 #' `vcov = "unconditional"` accounts for coefficient estimation and for which
 #' patients were sampled, including their observed starting states. Use
 #' `vcov = "conditional"` to treat the patients' starting states and

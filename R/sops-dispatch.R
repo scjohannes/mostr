@@ -65,6 +65,7 @@ soprob_markov <- function(
   if (is.null(settings$y_levels)) {
     stop_no_fitted_states()
   }
+
   validate_markov_model(model) #! Quite convoluted but works
   predict_markov_sops(
     model,
@@ -112,6 +113,7 @@ predict_markov_sops <- function(
       ...
     )
   }
+  #? This section seems quite convoluted to me, can't we simplify it a lot?
   model_fast <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
   vglm_fast <- inherits(model_fast, "vglm") &&
     methods::is(model_fast, "vglm") &&
@@ -132,9 +134,11 @@ predict_markov_sops <- function(
       notify_sop_r_engine_fallback(reason)
     }
     # Johannes: blrm always run using run_r_engine() --> passess the execution env into soprob_markov_r_engine()
+    #! This is not Super clean because Run R engine for non-BLRM models uses no C, but if you use a BLRM model, it does actually call C++.
     return(run_r_engine())
   }
 
+  #? Don't we have like multiple functions that check whether the previous states in the supplied data and in the actual model fits match?
   validate_fast_previous_state_support(model_fast, settings)
   fallback_condition <- NULL
 

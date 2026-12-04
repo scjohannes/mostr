@@ -1,12 +1,11 @@
 # SOP public APIs and BLRM summaries.
 
-#' Calculate Individual State Occupation Probabilities
+#' Calculate Individual State Occupancy Probabilities
 #'
-#' Computes state occupation probabilities (SOPs) for each prediction profile,
+#' Computes state occupancy probabilities (SOPs) for each prediction profile,
 #' by default each fitted patient's starting state and covariates. With
-#' `variables`, each profile is predicted once for every requested value, as
-#' in marginaleffects' `predictions()`. [avg_sops()] averages these SOPs over
-#' the profiles.
+#' `variables`, each profile is predicted once for every requested value.
+#' [avg_sops()] averages these SOPs over the profiles.
 #'
 #' For supported frequentist models, pass the result to
 #' `inferences(method = "delta", vcov = "conditional")` for analytical
@@ -15,14 +14,17 @@
 #' `sops()` does not support unconditional analytical variance. See [inferences()]
 #' for model restrictions and other inference methods.
 #'
-#' @param model A fitted model object (e.g., `vglm`, `orm`, or `blrm`). For
-#'   `vglm` models, the family must be cumulative-logit with `reverse = TRUE`.
-#'   For `orm` models, the family must be logistic.
+#' @param model A Markov transition model fitted with [mostm()] (using
+#'   `engine = "orm"`, `"vglm"`, or `"blrm"`). Models fitted directly with
+#'   `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. When
+#'   supplying a custom `family` to [mostm()], `"orm"` requires the logistic
+#'   family and `"vglm"` requires cumulative-logit with `reverse = TRUE` (both
+#'   are the defaults).
 #' @param newdata Optional. A data frame of prediction profiles. When supplied,
-#'   every row supplies a separate starting state and set of covariates. The
-#'   internal `rowid` column is regenerated. If `NULL`, uses the data stored by
-#'   [mostm()] and requires exactly one complete designated starting profile
-#'   per fitted patient. Every column the model uses needs a value in every
+#'   every row supplies a separate starting state and set of covariates.
+#'   If `NULL`, uses the data stored by [mostm()] and requires exactly one
+#'   complete designated starting profile per fitted patient.
+#'   Every column the model uses needs a value in every
 #'   row, except the time and `gap_var` columns, which are set at each visit,
 #'   and columns that `variables` sets; other columns may have missing values.
 #'   The previous-state column holds states of the fitted model, as a factor
@@ -49,8 +51,7 @@
 #'   column must have no missing values among the averaged profiles; drop or
 #'   impute those patients first.
 #' @param include_re Logical. For `rmsb::blrm()` fits with `cluster()`, include
-#'   the estimated random effects in posterior predictions. Only `blrm` fits
-#'   have random effects, so `TRUE` gives an error for other fits. `newdata`
+#'   the estimated random effects in posterior predictions. `newdata`
 #'   must then contain the variable inside `cluster()` of the model formula,
 #'   usually the patient ID column (`id_var` of [mostm()]). Each row gets the
 #'   estimated random effect of its value of that variable, so with
@@ -98,7 +99,7 @@
 #'
 #' For `rmsb::blrm()` models, SOPs are computed on sampled posterior draws and
 #' then summarized. The point estimate is the requested posterior summary of the
-#' SOP draws, not a plug-in calculation from summarized model parameters.
+#' SOP draws.
 #' State-wise medians and interval bounds are not constrained to sum to one
 #' across states; use `posterior_summary = "mean"` when the displayed estimates
 #' themselves need to preserve total probability. Draw-level probabilities
@@ -106,11 +107,14 @@
 #'
 #' **Model Requirements:**
 #'
-#' For `vglm` models, only the cumulative-logit family with `reverse = TRUE` is
-#' supported. For `orm` models, only the logistic family is supported. This is
-#' because the package's Markov simulation logic expects
-#' higher-numbered states to represent worse outcomes, and uses reverse cumulative
-#' probabilities to model the probability of being in state k or worse.
+#' Pass a fit created with [mostm()], which stores the patient data, state
+#' ordering, and column settings that `sops()` requires; models fitted directly
+#' with `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. By
+#' default, [mostm()] fits a cumulative-logit model with reverse cumulative
+#' coding (`reverse = TRUE` for `"vglm"`, `family = "logistic"` for `"orm"`),
+#' which is required because the Markov recursion expects higher-numbered
+#' states to represent worse outcomes and models the probability of being in
+#' state \eqn{k} or worse.
 #'
 #' **Averages:**
 #'
@@ -285,6 +289,7 @@ sops_impl <- function(
   return_draws = FALSE,
   ...
 ) {
+  # Reject visit columns, expand bare variable names, normalize previous state variables to match y levels in model.
   variables <- resolve_prediction_variables(
     variables,
     model,
@@ -292,6 +297,7 @@ sops_impl <- function(
     settings
   )
 
+  # If new data is now pull starting profiles stored in the mostm() fit one row per fitted patient at the first follow-up time.
   data_res <- resolve_markov_source_data(model, newdata, settings)
   newdata_orig <- data_res$source_data
   refit_data <- data_res$refit_data
@@ -343,6 +349,7 @@ sops_impl <- function(
   newdata <- drop_markov_internal_columns(newdata)
   newdata <- ensure_markov_rowid(newdata)
   if (length(variables) > 0L) {
+    # Errors of any variables are missing from profiles and builds the counterfactual grid.
     newdata <- stack_prediction_profiles(newdata, variables)
   }
 
@@ -651,16 +658,19 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 }
 
 
-#' Calculate Averaged State Occupation Probabilities (Marginal Effects)
+#' Calculate Averaged State Occupancy Probabilities (Marginal Effects)
 #'
-#' Averages state occupation probabilities over patients' starting states and
+#' Averages state occupancy probabilities over patients' starting states and
 #' covariates. With `variables = NULL`, uses each patient's observed covariates.
 #' Supply `variables` to set the specified covariates to common values before
 #' averaging, for example to estimate probabilities under each treatment.
 #'
-#' @param model A fitted model object (e.g., `vglm`, `orm`, or `blrm`). For
-#'   `vglm` models, the family must be cumulative-logit with `reverse = TRUE`.
-#'   For `orm` models, the family must be logistic.
+#' @param model A Markov transition model fitted with [mostm()] (using
+#'   `engine = "orm"`, `"vglm"`, or `"blrm"`). Models fitted directly with
+#'   `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. When
+#'   supplying a custom `family` to [mostm()], `"orm"` requires the logistic
+#'   family and `"vglm"` requires cumulative-logit with `reverse = TRUE` (both
+#'   are the defaults).
 #' @param newdata Optional data frame of standardization profiles. When
 #'   supplied, every row supplies a separate starting state and set of
 #'   covariates. The internal `rowid` column is regenerated. If `NULL`, uses

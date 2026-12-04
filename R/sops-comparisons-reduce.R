@@ -310,8 +310,10 @@ aggregate_value <- function(
     mostr_abort("no rows to aggregate")
   }
   out <- work[,
-    lapply(.SD, fun, na.rm = TRUE),
+    # Data.table is a named list of columns. Using .sd applies the function to a
+    # value column within each group and preserves the column name automatically.
     by = group_cols,
+    lapply(.SD, fun, na.rm = TRUE),
     .SDcols = value_col
   ]
   out <- as.data.frame(out)
@@ -455,7 +457,11 @@ avg_comparison_time_benefit_point <- function(
   # the profiles.
   reducer <- profile_array_reducer(
     "comparison",
-    list(estimand = "time_benefit", comparison = comparison, time_map = time_map)
+    list(
+      estimand = "time_benefit",
+      comparison = comparison,
+      time_map = time_map
+    )
   )
   tidy <- profile_tidy_reducer(
     ind,
@@ -486,7 +492,10 @@ avg_comparison_time_benefit_point <- function(
     draw_reduced <- bind_rows_fill(lapply(
       sort(unique(draws$draw_id)),
       function(draw_id) {
-        out <- average(draws[draws$draw_id == draw_id, , drop = FALSE], value_col)
+        out <- average(
+          draws[draws$draw_id == draw_id, , drop = FALSE],
+          value_col
+        )
         out$draw_id <- draw_id
         out
       }
@@ -594,8 +603,17 @@ comparison_scenario <- function(sops_array, index) {
 
 # Time benefit of `comparison` over `reference` for each profile. Both are
 # [profile, time, state] arrays of state distributions.
-time_benefit_profile_values <- function(reference, comparison, times, real_time) {
-  benefit <- matrix(NA_real_, nrow = dim(reference)[1], ncol = dim(reference)[2])
+time_benefit_profile_values <- function(
+  reference,
+  comparison,
+  times,
+  real_time
+) {
+  benefit <- matrix(
+    NA_real_,
+    nrow = dim(reference)[1],
+    ncol = dim(reference)[2]
+  )
   for (time_i in seq_len(dim(reference)[2])) {
     benefit[, time_i] <- ordinal_pairwise_benefit(
       matrix(reference[, time_i, , drop = FALSE], nrow = dim(reference)[1]),

@@ -74,6 +74,7 @@ preflight_execution_plan_designs <- function(
     as.double(rows_per_transition) *
     as.double(n_cols)
   design_bytes <- (initial_cells + transition_cells) * 8
+  #! Consider global options central list + calling function with error handling (if wrong option called)
   workspace_bytes <- execution_plan_max_bytes()
   if (!is.finite(design_bytes) || design_bytes > workspace_bytes) {
     stop_execution_plan_too_large(design_bytes, workspace_bytes)
@@ -90,7 +91,8 @@ preflight_execution_plan_designs <- function(
 # it for any coefficients. The model is one that a public function has checked
 # (`validate_markov_model()`). `predict_markov_sops()` passes rows it has
 # prepared (`rows_prepared = TRUE`); inference code passes the rows stored on
-# an earlier result, which are prepared here.
+# an earlier result, which are prepared here. #! If rows prepared equals true,
+#! prepare_prediction_row() has been called upstream.
 compile_sop_execution_plan <- function(
   model,
   newdata,
@@ -101,6 +103,10 @@ compile_sop_execution_plan <- function(
   if (!rows_prepared) {
     newdata <- prepare_prediction_rows(model, newdata, settings)
   }
+  # Markov MSM builds on model design matrices once for every time point after
+  # the first time point after baseline. We have one row per previous non-absorbing
+  # state per patient and per counterfactual variable.
+  # ? What does MSM stand for??
   components <- markov_msm_build(
     model = model,
     newdata = newdata,
@@ -128,6 +134,7 @@ compile_sop_execution_plan <- function(
       )
     )
   }
+  # creates a list and tags it with an S3 class.
   structure(
     list(
       version = 1L,

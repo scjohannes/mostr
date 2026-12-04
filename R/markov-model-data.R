@@ -1,4 +1,25 @@
 # Markov model data metadata helpers.
+#
+# `mostm()` attaches three data frames to a fitted model (all three keep every
+# column of the post-`subset` input data and only patients with at least one
+# fitted row):
+#
+# - `markov_data` (`markov_model_data()`): only the rows that entered the
+#   likelihood (after `subset` and `na.omit`), in fitted order. Kept strictly
+#   1-to-1 with the model's score matrix so patient-clustered sandwich and
+#   unconditional delta covariances align row-for-row.
+# - `markov_refit_data` (`markov_model_refit_data()`): all post-`subset` rows
+#   of the fitted patients, including rows dropped by `na.omit` during fitting
+#   (for example, a patient with `y = NA` on day 1 whose `yprev` and baseline
+#   covariates on day 1 are observed and whose later days were fitted). Needed
+#   so `markov_starting_profile_data` and bootstrap/FWB draws can both refit
+#   the model (dropping the `y = NA` row again) and still extract that
+#   patient's day-1 starting profile for standardization. Without it, such a
+#   patient would vanish from bootstrap standardization cohorts even though
+#   they were in the point estimate.
+# - `markov_starting_profile_data`: one row per fitted patient taken from
+#   `markov_refit_data` at `first_followup_time` (without
+#   `.mostr_prior_weight`), used as default `newdata`.
 
 # Rebuild the rows used by an rms fit. `subset` is the already evaluated row
 # selection and `weight_column` names the stored row-weight column of `data`.
@@ -325,6 +346,9 @@ markov_model_prior_weight_column <- function(model) {
   markov_model_metadata_attr(model, "markov_prior_weight_column")
 }
 
+# Returns `markov_refit_data` (all post-`subset` rows of fitted patients,
+# including unfitted `na.omit` rows such as a day-1 `y = NA` row needed for
+# bootstrap starting profiles), falling back to `markov_data`. See file header.
 markov_model_refit_data <- function(model) {
   markov_model_metadata_attr(model, "markov_refit_data") %||%
     markov_model_data(model)

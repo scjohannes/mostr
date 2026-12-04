@@ -146,6 +146,8 @@ stop_unsupported_orm_random_effects <- function() {
 }
 
 with_sop_fallback_notification_scope <- function(code) {
+  # This function makes sure that the user only sees the fallback from C++ to R
+  # once, even when the SOP calculations are run many times as part of draws.
   old <- getOption("mostr.sop_fallback_notification")
   if (is.environment(old)) {
     return(force(code))

@@ -44,6 +44,8 @@
 #'
 #' @export
 get_effective_coefs <- function(model, beta = NULL) {
+  #? what is small design matrix
+  #? Is this called effective coefficients? This is a completely useless name for us.
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }

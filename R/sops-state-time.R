@@ -201,6 +201,8 @@ state_time <- function(
     settings = settings,
     include_re = include_re
   )
+  # makes sure that the user provided new data does not contain columns which
+  # are an output of our state time function.
   profile_cols <- profile_output_columns(
     setup$newdata_pred,
     time_var = settings$time_var,
@@ -215,6 +217,8 @@ state_time <- function(
   )
   # `sops()` below receives the stacked prediction rows as supplied `newdata`,
   # so check `times` here against the original profiles.
+  # checks times vector against times variables and value in original data
+  # the model was fit on
   warn_skipped_sop_visits(
     model,
     setup$newdata_orig,
@@ -225,6 +229,8 @@ state_time <- function(
 
   # Posterior totals are summarized from each draw's totals, so `blrm` SOP
   # draws are always needed here.
+  # sop_impl also calls warn_skipped_sop_visits The wrapper function just
+  # ensures that the user only sees the warning once.
   ind <- muffle_skipped_sop_visits(sops_impl(
     model = model,
     newdata = setup$newdata_pred,
@@ -239,9 +245,12 @@ state_time <- function(
     return_draws = inherits(model, "blrm"),
     ...
   ))
+  # pull args from ind (times, include_re, seed, n_draws, conf_level, etc)
   setup <- copy_sops_attrs_to_setup(setup, ind)
   state_sets <- normalize_comparison_state_sets(
     state_sets,
+    # Also allows for states that only occur at baseline and are not a part of
+    # the outcome which is relevant when looking at data with gaps (time as factor)
     summary_state_labels(ind, time_map, baseline_time)
   )
 

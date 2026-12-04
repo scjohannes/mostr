@@ -436,6 +436,25 @@ into a `mostr_warning_dropped_patients` warning. Bootstrap resamples and the
 cohort each draw standardises over therefore hold the same patients as the
 estimate. Patients excluded by `subset` are not counted as dropped.
 
+`mostm()` stores three separate data frames on the fit (all keeping every column
+of the post-`subset` input data and only fitted patients):
+
+- `markov_data` (`markov_model_data()`): only the rows that entered the
+  likelihood (after `subset` and `na.omit`), in fitted order. Kept strictly
+  1-to-1 with the score matrix so patient-clustered sandwich (`robcov_orm()`,
+  `robcov_vglm()`) and unconditional delta covariances align row-for-row.
+- `markov_refit_data` (`markov_model_refit_data()`): all post-`subset` rows of
+  the fitted patients, including individual rows dropped by `na.omit` during
+  fitting (such as a patient with `y = NA` on day 1 whose `yprev` and baseline
+  covariates on day 1 are observed and whose later visits were fitted). Kept
+  separate from `markov_data` so bootstrap and FWB draws can refit the model
+  (dropping the `y = NA` row again) while still extracting that patient's
+  `first_followup_time` row for standardization—otherwise the patient would drop
+  out of bootstrap standardization cohorts despite being in the point estimate.
+- `markov_starting_profile_data`: one row per fitted patient taken from
+  `markov_refit_data` at `first_followup_time` (with `.mostr_prior_weight`
+  removed), used as default `newdata`.
+
 An `inferences()` run owns the inference columns (`inference_columns()`) and
 the attributes listed in `inference_attributes()`
 (`R/sops-result-helpers.R`). `inferences_impl()` clears both with

@@ -1,6 +1,6 @@
 # SOP inference dispatcher and simulation engine.
 
-#' Inference for State Occupation Probabilities and Time Summaries
+#' Inference for State Occupancy Probabilities and Time Summaries
 #'
 #' Adds confidence intervals to SOP, average-time, and comparison objects using
 #' analytical delta, simulation-based, or bootstrap methods. The default is
@@ -428,12 +428,15 @@ inferences <- function(
   return_draws = TRUE,
   use_coefstart = FALSE
 ) {
+  #! We don't need this as this is the first release.
   if (identical(method, "score_bootstrap")) {
     mostr_abort(
       "The score bootstrap (`method = \"score_bootstrap\"`) was removed from ",
       "mostr. Use `method = \"mvn\"`, `\"delta\"`, `\"bootstrap\"`, or `\"fwb\"`."
     )
   }
+  #! -----
+
   method <- match.arg(method, choices = inferences_public_methods())
   check_use_coefstart(use_coefstart, attr(x, "model"), method)
   inferences_internal(
@@ -675,10 +678,7 @@ inferences_impl <- function(
     mostr_abort("`n_draws` must be a single whole number of at least 2.")
   }
 
-  if (
-    method %in% c("bootstrap", "fwb") &&
-      sets_starting_state(x)
-  ) {
+  if (method %in% c("bootstrap", "fwb") && sets_starting_state(x)) {
     stop_starting_state_conditional_only(x)
   }
 
@@ -743,6 +743,8 @@ inferences_impl <- function(
     )
   }
 
+  #! consider removing this function and just using inline code.
+  #! Only used once.
   result <- normalize_inference_result(
     result,
     method = method,

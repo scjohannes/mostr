@@ -32,6 +32,10 @@ stop_include_re_without_blrm <- function(model, include_re) {
 #' @return NULL (invisibly) if valid, otherwise throws an error
 #' @keywords internal
 validate_markov_model <- function(object) {
+  #? Could this be simplified so we just check whether the supplied
+  #? object to is a mostm class, instead of checking all the individual
+  #? fits and whether they match with their engines.
+
   # Unwrap robcov_vglm if needed
   model_chk <- if (inherits(object, "robcov_vglm")) {
     object$vglm_fit
@@ -714,8 +718,10 @@ orm_model_matrix <- function(model, newdata, include_intercept = FALSE) {
   }
 
   design <- model$Design
+  #! I think the function below only covers categorical covariables and could have a better name.
   newdata <- normalize_orm_prediction_data(model, newdata)
 
+  # Assigning options stores the old options while setting the new arguments in the environment.
   oldopts <- options(
     contrasts = c(factor = "contr.treatment", ordered = "contr.treatment"),
     Design.attr = design
@@ -727,7 +733,8 @@ orm_model_matrix <- function(model, newdata, include_intercept = FALSE) {
     },
     add = TRUE
   )
-
+  # makes sure formula helpers are available even when rms not loaded
+  # same formula, with env that contains helpers
   formulano <- add_rms_formula_helpers(model$sformula)
   Terms <- stats::delete.response(
     stats::terms(formulano, specials = "strat")
@@ -740,7 +747,7 @@ orm_model_matrix <- function(model, newdata, include_intercept = FALSE) {
   } else {
     Terms
   }
-
+  # reduces data to those needed for model
   mf <- stats::model.frame(Terms, newdata, na.action = stats::na.pass)
   X <- stats::model.matrix(Terms_ns, mf)[, -1L, drop = FALSE]
 
@@ -927,6 +934,7 @@ fitted_state_values <- function(model, values, column, states) {
   if (is.numeric(fitted) && !is.numeric(values)) {
     return(if (is.integer(fitted)) as.integer(labels) else as.numeric(labels))
   }
+  #? why could we have null in fitted?
   if (is.null(fitted) && is.factor(values)) {
     return(factor(labels, levels = allowed, ordered = is.ordered(values)))
   }
@@ -1065,7 +1073,7 @@ resolve_sop_times <- function(
   data,
   times,
   time_var,
-  default = c("unique", "fast") #* needed only for testing
+  default = c("unique", "fast") # needed only for testing
 ) {
   default <- match.arg(default)
   time_info <- get_time_info(model, data, time_var)

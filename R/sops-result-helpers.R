@@ -173,7 +173,10 @@ drop_unused_comparison_uncertainty <- function(x) {
   if (!comparison_variable_unused(x)) {
     return(x)
   }
-  for (column in intersect(setdiff(inference_columns(), "estimate"), names(x))) {
+  for (column in intersect(
+    setdiff(inference_columns(), "estimate"),
+    names(x)
+  )) {
     x[[column]] <- rep(NA_real_, nrow(x))
   }
   x
@@ -250,6 +253,8 @@ add_null_test <- function(x, null, warn = TRUE) {
 }
 
 with_local_seed <- function(seed, code) {
+  # makes sure the global rng state is not affected by our functions that use
+  # the seed argument.
   if (is.null(seed)) {
     return(force(code))
   }
@@ -271,7 +276,7 @@ with_local_seed <- function(seed, code) {
     add = TRUE
   )
   set.seed(as.integer(seed))
-  force(code)
+  force(code) # We use force so code runs before on.exit.
 }
 
 # `by` as in the marginaleffects package: `FALSE` or `NULL` keeps one row per
@@ -322,9 +327,7 @@ add_observed_by_columns <- function(data, variables, by) {
   for (variable in names(variables)) {
     column <- observed_by_column(variable)
     if (
-      column %in% by &&
-        variable %in% names(data) &&
-        !column %in% names(data)
+      column %in% by && variable %in% names(data) && !column %in% names(data)
     ) {
       data[[column]] <- data[[variable]]
     }
@@ -647,7 +650,7 @@ marginalize_sops_array <- function(
     weight_col <- if (is.null(expanded_weights)) NULL else ".mostr_weight"
 
     result <- array_to_df_individual(
-      sops_array = sops_array,
+      sops_array = sops_array, # The array is patients x  times x states.
       times = times,
       y_levels = y_levels,
       newdata = newdata,
