@@ -933,9 +933,10 @@ mostm_fit_bmostr <- function(
   } else {
     data
   }
+  # `k` and `sp` inside `s()` are settings, not columns (see `mostr_data_vars()`).
   all_needed_vars <- unique(c(
-    all.vars(fixed_formula),
-    if (!is.null(non_po)) all.vars(non_po) else character(0),
+    mostr_data_vars(fixed_formula),
+    if (!is.null(non_po)) mostr_data_vars(non_po) else character(0),
     re_parsed$group_vars,
     re_parsed$slope_vars
   ))
@@ -3095,8 +3096,8 @@ bmostr_prepare_path_spec <- function(
   # Identify fully observed transitions (exact state & recorded previous state
   # & complete covariates / RE variables).
   all_rhs_vars <- unique(c(
-    setdiff(all.vars(fixed_formula), all.vars(fixed_formula[[2L]])),
-    if (!is.null(non_po)) all.vars(non_po) else character(0),
+    setdiff(mostr_data_vars(fixed_formula), all.vars(fixed_formula[[2L]])),
+    if (!is.null(non_po)) mostr_data_vars(non_po) else character(0),
     re_parsed$group_vars,
     re_parsed$slope_vars
   ))
@@ -4550,15 +4551,40 @@ bmostr_resolve_re_mode <- function(
   "fitted"
 }
 
+# Variables that SOP prediction changes along a trajectory: the visit time, the
+# gap since the previous visit, and the previous state(s). A random slope on any
+# of them takes a new value at every visit or for every origin state.
+bmostr_re_dynamic_vars <- function(settings) {
+  unique(as.character(c(
+    settings$time_var,
+    settings$gap_var,
+    settings$p_var,
+    settings$p2_var
+  )))
+}
+
 # Classify every prediction row and RE term into fitted-draw vs GH-marginalized.
 # Never silently sets b_i = 0: any unseen level (or nuisance RE under
-# `re_mode = "marginal"`) is integrated out via 9-point Gauss-Hermite quadrature.
+# `re_mode = "marginal"`) is integrated out via Gauss-Hermite quadrature.
+#
+# A term is "dynamic" when its slope uses a variable in `dyn_vars` (see
+# `bmostr_re_dynamic_vars()`): its slope must then be evaluated on each visit's
+# design rows, not on the supplied prediction row, because the Stan likelihood
+# evaluates it row by row. Freezing it at the prediction row's value gave SOPs
+# off by up to 0.05 for `(1 + time || center)`. Marginalized dynamic terms
+# cannot be folded into the single combined SD of the static terms (their
+# contribution to the linear predictor is no longer the same scalar at every
+# visit), so they are flagged in `marg_dyn` and get their own quadrature
+# dimension; `w_marg` holds the static marginalized terms only. With the
+# default `dyn_vars = character(0)` every term is static, which is exact when
+# each row is predicted on its own (one-step predictions).
 bmostr_classify_re_profiles <- function(
   model,
   newdata,
   draw_indices,
   re_mode = c("fitted", "marginal"),
-  cond_vars = character(0)
+  cond_vars = character(0),
+  dyn_vars = character(0)
 ) {
   re_mode <- match.arg(re_mode)
   n_rows <- nrow(newdata)
@@ -4569,6 +4595,7 @@ bmostr_classify_re_profiles <- function(
       has_re = FALSE,
       fitted_offset = NULL,
       w_marg = matrix(0.0, nrow = n_rows, ncol = 0L),
+      marg_dyn = matrix(FALSE, nrow = n_rows, ncol = 0L),
       re_sd_sub = matrix(0.0, nrow = n_draws, ncol = 0L),
       seen_cols_info = list()
     ))
@@ -4577,10 +4604,13 @@ bmostr_classify_re_profiles <- function(
   terms <- model$re_spec$terms
   n_re <- length(terms)
   cond_vars <- as.character(cond_vars %||% character(0))
+  dyn_vars <- as.character(dyn_vars %||% character(0))
 
-  # w_marg[i, r] = (slope_{i,r})^2 when RE term r is marginalized for row i,
-  # else 0.
+  # w_marg[i, r] = (slope_{i,r})^2 when static RE term r is marginalized for
+  # row i, else 0.
   w_marg <- matrix(0.0, nrow = n_rows, ncol = n_re)
+  # marg_dyn[i, r] = TRUE when dynamic RE term r is marginalized for row i.
+  marg_dyn <- matrix(FALSE, nrow = n_rows, ncol = n_re)
   # Per-term classification for seen REs.
   term_info <- vector("list", n_re)
 
@@ -4592,14 +4622,26 @@ bmostr_classify_re_profiles <- function(
     is_cond <- length(cond_vars) > 0L && all(tm$group_vars %in% cond_vars)
     use_fitted <- is_seen & (identical(re_mode, "fitted") || is_cond)
 
+    slope_vars <- if (!isTRUE(tm$is_intercept) && !is.null(tm$slope_spec$terms)) {
+      all.vars(tm$slope_spec$terms)
+    } else {
+      character(0)
+    }
+    dynamic <- any(slope_vars %in% dyn_vars)
+
     slope_vals <- bmostr_eval_re_slope(tm, newdata)
-    w_marg[!use_fitted, r] <- slope_vals[!use_fitted]^2
+    if (dynamic) {
+      marg_dyn[!use_fitted, r] <- TRUE
+    } else {
+      w_marg[!use_fitted, r] <- slope_vals[!use_fitted]^2
+    }
 
     term_info[[r]] <- list(
       label = tm$label,
       matched = matched,
       use_fitted = use_fitted,
       slope_vals = slope_vals,
+      dynamic = dynamic,
       levels = tm$levels
     )
   }
@@ -4611,80 +4653,283 @@ bmostr_classify_re_profiles <- function(
     has_re = TRUE,
     term_info = term_info,
     w_marg = w_marg,
+    marg_dyn = marg_dyn,
     re_sd_sub = re_sd_sub
   )
 }
 
-# Build sparse seen-RE augmentation columns `[n_sub x L_seen]` and matching
-# posterior draws `[L_seen x D]` for a subset of rows `row_idx`.
-bmostr_build_seen_re_aug <- function(model, re_cls, row_idx, draw_indices) {
-  n_sub <- length(row_idx)
-  n_draws <- length(draw_indices)
-  if (!isTRUE(re_cls$has_re)) {
-    return(list(
-      X_re = matrix(numeric(0), nrow = n_sub, ncol = 0L),
-      B_re = matrix(numeric(0), nrow = 0L, ncol = n_draws)
-    ))
+# Dynamic RE terms that are marginalized for at least one of `rows`.
+bmostr_re_dyn_marg_terms <- function(re_cls, rows) {
+  if (!isTRUE(re_cls$has_re) || ncol(re_cls$marg_dyn) == 0L) {
+    return(integer())
   }
-
-  x_cols <- list()
-  b_rows <- list()
-  for (ti in re_cls$term_info) {
-    uf <- ti$use_fitted[row_idx]
-    if (!any(uf)) {
-      next
-    }
-    m_sub <- ti$matched[row_idx]
-    sv_sub <- ti$slope_vals[row_idx]
-    u_levs <- sort(unique(m_sub[uf]))
-    re_mat <- model$draws_re[[ti$label]][draw_indices, u_levs, drop = FALSE]
-    for (k in seq_along(u_levs)) {
-      lev <- u_levs[k]
-      hit <- uf & (m_sub == lev)
-      col_v <- numeric(n_sub)
-      col_v[hit] <- sv_sub[hit]
-      x_cols[[length(x_cols) + 1L]] <- col_v
-      b_rows[[length(b_rows) + 1L]] <- as.double(re_mat[, k])
-    }
-  }
-
-  if (length(x_cols) == 0L) {
-    return(list(
-      X_re = matrix(numeric(0), nrow = n_sub, ncol = 0L),
-      B_re = matrix(numeric(0), nrow = 0L, ncol = n_draws)
-    ))
-  }
-  X_re <- do.call(cbind, x_cols)
-  storage.mode(X_re) <- "double"
-  B_re <- do.call(rbind, b_rows)
-  storage.mode(B_re) <- "double"
-  list(X_re = X_re, B_re = B_re)
+  which(colSums(re_cls$marg_dyn[rows, , drop = FALSE]) > 0)
 }
 
-# Augment a compiled `plan_npo` with seen-RE columns `X_re` (`[U x L_seen]`)
-# and augment `theta_draws` (`[P_tot x D]`) with `B_re` (`[L_seen x D]`).
-bmostr_augment_plan_and_theta <- function(plan, X_re, theta_draws, B_re) {
-  L <- ncol(X_re)
-  if (L == 0L) {
-    return(list(plan = plan, theta_draws = theta_draws))
+# Tensor-product Gauss-Hermite grid over the standard normal variables of the
+# marginalized random effects: one dimension for the combined static terms
+# (when `has_static`) and one per marginalized dynamic term. Returns `z`
+# (`[n_nodes x (1 + n_dyn)]`, column 1 = static variable, 0 when absent) and
+# `w` (weights summing to 1).
+bmostr_re_quad_grid <- function(n_gh, has_static, n_dyn) {
+  n_dim <- as.integer(isTRUE(has_static)) + as.integer(n_dyn)
+  if (n_dim == 0L) {
+    return(list(z = matrix(0.0, nrow = 1L, ncol = 1L + n_dyn), w = 1.0))
   }
+  # Each dimension multiplies the work by `n_gh` (a full SOP recursion per
+  # node); four dimensions would be 6561 recursions per posterior draw.
+  if (n_dim > 3L) {
+    mostr_abort(
+      "Integrating out these random effects needs a ", n_dim, "-dimensional ",
+      "quadrature: each random slope on the time variable or the previous ",
+      "state takes a new value at every visit, so it cannot be combined with ",
+      "the other random effects and needs its own dimension. At most 3 are ",
+      "supported. Predict for grouping levels seen in the fit with ",
+      "`re_mode = \"fitted\"` (`include_re = TRUE`), or refit with fewer such ",
+      "random slopes."
+    )
+  }
+  gh <- bmostr_gh_std_normal(n_gh)
+  n_q <- length(gh$nodes)
+  idx <- as.matrix(expand.grid(rep(list(seq_len(n_q)), n_dim)))
+  z_dims <- matrix(gh$nodes[idx], nrow = nrow(idx))
+  w <- apply(matrix(gh$weights[idx], nrow = nrow(idx)), 1L, prod)
+  z <- if (isTRUE(has_static)) {
+    z_dims
+  } else {
+    cbind(0.0, z_dims)
+  }
+  list(z = z, w = as.double(w))
+}
+
+# Design rows of every visit of a first-order SOP recursion, built exactly as
+# `compile_sop_nonpo_plan()` builds them: `init` (visit 1, one row per
+# profile), `mix` (visit 1 of missing-start profiles, one row per candidate
+# start state, state inner) and `trans` (visits 2..T, origins outer, profiles
+# inner). `*_prof` maps each row to its profile in `newdata_u`.
+bmostr_sop_visit_frames <- function(
+  model,
+  newdata_u,
+  times,
+  settings,
+  time_info,
+  mix_spec = NULL
+) {
+  nd <- if (!is.null(mix_spec)) mix_spec$newdata_u_safe else newdata_u
+  U <- nrow(nd)
+  T_len <- length(times)
+  ylevel_names <- as_state_labels(settings$y_levels)
+  absorb_idx <- which(ylevel_names %in% as_state_labels(settings$absorb))
+  non_absorb_idx <- setdiff(seq_along(ylevel_names), absorb_idx)
+  O <- length(non_absorb_idx)
+
+  init <- assign_sop_visit(nd, settings, times, 1L, time_info)
+  mix <- NULL
+  mix_prof <- integer()
+  if (!is.null(mix_spec)) {
+    mix_rows <- prepare_prediction_rows(model, mix_spec$mix_rows_base, settings)
+    mix <- assign_sop_visit(mix_rows, settings, times, 1L, time_info)
+    mix_prof <- rep(as.integer(mix_spec$miss_u_idx), each = mix_spec$S)
+  }
+  trans <- vector("list", max(0L, T_len - 1L))
+  if (T_len >= 2L) {
+    p_var <- settings$p_var
+    edata_base <- nd[rep(seq_len(U), times = O), , drop = FALSE]
+    edata_base[[p_var]] <- make_previous_state_column(
+      states = ylevel_names[non_absorb_idx],
+      prototype = nd[[p_var]],
+      n = U,
+      p_var = p_var
+    )
+    for (it in 2L:T_len) {
+      trans[[it - 1L]] <- assign_sop_visit(edata_base, settings, times, it, time_info)
+    }
+  }
+  list(
+    nd = nd,
+    init = init,
+    init_prof = seq_len(U),
+    mix = mix,
+    mix_prof = mix_prof,
+    trans = trans,
+    trans_prof = rep(seq_len(U), times = O)
+  )
+}
+
+# Random-effect contributions on one design frame `frame` whose rows belong to
+# profiles `prof` (indices into the rows classified in `re_cls`):
+#   off  `[D x n]` fitted-RE offset, slopes evaluated on `frame`;
+#   dyn  `[n x length(dyn_terms)]` slope of each marginalized dynamic term
+#        (0 where that term uses its fitted draws).
+# Static terms reuse the slope of the prediction row: their slope variables are
+# the same on every frame.
+bmostr_re_frame_values <- function(model, re_cls, frame, prof, draw_indices, dyn_terms) {
+  n <- length(prof)
+  D <- length(draw_indices)
+  off <- matrix(0.0, nrow = D, ncol = n)
+  dyn <- matrix(0.0, nrow = n, ncol = length(dyn_terms))
+  if (!isTRUE(re_cls$has_re)) {
+    return(list(off = off, dyn = dyn))
+  }
+  for (r in seq_along(re_cls$term_info)) {
+    ti <- re_cls$term_info[[r]]
+    uf <- ti$use_fitted[prof]
+    md <- re_cls$marg_dyn[prof, r]
+    if (!any(uf) && !any(md)) {
+      next
+    }
+    sv <- if (isTRUE(ti$dynamic)) {
+      bmostr_eval_re_slope(model$re_spec$terms[[r]], frame)
+    } else {
+      ti$slope_vals[prof]
+    }
+    if (any(uf)) {
+      idx <- which(uf)
+      re_mat <- model$draws_re[[ti$label]][draw_indices, ti$matched[prof[idx]], drop = FALSE]
+      off[, idx] <- off[, idx] + sweep(re_mat, 2L, sv[idx], "*")
+    }
+    j <- match(r, dyn_terms)
+    if (!is.na(j) && any(md)) {
+      dyn[md, j] <- sv[md]
+    }
+  }
+  list(off = off, dyn = dyn)
+}
+
+# Record-updated starting-state weights (`re_mode = "fitted"` on the stored
+# cohort) add one RE offset per patient to every step of the patient's observed
+# record in compiled code. A fitted random slope on time or the previous state
+# changes along that record, so the weights would be wrong; refuse instead.
+bmostr_check_dynamic_start_offsets <- function(re_cls, miss_rows, mode, re_mode) {
+  if (!isTRUE(re_cls$has_re) || length(miss_rows) == 0L ||
+    !identical(mode, "updated") || !identical(re_mode, "fitted")) {
+    return(invisible(NULL))
+  }
+  for (ti in re_cls$term_info) {
+    if (isTRUE(ti$dynamic) && any(ti$use_fitted[miss_rows])) {
+      mostr_abort(
+        "Cannot predict for stored patients with a missing starting state ",
+        "from their fitted random effect `", ti$label, "`: its slope changes ",
+        "along each patient's record, and the starting-state weights updated ",
+        "from that record assume one offset per patient. Use ",
+        "`re_mode = \"marginal\"` (`include_re = FALSE`) or supply `newdata`."
+      )
+    }
+  }
+  invisible(NULL)
+}
+
+# Build sparse seen-RE augmentation columns and matching posterior draws for a
+# subset of rows `row_idx`, on every design frame of `frames` (from
+# `bmostr_sop_visit_frames()`, with `*_prof` indexing into `row_idx`). Fitted
+# terms give one column per (term, level) with its draws in `B_re`; each
+# marginalized dynamic term in `dyn_terms` gives one more column whose `B_re`
+# row (`dyn_pos`) is a placeholder the caller fills with node * SD.
+bmostr_build_seen_re_aug <- function(model, re_cls, row_idx, draw_indices, frames, dyn_terms = integer()) {
+  n_draws <- length(draw_indices)
+  has_mix <- !is.null(frames$mix)
+  frame_list <- c(list(frames$init), if (has_mix) list(frames$mix), frames$trans)
+  prof_list <- c(
+    list(frames$init_prof),
+    if (has_mix) list(frames$mix_prof),
+    rep(list(frames$trans_prof), length(frames$trans))
+  )
+  n_f <- length(frame_list)
+  x_cols <- rep(list(list()), n_f)
+  b_rows <- list()
+  dyn_pos <- integer()
+
+  if (isTRUE(re_cls$has_re)) {
+    for (r in seq_along(re_cls$term_info)) {
+      ti <- re_cls$term_info[[r]]
+      uf <- ti$use_fitted[row_idx]
+      j_dyn <- match(r, dyn_terms)
+      if (!any(uf) && is.na(j_dyn)) {
+        next
+      }
+      sv_f <- lapply(seq_len(n_f), function(f) {
+        if (isTRUE(ti$dynamic)) {
+          bmostr_eval_re_slope(model$re_spec$terms[[r]], frame_list[[f]])
+        } else {
+          ti$slope_vals[row_idx][prof_list[[f]]]
+        }
+      })
+      if (any(uf)) {
+        m_sub <- ti$matched[row_idx]
+        u_levs <- sort(unique(m_sub[uf]))
+        re_mat <- model$draws_re[[ti$label]][draw_indices, u_levs, drop = FALSE]
+        for (k in seq_along(u_levs)) {
+          hit_u <- uf & (m_sub == u_levs[k])
+          for (f in seq_len(n_f)) {
+            hit <- hit_u[prof_list[[f]]]
+            col_v <- numeric(length(hit))
+            col_v[hit] <- sv_f[[f]][hit]
+            x_cols[[f]][[length(x_cols[[f]]) + 1L]] <- col_v
+          }
+          b_rows[[length(b_rows) + 1L]] <- as.double(re_mat[, k])
+        }
+      }
+      if (!is.na(j_dyn)) {
+        md <- re_cls$marg_dyn[row_idx, r]
+        for (f in seq_len(n_f)) {
+          hit <- md[prof_list[[f]]]
+          col_v <- numeric(length(hit))
+          col_v[hit] <- sv_f[[f]][hit]
+          x_cols[[f]][[length(x_cols[[f]]) + 1L]] <- col_v
+        }
+        b_rows[[length(b_rows) + 1L]] <- rep(0.0, n_draws)
+        dyn_pos <- c(dyn_pos, length(b_rows))
+      }
+    }
+  }
+
+  to_mat <- function(cols, n) {
+    if (length(cols) == 0L) {
+      return(matrix(numeric(0), nrow = n, ncol = 0L))
+    }
+    m <- do.call(cbind, cols)
+    storage.mode(m) <- "double"
+    m
+  }
+  X_f <- lapply(seq_len(n_f), function(f) to_mat(x_cols[[f]], length(prof_list[[f]])))
+  B_re <- if (length(b_rows) == 0L) {
+    matrix(numeric(0), nrow = 0L, ncol = n_draws)
+  } else {
+    m <- do.call(rbind, b_rows)
+    storage.mode(m) <- "double"
+    m
+  }
+  list(
+    X_init = X_f[[1L]],
+    X_mix = if (has_mix) X_f[[2L]] else NULL,
+    X_trans = X_f[(1L + as.integer(has_mix) + seq_along(frames$trans))],
+    B_re = B_re,
+    dyn_pos = dyn_pos
+  )
+}
+
+# Augment a compiled `plan_npo` with RE columns built per design frame by
+# `bmostr_build_seen_re_aug()` (`aug_re`), and `theta_draws` (`[P_tot x D]`)
+# with its `B_re` (`[L x D]`). Returns the theta rows of the dynamic-term
+# placeholders in `dyn_theta_rows`.
+bmostr_augment_plan_and_theta <- function(plan, aug_re, theta_draws) {
+  B_re <- aug_re$B_re
+  L <- nrow(B_re)
   p_loc <- ncol(plan$X_loc_init)
-  O <- length(plan$non_absorb_idx)
+  if (L == 0L) {
+    return(list(plan = plan, theta_draws = theta_draws, dyn_theta_rows = integer()))
+  }
 
   plan2 <- plan
-  plan2$X_loc_init <- cbind(plan$X_loc_init, X_re)
+  plan2$X_loc_init <- cbind(plan$X_loc_init, aug_re$X_init)
   if (length(plan$miss_u_idx) > 0L && nrow(plan$X_loc_init_mix) > 0L) {
-    S_mix <- length(plan$start_state_idx)
-    X_re_mix <- X_re[rep(plan$miss_u_idx, each = S_mix), , drop = FALSE]
-    plan2$X_loc_init_mix <- cbind(plan$X_loc_init_mix, X_re_mix)
+    plan2$X_loc_init_mix <- cbind(plan$X_loc_init_mix, aug_re$X_mix)
   }
   if (length(plan$X_loc_trans) > 0L) {
-    # Visits 2..T stack origins outer, profiles inner (`O * U` rows).
-    X_re_trans <- X_re[rep(seq_len(nrow(X_re)), times = O), , drop = FALSE]
-    plan2$X_loc_trans <- lapply(
-      plan$X_loc_trans,
-      function(Xt) cbind(Xt, X_re_trans)
-    )
+    # Visits 2..T stack origins outer, profiles inner (`O * U` rows); the RE
+    # columns were evaluated on these same rows, so time and previous-state
+    # slopes take each visit's and origin's value.
+    plan2$X_loc_trans <- Map(cbind, plan$X_loc_trans, aug_re$X_trans)
   }
 
   # Insert B_re immediately after beta (1 + p_loc) inside theta = [alpha, beta, delta, gamma].
@@ -4698,7 +4943,11 @@ bmostr_augment_plan_and_theta <- function(plan, X_re, theta_draws, B_re) {
   theta2 <- rbind(top, B_re, bot)
   storage.mode(theta2) <- "double"
 
-  list(plan = plan2, theta_draws = theta2)
+  list(
+    plan = plan2,
+    theta_draws = theta2,
+    dyn_theta_rows = 1L + p_loc + as.integer(aug_re$dyn_pos)
+  )
 }
 
 # Pure-R exact posterior SOP draw evaluator for `bmostr_fit` (used when
@@ -4742,32 +4991,43 @@ bmostr_predict_sops_r <- function(
     newdata = newdata,
     draw_indices = draw_indices,
     re_mode = re_mode,
-    cond_vars = cond_vars
+    cond_vars = cond_vars,
+    dyn_vars = bmostr_re_dynamic_vars(settings)
   )
+  dyn_terms <- bmostr_re_dyn_marg_terms(re_cls, seq_len(n_pat))
 
-  # Compute exact fitted-RE offset matrix [D x n_pat] and marginal SD [D x n_pat].
-  re_fit_off <- matrix(0.0, nrow = D, ncol = n_pat)
+  # Fitted-RE offset [D x n_pat] on the prediction rows (used only for the
+  # starting-state weights) and SD [D x n_pat] of the combined static
+  # marginalized terms.
+  re_fit_off <- bmostr_re_frame_values(
+    model, re_cls, newdata, seq_len(n_pat), draw_indices, integer()
+  )$off
   sigma_marg <- matrix(0.0, nrow = D, ncol = n_pat)
-  if (isTRUE(re_cls$has_re)) {
-    for (ti in re_cls$term_info) {
-      if (any(ti$use_fitted)) {
-        idx_u <- which(ti$use_fitted)
-        re_mat <- model$draws_re[[ti$label]][draw_indices, ti$matched[idx_u], drop = FALSE]
-        re_fit_off[, idx_u] <- re_fit_off[, idx_u] +
-          sweep(re_mat, 2L, ti$slope_vals[idx_u], "*")
-      }
-    }
-    if (any(re_cls$w_marg > 0)) {
-      # re_sd_sub^2 is [D x n_re], t(w_marg) is [n_re x n_pat]; pmax() drops
-      # matrix dims in R so preserve [D x n_pat] explicitly.
-      var_m <- (re_cls$re_sd_sub^2) %*% t(re_cls$w_marg)
-      sigma_marg <- matrix(sqrt(pmax(0.0, as.double(var_m))), nrow = D, ncol = n_pat)
-    }
+  if (isTRUE(re_cls$has_re) && any(re_cls$w_marg > 0)) {
+    # re_sd_sub^2 is [D x n_re], t(w_marg) is [n_re x n_pat]; pmax() drops
+    # matrix dims in R so preserve [D x n_pat] explicitly.
+    var_m <- (re_cls$re_sd_sub^2) %*% t(re_cls$w_marg)
+    sigma_marg <- matrix(sqrt(pmax(0.0, as.double(var_m))), nrow = D, ncol = n_pat)
   }
-
-  has_marg <- any(sigma_marg > 0)
-  gh <- if (has_marg) bmostr_gh_std_normal(n_gh) else list(nodes = 0.0, weights = 1.0)
+  quad <- bmostr_re_quad_grid(
+    n_gh,
+    has_static = any(sigma_marg > 0),
+    n_dyn = length(dyn_terms)
+  )
+  sd_dyn <- re_cls$re_sd_sub[, dyn_terms, drop = FALSE]
   theta_sub <- model$draws_theta[draw_indices, , drop = FALSE]
+
+  # Linear-predictor shift of the rows of one design frame (`v` from
+  # `bmostr_re_frame_values()`, rows belonging to profiles `prof`) for draw `d`
+  # at quadrature node `q`: fitted REs with slopes evaluated on the frame, plus
+  # the static and dynamic marginalized REs at the node.
+  frame_shift <- function(v, prof, d, q) {
+    s <- v$off[d, ] + quad$z[q, 1L] * sigma_marg[d, prof]
+    if (length(dyn_terms) > 0L) {
+      s <- s + as.double(v$dyn %*% (quad$z[q, -1L] * sd_dyn[d, ]))
+    }
+    s
+  }
 
   # Pre-evaluate design matrices for Visit 1 and Visits 2..T (first-order) or
   # handle second-order cleanly.
@@ -4783,13 +5043,23 @@ bmostr_predict_sops_r <- function(
       start_context = start_context,
       orig_row_idx = orig_row_idx
     )
-    newdata_safe <- if (!is.null(mix_spec)) mix_spec$newdata_u_safe else newdata
+    frames <- bmostr_sop_visit_frames(
+      model = model,
+      newdata_u = newdata,
+      times = resolved_times,
+      settings = settings,
+      time_info = time_info,
+      mix_spec = mix_spec
+    )
     des1_mix <- NULL
+    v_mix <- NULL
     p0_w <- NULL
     if (!is.null(mix_spec)) {
-      mix_rows_prep <- prepare_prediction_rows(model, mix_spec$mix_rows_base, settings)
-      d1_mix <- assign_sop_visit(mix_rows_prep, settings, resolved_times, 1L, time_info)
-      des1_mix <- mostr_nonpo_eval_design(model, d1_mix)
+      des1_mix <- mostr_nonpo_eval_design(model, frames$mix)
+      v_mix <- bmostr_re_frame_values(
+        model, re_cls, frames$mix, frames$mix_prof, draw_indices, dyn_terms
+      )
+      bmostr_check_dynamic_start_offsets(re_cls, mix_spec$miss_u_idx, mix_spec$mode, re_mode)
       re_off_miss <- if (isTRUE(re_cls$has_re)) {
         t(re_fit_off[, mix_spec$miss_u_idx, drop = FALSE])
       } else {
@@ -4807,22 +5077,14 @@ bmostr_predict_sops_r <- function(
       )
     }
 
-    d1 <- assign_sop_visit(newdata_safe, settings, resolved_times, 1L, time_info)
-    des1 <- mostr_nonpo_eval_design(model, d1)
-    des_trans <- vector("list", max(0L, n_times - 1L))
-    if (n_times >= 2L) {
-      edata_base <- newdata_safe[rep(seq_len(n_pat), times = O), , drop = FALSE]
-      edata_base[[p_var]] <- make_previous_state_column(
-        states = ylevel_names[non_absorb_idx],
-        prototype = newdata_safe[[p_var]],
-        n = n_pat,
-        p_var = p_var
-      )
-      for (it in 2L:n_times) {
-        edata_t <- assign_sop_visit(edata_base, settings, resolved_times, it, time_info)
-        des_trans[[it - 1L]] <- mostr_nonpo_eval_design(model, edata_t)
-      }
-    }
+    des1 <- mostr_nonpo_eval_design(model, frames$init)
+    v1 <- bmostr_re_frame_values(
+      model, re_cls, frames$init, frames$init_prof, draw_indices, dyn_terms
+    )
+    des_trans <- lapply(frames$trans, function(fr) mostr_nonpo_eval_design(model, fr))
+    v_trans <- lapply(frames$trans, function(fr) {
+      bmostr_re_frame_values(model, re_cls, fr, frames$trans_prof, draw_indices, dyn_terms)
+    })
 
     P_out <- array(
       0.0,
@@ -4832,19 +5094,16 @@ bmostr_predict_sops_r <- function(
 
     for (d in seq_len(D)) {
       th <- as.double(theta_sub[d, ])
-      off_d <- re_fit_off[d, ]
-      sig_d <- sigma_marg[d, ]
       acc <- array(0.0, dim = c(n_pat, n_times, K))
 
-      for (q in seq_along(gh$nodes)) {
-        shift_q <- off_d + gh$nodes[q] * sig_d
+      for (q in seq_along(quad$w)) {
         eta1 <- mostr_nonpo_eval_eta(spec, des1$X_loc, des1$Z_npo, th)
-        eta1 <- sweep(eta1, 1L, shift_q, "+")
+        eta1 <- sweep(eta1, 1L, frame_shift(v1, frames$init_prof, d, q), "+")
         S <- lp_to_probs(eta1, spec$M)
         if (!is.null(mix_spec)) {
           miss_u <- mix_spec$miss_u_idx
           S_st <- mix_spec$S
-          shift_mix <- rep(shift_q[miss_u], each = S_st)
+          shift_mix <- frame_shift(v_mix, frames$mix_prof, d, q)
           eta1_mix <- mostr_nonpo_eval_eta(spec, des1_mix$X_loc, des1_mix$Z_npo, th)
           eta1_mix <- sweep(eta1_mix, 1L, shift_mix, "+")
           P_mix <- lp_to_probs(eta1_mix, spec$M)
@@ -4853,12 +5112,12 @@ bmostr_predict_sops_r <- function(
             S[miss_u[ui], ] <- as.numeric(crossprod(p0_w[rows_u, d], P_mix[rows_u, , drop = FALSE]))
           }
         }
-        acc[, 1L, ] <- acc[, 1L, ] + gh$weights[q] * S
+        acc[, 1L, ] <- acc[, 1L, ] + quad$w[q] * S
 
         if (n_times >= 2L) {
-          shift_trans <- rep(shift_q, times = O)
           for (it in 2L:n_times) {
             des_t <- des_trans[[it - 1L]]
+            shift_trans <- frame_shift(v_trans[[it - 1L]], frames$trans_prof, d, q)
             eta_t <- mostr_nonpo_eval_eta(spec, des_t$X_loc, des_t$Z_npo, th)
             eta_t <- sweep(eta_t, 1L, shift_trans, "+")
             Pr <- lp_to_probs(eta_t, spec$M)
@@ -4871,7 +5130,7 @@ bmostr_predict_sops_r <- function(
               S_next <- S_next + Pr[rows_o, , drop = FALSE] * S[, non_absorb_idx[o]]
             }
             S <- S_next
-            acc[, it, ] <- acc[, it, ] + gh$weights[q] * S
+            acc[, it, ] <- acc[, it, ] + quad$w[q] * S
           }
         }
       }
@@ -4886,21 +5145,45 @@ bmostr_predict_sops_r <- function(
     dim = c(D, n_pat, n_times, K),
     dimnames = list(draw_indices, rownames(newdata), resolved_times, ylevel_names)
   )
+  pat_prof <- seq_len(n_pat)
   d1 <- assign_sop_visit(newdata, settings, resolved_times, 1L, time_info)
   des1 <- mostr_nonpo_eval_design(model, d1)
+  v1 <- bmostr_re_frame_values(model, re_cls, d1, pat_prof, draw_indices, dyn_terms)
   orig_p1_idx <- match(as_state_labels(newdata[[p_var]]), ylevel_names)
+
+  # Design and RE values for every (visit, prev2, prev1) once, outside the
+  # draw and node loops; random slopes on either previous state or on time
+  # are evaluated on these rows.
+  pair_frames <- vector("list", max(0L, n_times - 1L))
+  if (n_times >= 2L) {
+    for (it in 2L:n_times) {
+      pair_frames[[it - 1L]] <- lapply(non_absorb_idx, function(s2) {
+        lapply(non_absorb_idx, function(s1) {
+          ed <- assign_sop_visit(newdata, settings, resolved_times, it, time_info)
+          ed[[p_var]] <- make_previous_state_column(ylevel_names[s1], newdata[[p_var]], n_pat, p_var)
+          ed[[p2_var]] <- make_previous_state_column(ylevel_names[s2], newdata[[p2_var]], n_pat, p2_var)
+          list(
+            des = mostr_nonpo_eval_design(model, ed),
+            v = bmostr_re_frame_values(model, re_cls, ed, pat_prof, draw_indices, dyn_terms)
+          )
+        })
+      })
+    }
+  }
 
   for (d in seq_len(D)) {
     th <- as.double(theta_sub[d, ])
-    off_d <- re_fit_off[d, ]
-    sig_d <- sigma_marg[d, ]
     acc <- array(0.0, dim = c(n_pat, n_times, K))
 
-    for (q in seq_along(gh$nodes)) {
-      shift_q <- off_d + gh$nodes[q] * sig_d
-      eta1 <- sweep(mostr_nonpo_eval_eta(spec, des1$X_loc, des1$Z_npo, th), 1L, shift_q, "+")
+    for (q in seq_along(quad$w)) {
+      eta1 <- sweep(
+        mostr_nonpo_eval_eta(spec, des1$X_loc, des1$Z_npo, th),
+        1L,
+        frame_shift(v1, pat_prof, d, q),
+        "+"
+      )
       P1 <- lp_to_probs(eta1, spec$M)
-      acc[, 1L, ] <- acc[, 1L, ] + gh$weights[q] * P1
+      acc[, 1L, ] <- acc[, 1L, ] + quad$w[q] * P1
 
       # Joint distribution over (prev2, prev1): [n_pat, K, K]
       J2 <- array(0.0, dim = c(n_pat, K, K))
@@ -4916,15 +5199,19 @@ bmostr_predict_sops_r <- function(
               J_next[, a, a] <- apply(J2[, , a, drop = FALSE], 1L, sum)
             }
           }
-          for (s2 in non_absorb_idx) {
-            for (s1 in non_absorb_idx) {
+          for (i2 in seq_along(non_absorb_idx)) {
+            s2 <- non_absorb_idx[i2]
+            for (i1 in seq_along(non_absorb_idx)) {
+              s1 <- non_absorb_idx[i1]
               w_pair <- J2[, s2, s1]
               if (all(w_pair == 0)) next
-              ed <- assign_sop_visit(newdata, settings, resolved_times, it, time_info)
-              ed[[p_var]] <- make_previous_state_column(ylevel_names[s1], newdata[[p_var]], n_pat, p_var)
-              ed[[p2_var]] <- make_previous_state_column(ylevel_names[s2], newdata[[p2_var]], n_pat, p2_var)
-              des_p <- mostr_nonpo_eval_design(model, ed)
-              eta_p <- sweep(mostr_nonpo_eval_eta(spec, des_p$X_loc, des_p$Z_npo, th), 1L, shift_q, "+")
+              pf <- pair_frames[[it - 1L]][[i2]][[i1]]
+              eta_p <- sweep(
+                mostr_nonpo_eval_eta(spec, pf$des$X_loc, pf$des$Z_npo, th),
+                1L,
+                frame_shift(pf$v, pat_prof, d, q),
+                "+"
+              )
               Pp <- lp_to_probs(eta_p, spec$M)
               for (k in seq_len(K)) {
                 J_next[, s1, k] <- J_next[, s1, k] + w_pair * Pp[, k]
@@ -4933,7 +5220,7 @@ bmostr_predict_sops_r <- function(
           }
           J2 <- J_next
           marg_t <- apply(J2, c(1L, 3L), sum)
-          acc[, it, ] <- acc[, it, ] + gh$weights[q] * marg_t
+          acc[, it, ] <- acc[, it, ] + quad$w[q] * marg_t
         }
       }
     }
@@ -4999,11 +5286,14 @@ bmostr_predict_sops_draws <- function(
     newdata = newdata,
     draw_indices = draw_indices,
     re_mode = re_mode,
-    cond_vars = cond_vars
+    cond_vars = cond_vars,
+    dyn_vars = bmostr_re_dynamic_vars(settings)
   )
 
-  # Partition rows by exact marginal-RE variance signature `w_marg[i, ]` so all
-  # profiles in a partition share the exact same scalar GH SD `sigma_d` per draw.
+  # Partition rows by exact marginal-RE variance signature `w_marg[i, ]` (static
+  # terms only) so all profiles in a partition share the exact same scalar GH SD
+  # `sigma_d` per draw. Marginalized dynamic terms get their own quadrature
+  # dimension through extra plan columns instead.
   if (!isTRUE(re_cls$has_re)) {
     part_ids <- rep.int(1L, n_pat)
     u_parts <- list(seq_len(n_pat))
@@ -5022,7 +5312,6 @@ bmostr_predict_sops_draws <- function(
     dimnames = list(draw_indices, rownames(newdata), resolved_times, ylevel_names)
   )
 
-  gh <- bmostr_gh_std_normal(n_gh)
   # Cap seen-RE augmentation columns per C++ batch call to keep memory small
   # even for high-cardinality `(1 | id)` models.
   max_chunk_rows <- 64L
@@ -5035,7 +5324,7 @@ bmostr_predict_sops_draws <- function(
     } else {
       rep(0.0, D)
     }
-    use_gh <- any(sigma_d > 0)
+    use_gh_static <- any(sigma_d > 0)
 
     # Split into row chunks only when unique seen RE levels would create >
     # max_chunk_rows extra columns (e.g. `(1 | id)`), avoiding unnecessary
@@ -5097,6 +5386,12 @@ bmostr_predict_sops_draws <- function(
 
       p0_sub <- matrix(numeric(0), nrow = 0L, ncol = 0L)
       if (!is.null(mix_sub)) {
+        bmostr_check_dynamic_start_offsets(
+          re_cls,
+          chunk_rows[mix_sub$miss_u_idx],
+          mix_sub$mode,
+          re_mode
+        )
         re_off_sub <- NULL
         if (isTRUE(re_cls$has_re) && identical(mix_sub$mode, "updated") && identical(re_mode, "fitted")) {
           miss_global <- chunk_rows[mix_sub$miss_u_idx]
@@ -5124,17 +5419,32 @@ bmostr_predict_sops_draws <- function(
         )
       }
 
-      aug_re <- bmostr_build_seen_re_aug(model, re_cls, chunk_rows, draw_indices)
+      # RE columns are evaluated on the plan's own design rows of every visit
+      # and origin state, so random slopes on time or the previous state take
+      # the value of each transition, as in the Stan likelihood.
+      frames_sub <- bmostr_sop_visit_frames(
+        model = model,
+        newdata_u = nd_sub,
+        times = resolved_times,
+        settings = settings,
+        time_info = time_res$time_info,
+        mix_spec = mix_sub
+      )
+      dyn_sub <- bmostr_re_dyn_marg_terms(re_cls, chunk_rows)
+      aug_re <- bmostr_build_seen_re_aug(
+        model, re_cls, chunk_rows, draw_indices, frames_sub, dyn_sub
+      )
       aug <- bmostr_augment_plan_and_theta(
         plan = plan_sub,
-        X_re = aug_re$X_re,
-        theta_draws = theta_mat_base,
-        B_re = aug_re$B_re
+        aug_re = aug_re,
+        theta_draws = theta_mat_base
       )
       plan_use <- aug$plan
       th_use <- aug$theta_draws
+      quad <- bmostr_re_quad_grid(n_gh, has_static = use_gh_static, n_dyn = length(dyn_sub))
+      sd_dyn <- re_cls$re_sd_sub[, dyn_sub, drop = FALSE]
 
-      if (!use_gh) {
+      if (length(quad$w) == 1L) {
         res <- run_sop_nonpo_batch(
           plan = plan_use,
           theta_draws = th_use,
@@ -5147,9 +5457,12 @@ bmostr_predict_sops_draws <- function(
         P_out[, chunk_rows, , ] <- array(res$values, dim = c(D, n_sub, n_times, K))
       } else {
         acc <- array(0.0, dim = c(D, n_sub, n_times, K))
-        for (q in seq_along(gh$nodes)) {
+        for (q in seq_along(quad$w)) {
           th_q <- th_use
-          th_q[1L, ] <- th_q[1L, ] + gh$nodes[q] * sigma_d
+          th_q[1L, ] <- th_q[1L, ] + quad$z[q, 1L] * sigma_d
+          for (j in seq_along(dyn_sub)) {
+            th_q[aug$dyn_theta_rows[j], ] <- quad$z[q, 1L + j] * sd_dyn[, j]
+          }
           res_q <- run_sop_nonpo_batch(
             plan = plan_use,
             theta_draws = th_q,
@@ -5157,7 +5470,7 @@ bmostr_predict_sops_draws <- function(
             p0_weights = p0_sub,
             n_threads = n_threads
           )
-          acc <- acc + gh$weights[q] * array(res_q$values, dim = c(D, n_sub, n_times, K))
+          acc <- acc + quad$w[q] * array(res_q$values, dim = c(D, n_sub, n_times, K))
         }
         P_out[, chunk_rows, , ] <- acc
       }

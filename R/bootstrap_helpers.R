@@ -425,16 +425,44 @@ fwb_baseline_weights <- function(fwb_weights, baseline_data, id_var) {
 
 bootstrap_worker_packages <- function(model) {
   fit_model <- bootstrap_refit_model(model)
-  if (inherits(fit_model, "mostr_fit")) {
-    return(c("stats", "splines"))
+  engine_packages <- if (inherits(fit_model, "orm")) {
+    c("rms", "Hmisc", "stats")
+  } else if (inherits(fit_model, "vglm")) {
+    c("VGAM", "stats")
+  } else {
+    c("stats", "splines")
   }
-  if (inherits(fit_model, "orm")) {
-    return(c("rms", "Hmisc", "stats"))
+  unique(c(engine_packages, bootstrap_formula_packages(fit_model)))
+}
+
+# Packages whose functions the model formula calls by bare name, such as rms
+# for `rcs(time, 4)`. A parallel worker is a fresh R process that attaches only
+# the packages it is given, so without these every refit failed with 'could
+# not find function "rcs"' and the call stopped with "All bootstrap
+# iterations failed". The functions are looked up where the formula is
+# evaluated, its environment, as the refit does.
+bootstrap_formula_packages <- function(model) {
+  formula <- tryCatch(
+    markov_model_refit_args(model)[["formula"]] %||% stats::formula(model),
+    error = function(e) NULL
+  )
+  if (!inherits(formula, "formula")) {
+    return(character(0))
   }
-  if (inherits(fit_model, "vglm")) {
-    return(c("VGAM", "stats"))
+  env <- environment(formula) %||% globalenv()
+  fun_names <- unique(all.names(formula, functions = TRUE))
+  fun_names <- setdiff(fun_names, all.vars(formula))
+  packages <- character(0)
+  for (fn in fun_names) {
+    f <- get0(fn, envir = env, mode = "function")
+    fenv <- if (is.function(f)) environment(f)
+    if (is.environment(fenv) && isNamespace(fenv)) {
+      packages <- c(packages, getNamespaceName(fenv))
+    }
   }
-  c("stats", "splines")
+  # base is always attached, and the workers load mostr itself through the
+  # functions they run.
+  setdiff(unique(unname(packages)), c("base", "mostr"))
 }
 
 apply_to_bootstrap <- function(

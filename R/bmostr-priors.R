@@ -1223,9 +1223,10 @@ default_priors <- function(
     work_fixed[[2L]] <- quote(.markov_state)
   }
 
+  # `k` and `sp` inside `s()` are settings, not columns (see `mostr_data_vars()`).
   all_needed_vars <- unique(c(
-    all.vars(work_fixed),
-    if (!is.null(non_po)) all.vars(non_po) else character(0),
+    mostr_data_vars(work_fixed),
+    if (!is.null(non_po)) mostr_data_vars(non_po) else character(0),
     re_parsed$group_vars,
     re_parsed$slope_vars
   ))

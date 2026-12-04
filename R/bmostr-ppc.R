@@ -1256,7 +1256,9 @@ bmostr_ppc_simulate_one_step <- function(
 #'     * Longitudinal panel data (multiple rows per patient ID, such as full
 #'       trajectories or a held-out test set): starts each patient from their
 #'       earliest row in `newdata`, simulates forward over `times`, and returns
-#'       columns aligned 1-to-1 with the rows of `newdata`.
+#'       columns aligned 1-to-1 with the rows of `newdata`. Each patient ID
+#'       and visit time pair must appear only once; give counterfactual
+#'       copies of the same patients distinct IDs.
 #'     * Baseline-only profiles (one row per patient, or no patient ID column,
 #'       such as counterfactual profiles): simulates full trajectories across
 #'       `times` and returns `n_draws` rows by `nrow(newdata) * length(times)`
@@ -1694,6 +1696,26 @@ posterior_predict.bmostr_fit <- function(
       u_ids <- unique(id_ch)
       row_pidx <- match(id_ch, u_ids)
       n_pat <- length(u_ids)
+
+      # Each row is read from the one trajectory simulated for its patient at
+      # its visit. Rows sharing `(id, time)`, such as counterfactual copies
+      # stacked with `rbind()`, would all receive that same trajectory, and a
+      # covariate that differs between them would be taken from the first
+      # row only, so the copies would silently be identical.
+      dup_key <- duplicated(data.frame(row_pidx, row_tidx))
+      if (any(dup_key)) {
+        first_dup <- which(dup_key)[1L]
+        mostr_abort(
+          "Each (`", id_var, "`, `", time_var, "`) pair must be unique in ",
+          "longitudinal `newdata`, because each patient gets one simulated ",
+          "trajectory. ", sum(dup_key), " row", if (sum(dup_key) > 1L) "s repeat" else " repeats",
+          " an earlier pair, the first with `", id_var, "` = ",
+          id_ch[first_dup], " and `", time_var, "` = ",
+          as.character(newdata[[time_var]][first_dup]), ". ",
+          "To simulate counterfactual copies of the same patients, give each ",
+          "copy distinct `", id_var, "` values."
+        )
+      }
 
       ord_rows <- order(row_pidx, row_tidx, seq_len(nrow(newdata)))
       first_pos <- ord_rows[!duplicated(row_pidx[ord_rows])]

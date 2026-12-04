@@ -1668,12 +1668,31 @@ list cpp_mostr_fit(
 
   const bool start_unscaled = (active_mode == 3 || active_mode == 4);
   prepare_work_matrix(!start_unscaled);
-  if (!start_unscaled && !penalized && p > 0) {
+  if (!penalized && p > 0) {
     // Reject constant / zero-variance columns (e.g. a dropped factor level in
     // a bootstrap resample) so the fit reports a singular-matrix failure
     // instead of leaving a stale warm-start coefficient via ridge damping.
+    // The warm-started cached-Schur modes (3, 4) work on unscaled columns,
+    // where sd is not computed, so measure the weighted spread here with the
+    // same threshold scale_col() uses; without it those modes converged and
+    // returned the warm-start value of the unidentified coefficient.
     for (int j = 0; j < p; ++j) {
-      if (sd[j] == 0.0) {
+      bool constant = false;
+      if (start_unscaled) {
+        const double* xj = Xs.data() + static_cast<size_t>(j) * n_act;
+        double s1 = 0.0;
+        for (int r = 0; r < n_act; ++r) s1 += ws[r] * xj[r];
+        const double mj = s1 / sumwt;
+        double s2 = 0.0;
+        for (int r = 0; r < n_act; ++r) {
+          const double d = xj[r] - mj;
+          s2 += ws[r] * d * d;
+        }
+        constant = !(std::sqrt(s2 / sumwt) > 1e-12 * std::max(1.0, std::abs(mj)));
+      } else {
+        constant = (sd[j] == 0.0);
+      }
+      if (constant) {
         return make_fail("design matrix has a constant or zero-variance column", 0);
       }
     }
@@ -1869,7 +1888,7 @@ list cpp_mostr_fit(
     double lambda = 0.0;
 
     for (int iter = start_iter; iter <= max_iters; ++iter) {
-      R_CheckUserInterrupt();
+      cpp11::check_user_interrupt();
       iter_done = iter;
 
       if (!x_hess_valid) {
@@ -2135,7 +2154,7 @@ list cpp_mostr_fit(
     };
 
     for (int iter = 2; iter <= maxit; ++iter) {
-      R_CheckUserInterrupt();
+      cpp11::check_user_interrupt();
       iter_done = iter;
 
       // Compute g_b only (O(np), no H_bb!)
@@ -2273,7 +2292,7 @@ list cpp_mostr_fit(
     double prev_g = std::numeric_limits<double>::infinity();
 
     for (int iter = 1; iter <= maxit; ++iter) {
-      R_CheckUserInterrupt();
+      cpp11::check_user_interrupt();
       iter_done = iter;
       const double g_max_before = max_conv_grad();
       if (g_max_before <= tiny_grad) {
@@ -2359,7 +2378,7 @@ list cpp_mostr_fit(
     };
 
     for (int iter = 1; iter <= maxit; ++iter) {
-      R_CheckUserInterrupt();
+      cpp11::check_user_interrupt();
       iter_done = iter;
       const double g_max_before = max_conv_grad();
       if (g_max_before <= tiny_grad) {

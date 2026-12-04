@@ -169,6 +169,18 @@ list cpp_mostr_scores(
   if (clustered && cluster_idx.size() != n) {
     cpp11::stop("cluster_idx length must match nrow(X).");
   }
+  if (clustered) {
+    // The slope pass below writes to row cluster_idx[i] - 1 of the
+    // n_clusters-row output for every positive index, so an index above
+    // n_clusters would write past the end of the score matrix.
+    const int* ci_ptr = INTEGER(SEXP(cluster_idx));
+    for (int i = 0; i < n; ++i) {
+      const int ci = ci_ptr[i];
+      if (ci != NA_INTEGER && ci > n_clusters) {
+        cpp11::stop("cluster_idx values must not exceed n_clusters.");
+      }
+    }
+  }
 
   const double* X_ptr = REAL(SEXP(X));
   const int* y_ptr = INTEGER(SEXP(y_idx));

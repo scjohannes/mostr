@@ -1270,6 +1270,14 @@ double eval_tr_V_Sr(
 
 // Compute log_+|P(sp)| and tr(P(sp)^+ S_r) for all r = 0..n_sp-1 using
 // precomputed orthonormal range bases Q_c (Wood 2011).
+//
+// A smoothing parameter fixed at exactly 0 (allowed by `s(..., sp = 0)` and
+// `non_po_sp = 0`) leaves its block unpenalised: it adds nothing to P(sp), so
+// it is left out of the log-determinant and its directions out of the rank,
+// as when the block is not penalised at all. Treating it as log(0) made the
+// REML criterion undefined and failed every fit that also selects another sp
+// by REML. Only fixed sp can be 0 (free sp live on log scale), so the set of
+// zero blocks, and hence the rank, stays the same throughout one REML search.
 bool eval_penalty_logdet_and_traces(
     const NonpoModel& mod,
     const std::vector<double>& sp,
@@ -1279,12 +1287,18 @@ bool eval_penalty_logdet_and_traces(
   tr_Pplus_S.assign(static_cast<size_t>(mod.n_sp), 0.0);
 
   for (const auto& comp : mod.components) {
-    const int rk = comp.rank;
+    int rk = comp.rank;
     if (rk == 0) continue;
+    int n_pos = 0;
+    for (const int r : comp.sp_ids) {
+      const double lam = sp[static_cast<size_t>(r)];
+      if (!std::isfinite(lam) || lam < 0.0) return false;
+      if (lam > 0.0) ++n_pos;
+    }
+    if (n_pos == 0) continue;  // every block of the component is unpenalised
     if (comp.sp_ids.size() == 1) {
       const int r = comp.sp_ids[0];
       const double lam = sp[static_cast<size_t>(r)];
-      if (!(lam > 0.0)) return false;
       logdet_P_out += static_cast<double>(rk) * std::log(lam) + comp.single_logdet;
       tr_Pplus_S[static_cast<size_t>(r)] = static_cast<double>(rk) / lam;
       continue;
@@ -1293,11 +1307,63 @@ bool eval_penalty_logdet_and_traces(
     std::vector<double> P_proj(static_cast<size_t>(rk) * rk, 0.0);
     for (size_t k = 0; k < comp.sp_ids.size(); ++k) {
       const double lam = sp[static_cast<size_t>(comp.sp_ids[k])];
-      if (!(lam > 0.0)) return false;
+      if (lam == 0.0) continue;
       const auto& ps = comp.proj_S[k];
       for (size_t idx = 0; idx < P_proj.size(); ++idx) {
         P_proj[idx] += lam * ps[idx];
       }
+    }
+
+    // With some blocks at sp = 0, P_proj is singular on the component's range.
+    // Restrict it to the range of the positive-sp blocks, found (as in
+    // build_penalty_components) from their max-diagonal-scaled sum so that the
+    // rank does not depend on the sp values, and take the log-determinant and
+    // pseudo-inverse there.
+    std::vector<double> Q2;  // [comp.rank x rk2] basis inside the projected space
+    const int rk_full = rk;
+    if (n_pos < static_cast<int>(comp.sp_ids.size())) {
+      std::vector<double> T(static_cast<size_t>(rk_full) * rk_full, 0.0);
+      for (size_t k = 0; k < comp.sp_ids.size(); ++k) {
+        if (sp[static_cast<size_t>(comp.sp_ids[k])] == 0.0) continue;
+        const auto& ps = comp.proj_S[k];
+        double s_max = 0.0;
+        for (int i = 0; i < rk_full; ++i) {
+          s_max = std::max(s_max, std::fabs(ps[static_cast<size_t>(i) * rk_full + i]));
+        }
+        if (!(s_max > 0.0)) continue;
+        for (size_t idx = 0; idx < T.size(); ++idx) T[idx] += ps[idx] / s_max;
+      }
+      std::vector<double> ev_t, V_t;
+      symmetric_eigen_jacobi(T.data(), rk_full, ev_t, V_t);
+      const double emax_t = (ev_t[0] > 0.0) ? ev_t[0] : 0.0;
+      int rk2 = 0;
+      while (rk2 < rk_full && ev_t[static_cast<size_t>(rk2)] > 1e-10 * emax_t) ++rk2;
+      if (rk2 == 0) continue;
+      Q2.assign(V_t.begin(), V_t.begin() + static_cast<size_t>(rk_full) * rk2);
+      // P_proj <- Q2^T P_proj Q2  [rk2 x rk2]
+      std::vector<double> tmp(static_cast<size_t>(rk_full) * rk2, 0.0);
+      for (int c = 0; c < rk2; ++c) {
+        const double* qc = Q2.data() + static_cast<size_t>(c) * rk_full;
+        for (int i = 0; i < rk_full; ++i) {
+          double s = 0.0;
+          for (int j = 0; j < rk_full; ++j) {
+            s += P_proj[static_cast<size_t>(j) * rk_full + i] * qc[j];
+          }
+          tmp[static_cast<size_t>(c) * rk_full + i] = s;
+        }
+      }
+      std::vector<double> P2(static_cast<size_t>(rk2) * rk2, 0.0);
+      for (int c = 0; c < rk2; ++c) {
+        for (int r = 0; r < rk2; ++r) {
+          const double* qr = Q2.data() + static_cast<size_t>(r) * rk_full;
+          const double* tc = tmp.data() + static_cast<size_t>(c) * rk_full;
+          double s = 0.0;
+          for (int i = 0; i < rk_full; ++i) s += qr[i] * tc[i];
+          P2[static_cast<size_t>(c) * rk2 + r] = s;
+        }
+      }
+      P_proj.swap(P2);
+      rk = rk2;
     }
 
     std::vector<double> L(static_cast<size_t>(rk) * rk);
@@ -1324,6 +1390,27 @@ bool eval_penalty_logdet_and_traces(
         }
       }
       logdet_P_out += ld;
+    }
+
+    if (!Q2.empty()) {
+      // Map the pseudo-inverse back to the component's projected space:
+      // P^+ = Q2 P2^{-1} Q2^T  [rk_full x rk_full].
+      std::vector<double> full(static_cast<size_t>(rk_full) * rk_full, 0.0);
+      for (int c = 0; c < rk_full; ++c) {
+        for (int r = 0; r < rk_full; ++r) {
+          double s = 0.0;
+          for (int a = 0; a < rk; ++a) {
+            const double qra = Q2[static_cast<size_t>(a) * rk_full + r];
+            if (qra == 0.0) continue;
+            for (int b = 0; b < rk; ++b) {
+              s += qra * P_inv[static_cast<size_t>(b) * rk + a] *
+                   Q2[static_cast<size_t>(b) * rk_full + c];
+            }
+          }
+          full[static_cast<size_t>(c) * rk_full + r] = s;
+        }
+      }
+      P_inv.swap(full);
     }
 
     for (size_t k = 0; k < comp.sp_ids.size(); ++k) {
@@ -3005,6 +3092,15 @@ bool eval_nll_grad_hess(
 // sandwich V_rob = sum_c (V * sc_c)(V * sc_c)^T in the same pass so every
 // diagonal entry is a sum of squares >= 0 even under complete separation (where
 // forming (V * J_cluster) * V can suffer catastrophic cancellation).
+//
+// cluster_copies (length n_pat, or nullptr) gives the number of independent
+// copies of each patient that `w` stands for, as in an ordinary bootstrap draw
+// where w = prior weight * k for a patient drawn k times. Each copy is its own
+// cluster with score s_c / k, so the patient adds k * (s_c / k)(s_c / k)^T, and
+// the penalty share is split over all copies; treating the k copies as one
+// cluster of weight k would add s_c s_c^T = k^2 (s_c / k)(s_c / k)^T and
+// inflate the quasi-REML dispersion. Genuine weights (prior or fractional
+// weighted bootstrap) keep one cluster per patient (nullptr).
 void eval_J_cluster(
     const NonpoModel& mod,
     const double* w,
@@ -3013,7 +3109,8 @@ void eval_J_cluster(
     const int n_threads,
     std::vector<double>& J_out,
     const double* V_for_rob = nullptr,
-    std::vector<double>* V_rob_out = nullptr) {
+    std::vector<double>* V_rob_out = nullptr,
+    const double* cluster_copies = nullptr) {
   const int P = mod.P_tot;
   const int p_loc = mod.p_loc;
   const int q_tot = mod.q_tot;
@@ -3035,7 +3132,7 @@ void eval_J_cluster(
   eval_penalty_quad_grad(mod, sp, theta, pen_grad.data());
 
   // Count represented clusters (at least one positive-weight observed row or stretch).
-  int n_active_pat = 0;
+  double n_active_pat = 0.0;
   std::vector<unsigned char> pat_active(static_cast<size_t>(n_pat), 0);
   for (int c = 0; c < n_pat; ++c) {
     bool active = false;
@@ -3059,9 +3156,12 @@ void eval_J_cluster(
         }
       }
     }
+    if (active && cluster_copies != nullptr && !(cluster_copies[c] > 0.0)) {
+      active = false;
+    }
     if (active) {
       pat_active[static_cast<size_t>(c)] = 1;
-      ++n_active_pat;
+      n_active_pat += (cluster_copies != nullptr) ? cluster_copies[c] : 1.0;
     }
   }
 
@@ -3119,8 +3219,8 @@ void eval_J_cluster(
   }
 
   std::vector<double> pen_share(static_cast<size_t>(P), 0.0);
-  if (n_active_pat > 0) {
-    const double inv_nc = 1.0 / static_cast<double>(n_active_pat);
+  if (n_active_pat > 0.0) {
+    const double inv_nc = 1.0 / n_active_pat;
     for (int j = 0; j < P; ++j) pen_share[static_cast<size_t>(j)] = pen_grad[static_cast<size_t>(j)] * inv_nc;
   }
 
@@ -3495,12 +3595,17 @@ void eval_J_cluster(
       // sc currently holds NLL score (-d ll_c / d theta).
       // Penalized NLL score is (-d ll_c / d theta) + (P * theta) / n_active_pat,
       // which equals -(ll_score_c - (P * theta) / n_active_pat).
+      // With cluster_copies, sc is the sum over k identical copies: score one
+      // copy and count it k times in the outer products below.
+      const double copies = (cluster_copies != nullptr) ? cluster_copies[c] : 1.0;
+      const double inv_copies = 1.0 / copies;
       for (int j = 0; j < P; ++j) {
-        sc[static_cast<size_t>(j)] += pen_share[static_cast<size_t>(j)];
+        sc[static_cast<size_t>(j)] =
+            sc[static_cast<size_t>(j)] * inv_copies + pen_share[static_cast<size_t>(j)];
       }
 
       for (int j = 0; j < P; ++j) {
-        const double sj = sc[static_cast<size_t>(j)];
+        const double sj = copies * sc[static_cast<size_t>(j)];
         if (sj == 0.0) continue;
         double* col_j = Jloc + static_cast<size_t>(j) * P;
         for (int i = j; i < P; ++i) {
@@ -3519,7 +3624,7 @@ void eval_J_cluster(
           }
         }
         for (int j = 0; j < P; ++j) {
-          const double zj = z_rob[static_cast<size_t>(j)];
+          const double zj = copies * z_rob[static_cast<size_t>(j)];
           if (zj == 0.0) continue;
           double* col_j = Vloc + static_cast<size_t>(j) * P;
           for (int i = j; i < P; ++i) {
@@ -4150,8 +4255,13 @@ void optimize_reml_for_phi(
                                  std::vector<double>& g_out) {
       g_out.assign(static_cast<size_t>(R), 0.0);
       constexpr double h = 1e-4;
-      std::vector<double> sp_p(static_cast<size_t>(mod.n_sp));
-      for (int r = 0; r < mod.n_sp; ++r) sp_p[static_cast<size_t>(r)] = std::exp(r_vec[static_cast<size_t>(r)]);
+      // Fixed sp keep their exact values: rho holds log(max(sp, 1e-12)), so
+      // rebuilding them from rho would turn a fixed sp = 0 into 1e-12.
+      std::vector<double> sp_p = sp;
+      for (int k = 0; k < R; ++k) {
+        const int r = free_idx[static_cast<size_t>(k)];
+        sp_p[static_cast<size_t>(r)] = std::exp(r_vec[static_cast<size_t>(r)]);
+      }
       for (int k = 0; k < R; ++k) {
         const int r = free_idx[static_cast<size_t>(k)];
         // Skip FD on already-shrunk null components on flat plateau.
@@ -4533,7 +4643,8 @@ FullFitResult fit_nonpo_core(
     const double reml_tol,
     const bool compute_vcov,
     const bool compute_uncond_vcov,
-    const int n_threads) {
+    const int n_threads,
+    const double* cluster_copies = nullptr) {
   const int P = mod.P_tot;
   FullFitResult out;
   out.sp = sp_init;
@@ -4586,7 +4697,8 @@ FullFitResult fit_nonpo_core(
     // Quasi-REML clustering protection when multiple likelihood terms share pat_id.
     if (use_quasi_reml && mod.has_pat && mod.n_pat < mod.n_likelihood_terms) {
       auto estimate_phi = [&](const RemlEval& ev_state, std::vector<double>& J_tmp) -> double {
-        eval_J_cluster(mod, w, ev_state.inner.theta.data(), out.sp, n_threads, J_tmp);
+        eval_J_cluster(mod, w, ev_state.inner.theta.data(), out.sp, n_threads, J_tmp,
+                       nullptr, nullptr, cluster_copies);
         double tr_VJ = 0.0;
         double tr_VH = 0.0;
         for (int j = 0; j < P; ++j) {
@@ -4649,7 +4761,7 @@ FullFitResult fit_nonpo_core(
     // Compute J_cluster and Gram-form V_rob = sum_c (V_bayes sc_c)(V_bayes sc_c)^T
     // together so V_rob is guaranteed PSD even under complete separation.
     eval_J_cluster(mod, w, out.inner.theta.data(), out.sp, n_threads,
-                   out.J_cluster, out.V_bayes.data(), &out.V_rob);
+                   out.J_cluster, out.V_bayes.data(), &out.V_rob, cluster_copies);
 
     // V_hyb = V_bayes * (J_cluster + P_mat) * V_bayes
     //       = V_rob + V_bayes * P_mat * V_bayes (exact & guaranteed PSD!).
@@ -4790,6 +4902,11 @@ writable::doubles vec_to_r_doubles(const std::vector<double>& v) {
   });
 }
 
+// pat_copies: for an ordinary bootstrap, the n_pat x B matrix of how many
+// times each patient was drawn (pat_weights may be rescaled by normwt, so it
+// cannot stand in for the counts); a 0-column matrix for genuine weights
+// (fractional weighted bootstrap). Quasi-REML then scores each drawn copy as
+// its own cluster, as an R refit of the materialised resample does.
 [[cpp11::register]] list cpp_mostr_nonpo_bootstrap_batch(
     doubles_matrix<> X_loc,
     doubles_matrix<> Z_npo,
@@ -4799,6 +4916,7 @@ writable::doubles vec_to_r_doubles(const std::vector<double>& v) {
     doubles orig_weights,
     integers row_pat_idx,
     doubles_matrix<> pat_weights,
+    doubles_matrix<> pat_copies,
     logicals skip_draws,
     integers term_z_start,
     integers term_z_len,
@@ -4830,6 +4948,10 @@ writable::doubles vec_to_r_doubles(const std::vector<double>& v) {
   }
   if (skip_draws.size() != B) {
     cpp11::stop("skip_draws length must equal ncol(pat_weights).");
+  }
+  const bool has_copies = pat_copies.ncol() > 0;
+  if (has_copies && (pat_copies.ncol() != B || pat_copies.nrow() != n_pat_w)) {
+    cpp11::stop("pat_copies must have no columns or the dimensions of pat_weights.");
   }
   if (orig_weights.size() != 0 && orig_weights.size() != n) {
     cpp11::stop("orig_weights length must be 0 or nrow(X_loc).");
@@ -4864,6 +4986,7 @@ writable::doubles vec_to_r_doubles(const std::vector<double>& v) {
   }
 
   const double* pw_ptr = (n_pat_w > 0 && B > 0) ? REAL(static_cast<SEXP>(pat_weights)) : nullptr;
+  const double* pc_ptr = (has_copies && n_pat_w > 0) ? REAL(static_cast<SEXP>(pat_copies)) : nullptr;
 
   writable::doubles_matrix<> theta_mat(P, B);
   writable::doubles_matrix<> sp_mat(mod.n_sp, B);
@@ -4921,7 +5044,8 @@ writable::doubles vec_to_r_doubles(const std::vector<double>& v) {
         mod, w_draw.data(), sp_v, sp_fix,
         refit_sp ? use_quasi_reml : false,
         th_init, maxit, gtol, refit_sp ? max_outer : 0, reml_tol,
-        false, false, 1);
+        false, false, 1,
+        pc_ptr != nullptr ? pc_ptr + static_cast<R_xlen_t>(b) * n_pat_w : nullptr);
 
     if (res.fail || static_cast<int>(res.inner.theta.size()) != P) {
       mark_na();

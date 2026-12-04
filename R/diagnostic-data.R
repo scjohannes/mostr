@@ -53,6 +53,12 @@ plot_transition_model_setup <- function(
   }
 
   baseline_data <- ensure_markov_rowid(baseline_data)
+  # For a `bmostr` fit with random effects every row is repeated once per
+  # fixed value of the effect, so that the trace keeps a patient's effect
+  # across visits; the summaries average over the copies.
+  n_rows <- nrow(baseline_data)
+  baseline_data <- trace_expand_re_nodes(model, baseline_data)
+  re_copies <- nrow(baseline_data) %/% max(n_rows, 1L)
 
   time_res <- resolve_sop_times(
     model,
@@ -83,6 +89,8 @@ plot_transition_model_setup <- function(
     plot_times = plot_times,
     plot_indices = plot_indices,
     y_levels = ylevel_names,
+    newdata_supplied = newdata_supplied,
+    re_copies = max(re_copies, 1L),
     settings = markov_settings_update(
       settings,
       id_var = id_var,
@@ -102,6 +110,8 @@ plot_model_trace_summaries <- function(
   summarize_draws
 ) {
   plot_validate_facets(setup$data, facet_var)
+  newdata_supplied <- setup$newdata_supplied %||% TRUE
+  re_copies <- setup$re_copies %||% 1L
 
   if (!is_bayesian_markov_model(model)) {
     trace <- markov_transition_trace(
@@ -109,15 +119,21 @@ plot_model_trace_summaries <- function(
       data = setup$data,
       times = setup$times,
       settings = setup$settings,
-      return_kernels = return_kernels
+      return_kernels = return_kernels,
+      newdata_supplied = newdata_supplied
     )
     return(summarize_trace(trace, draw = FALSE))
   }
 
   draw_indices <- select_posterior_draws(model, n_draws = n_draws, seed = seed)
+  # Rows repeated once per fixed random-effect value multiply the memory of
+  # each traced chunk, so fewer draws go into a chunk.
   chunks <- split_draw_indices(
     draw_indices,
-    chunk_size = getOption("mostr.blrm_avg_chunk_size", 50L)
+    chunk_size = max(
+      1L,
+      getOption("mostr.blrm_avg_chunk_size", 50L) %/% re_copies
+    )
   )
   gamma_draws <- if (inherits(model, "blrm")) {
     cache_blrm_gamma_draws(
@@ -137,6 +153,7 @@ plot_model_trace_summaries <- function(
       times = setup$times,
       settings = setup$settings,
       return_kernels = return_kernels,
+      newdata_supplied = newdata_supplied,
       .draw_indices = chunk,
       .n_draws_total = length(draw_indices),
       .gamma_draws = subset_cached_draw_matrix(gamma_draws, draw_indices, chunk)
@@ -144,7 +161,17 @@ plot_model_trace_summaries <- function(
     summaries[[i]] <- summarize_trace(trace, draw = TRUE)
   }
 
-  summarize_draws(bind_rows_fill(summaries))
+  out <- summarize_draws(bind_rows_fill(summaries))
+  # Expected counts and totals of `plot_transitions()` sum over rows; with one
+  # copy of each patient per random-effect value they are put back on the
+  # scale of the patients. Shares and correlations are averages and need no
+  # change.
+  if (re_copies > 1L) {
+    for (col in intersect(c("n", "total"), names(out))) {
+      out[[col]] <- out[[col]] / re_copies
+    }
+  }
+  out
 }
 
 plot_ordered_values <- function(x) {

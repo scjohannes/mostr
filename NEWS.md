@@ -11,8 +11,73 @@
 * Added intermittent missingness, interval-censored states (`Ocens(lo, hi)`),
   irregular visit schedules, and unknown starting states (`start_states`,
   `start_formula`) for `engine = "mostr"` and `engine = "bmostr"`.
+* `mostm(engine = "mostr")` fits with unobserved states, `Ocens()` ranges or
+  `start_states` now give the same estimates for a tibble as for a data frame
+  holding the same rows. Before, a tibble silently gave wrong estimates and
+  standard errors, because the rows of the fit were matched by row names.
+* Bootstrap draws of such fits no longer fail when a resample contains no
+  patient who reached the absorbing state; before, these draws were left out,
+  so the intervals rested only on resamples with an absorbing event.
+* `mostm(engine = "mostr")` now fits models in which one smoothing parameter
+  is fixed at 0 (`s(x, sp = 0)` or `non_po_sp = 0`) while another is chosen by
+  REML. Before, every such fit stopped with an error saying the solver "did not
+  reach a finite solution".
+* With `options(mostr.bootstrap_refit_sp = TRUE)`, ordinary bootstrap draws of
+  `non_po` and `s()` fits now re-estimate their smoothing parameters as a refit
+  of the resampled data does, counting a patient drawn k times as k patients.
+  Before, the compiled refit counted such a patient as one patient with k
+  times the weight, which overstated the dispersion and over-smoothed the
+  draws (smoothing parameters up to 70 times too large in a small example).
+* SOPs of `engine = "bmostr"` fits with a random slope on the time variable or
+  the previous state, such as `(1 + time || center)`, now evaluate that slope
+  at every visit and for every previous state, as the fit does. Before, the
+  slope was held at its value on the prediction row, which silently shifted
+  state occupation probabilities (by up to 0.05 in a small example), with
+  fitted and with marginalized random effects. Integrating out more than three
+  such quadrature dimensions, and fitted dynamic slopes for stored patients
+  with a missing starting state, now give an error instead.
 * Accelerated SOPs, MVN draw simulation, and draw reduction via compiled C++
   factorized paths.
+* `posterior_predict()` on `engine = "bmostr"` fits now refuses longitudinal
+  `newdata` in which a patient ID and visit time pair appears more than once.
+  Before, such rows (for example counterfactual copies stacked with
+  `rbind()`) silently received the same simulated trajectory. Give the copies
+  distinct IDs.
+* `plot_transitions()` and `plot_correlation()` now work for fits with
+  `start_states` whose stored patients have an unknown starting state; they
+  mix over the starting states with the weights `sops()` uses. Before, they
+  stopped with an error.
+* For `engine = "bmostr"` fits with random effects such as `(1 | id)`, the
+  model side of `plot_transitions()` and `plot_correlation()` now keeps each
+  patient's effect fixed across visits and integrates it out per trajectory,
+  as `avg_sops(re_mode = "marginal")` does. Before, the effect was redrawn at
+  every visit, which understated serial correlations (0.38 instead of 0.51
+  in one example) and shifted occupancy after the first visit.
+* Parallel bootstrap (`workers > 1`) of `engine = "mostr"` fits whose formula
+  uses functions from another package, such as `rms::rcs()`, now attaches
+  that package in the workers. Before, every draw failed and the call stopped
+  with "All bootstrap iterations failed".
+* Bootstrap refits of `engine = "mostr"` fits with `non_po` or `s()`
+  no longer shift every intercept by one threshold when a resample's median
+  state differs from the full data's. This affected refits outside the
+  compiled batch: second-order (`p2_var`) and `start_states` fits,
+  draws that fell back to a single refit, and
+  `options(mostr.fast_path = FALSE)` or `options(mostr.sop_bootstrap_batch = FALSE)`.
+* `avg_sops()`, `avg_comparisons()` and `avg_state_time()` with `by = "time"`
+  or `by = "state"` now give the same results on the compiled path as with
+  `options(mostr.fast_path = FALSE)`: these names refer to the result's own
+  columns, so they add no grouping. Before, the compiled path labelled every
+  row with the baseline value (for example `time = 1` for all visits),
+  `avg_comparisons(estimand = "sop", by = "time")` returned one row holding
+  the sum over the visits, and `inferences()` failed. `by = "estimate"` is now
+  refused.
+* `avg_comparisons(estimand = "time_benefit", time_map = )` now refuses a
+  `baseline_time` at or after the first mapped visit, or one that is not a
+  single finite number, as `interpolate_sops()` does. Before, the compiled
+  path returned an estimate (or `NaN`) for such values.
+* `s(x, k = kk)` and `s(x, sp = spv)` now accept `k` and `sp` from variables in
+  the calling environment with `engine = "mostr"` and `engine = "bmostr"`;
+  before, the fit failed with "variable lengths differ".
 
 # mostr 0.2.1
 

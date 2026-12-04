@@ -1132,23 +1132,7 @@ interpolate_sops <- function(
   mapped_range <- range(real_time)
 
   use_baseline <- !is.null(baseline_time)
-  if (use_baseline) {
-    if (
-      !is.numeric(baseline_time) ||
-        length(baseline_time) != 1L ||
-        is.na(baseline_time) ||
-        !is.finite(baseline_time)
-    ) {
-      mostr_abort(
-        "`baseline_time` must be a single finite numeric value or `NULL`."
-      )
-    }
-    if (baseline_time >= mapped_range[1L]) {
-      mostr_abort(
-        "`baseline_time` must be earlier than the earliest mapped SOP time."
-      )
-    }
-  }
+  validate_interpolation_baseline_time(baseline_time, mapped_range[1L])
 
   lower <- if (use_baseline) baseline_time else mapped_range[1L]
   upper <- mapped_range[2L]
@@ -1287,4 +1271,33 @@ interpolate_sops <- function(
     result <- add_null_test(result, attr(x, "null"), warn = FALSE)
   }
   result
+}
+
+# Refuses a `baseline_time` that cannot anchor real-time summaries. Every
+# real-time calculation with `time_map` calls this, including the compiled
+# time-benefit path (`build_tb_rt_spec()`), so both paths give the same
+# errors. Without it, the compiled path would integrate from a baseline at or
+# after the first visit, return `NaN` for an infinite one, use only the first
+# value of a longer vector, and fail on a character value inside arithmetic.
+# `NULL` turns the baseline anchor off and is always accepted.
+validate_interpolation_baseline_time <- function(baseline_time, first_mapped) {
+  if (is.null(baseline_time)) {
+    return(invisible(NULL))
+  }
+  if (
+    !is.numeric(baseline_time) ||
+      length(baseline_time) != 1L ||
+      is.na(baseline_time) ||
+      !is.finite(baseline_time)
+  ) {
+    mostr_abort(
+      "`baseline_time` must be a single finite numeric value or `NULL`."
+    )
+  }
+  if (baseline_time >= first_mapped) {
+    mostr_abort(
+      "`baseline_time` must be earlier than the earliest mapped SOP time."
+    )
+  }
+  invisible(NULL)
 }

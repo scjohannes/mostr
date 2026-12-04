@@ -960,6 +960,33 @@ avg_sops <- function(
   )
 }
 
+# `by` without the result columns that already split every average. `time`
+# and `state` name the visit and the state of each row: the reference path
+# averages per-patient rows whose `time` and `state` columns hold the visit
+# and the state, not the data columns of the same name, so grouping by them
+# changes nothing. The compiled path groups the baseline profiles instead and
+# would label every row with the baseline value of the column, so they are
+# removed here for both paths. A data column with one of these names must be
+# copied under another name to be used for grouping. `estimate` holds the
+# averaged probabilities and cannot also hold groups. Returns `NULL` (the
+# overall average) when no grouping column is left.
+resolve_sops_output_by <- function(by) {
+  stop_by_names_estimate(by)
+  by <- setdiff(by, c("time", "state"))
+  if (length(by) == 0L) NULL else by
+}
+
+stop_by_names_estimate <- function(by) {
+  if ("estimate" %in% by) {
+    mostr_abort(
+      "`by` cannot name `estimate`, the result column that holds the ",
+      "estimates. To average within groups of a data column with this name, ",
+      "copy it under another name first."
+    )
+  }
+  invisible(NULL)
+}
+
 # `avg_sops()` once its settings are resolved. `by` holds the grouping
 # columns, or `NULL` to average over all profiles. Inference replays call this
 # with the settings stored on a result.
@@ -986,6 +1013,7 @@ avg_sops_impl <- function(
     newdata,
     settings
   )
+  by <- resolve_sops_output_by(by)
   stop_by_names_set_variable(by, var_list, "avg_sops()")
 
   data_res <- resolve_markov_source_data(model, newdata, settings)

@@ -546,7 +546,9 @@ mostm_check_smooth_and_nonpo <- function(formula, non_po, engine) {
   } else {
     character(0)
   }
-  npo_vars <- all.vars(non_po[[2L]])
+  # A `k` or `sp` variable inside `s()` in `non_po` is a setting, not a column,
+  # so it need not appear in `formula`.
+  npo_vars <- mostr_data_vars(non_po[[2L]])
   missing_in_formula <- setdiff(npo_vars, rhs_vars)
   if (length(missing_in_formula) > 0L) {
     mostr_abort(
@@ -672,6 +674,33 @@ mostr_rewrite_s_calls <- function(expr, prefix = ".__mostr_s_") {
     keys = keys,
     placeholders = placeholders
   )
+}
+
+# Variables an expression reads from the data. Inside a bare `s(...)` only the
+# predictor `x` (named, or the first positional argument) is data; `k` and `sp`
+# are settings, often held in a variable of the caller's environment. Taking
+# them as data columns made `s(time, k = kk)` fail in the model frame with
+# "variable lengths differ (found for 'kk')".
+mostr_data_vars <- function(expr) {
+  if (inherits(expr, "formula")) {
+    return(as.character(unique(unlist(lapply(as.list(expr)[-1L], mostr_data_vars)))))
+  }
+  if (!is.call(expr)) {
+    return(all.vars(expr))
+  }
+  if (is.name(expr[[1L]]) && identical(as.character(expr[[1L]]), "s")) {
+    args <- as.list(expr)[-1L]
+    arg_names <- names(args) %||% rep("", length(args))
+    x_expr <- if ("x" %in% arg_names) {
+      args[["x"]]
+    } else if (any(arg_names == "")) {
+      args[[which(arg_names == "")[1L]]]
+    } else {
+      NULL
+    }
+    return(if (is.null(x_expr)) character(0) else all.vars(x_expr))
+  }
+  as.character(unique(unlist(lapply(as.list(expr)[-1L], mostr_data_vars))))
 }
 
 # =============================================================================
@@ -1997,9 +2026,10 @@ mostm_fit_mostr_nonpo <- function(
     data
   }
 
+  # `k` and `sp` inside `s()` are settings, not columns (see `mostr_data_vars()`).
   all_needed_vars <- unique(c(
-    all.vars(formula),
-    if (!is.null(non_po)) all.vars(non_po) else character(0)
+    mostr_data_vars(formula),
+    if (!is.null(non_po)) mostr_data_vars(non_po) else character(0)
   ))
   # Build a plain model frame over the response and all referenced columns so
   # `na.action` drops incomplete rows consistently without calling `s()`.
@@ -2064,7 +2094,6 @@ mostm_fit_mostr_nonpo <- function(
   K <- length(ylevels)
   M <- K - 1L
   G <- K - 2L
-  kmid <- rec$kmid
   yname <- all.vars(formula)[1L]
 
   wtpres <- length(weights) > 0L
@@ -2105,7 +2134,7 @@ mostm_fit_mostr_nonpo <- function(
       non_po = non_po,
       fit_data = fit_data,
       K = K,
-      kmid = kmid,
+      kmid = rec$kmid,
       eval_env = eval_env,
       non_po_sp = non_po_sp,
       penalty = penalty,
@@ -2114,6 +2143,12 @@ mostm_fit_mostr_nonpo <- function(
     X_loc <- design$X_loc
     Z_npo <- design$Z_npo
   }
+  # The anchor threshold comes from the design. A refit with `spec_override`
+  # keeps the full fit's anchor even when the resample's median state (and so
+  # `rec$kmid`) differs; solving with one anchor and reading the parameters
+  # with another would move every intercept by one threshold gap and put the
+  # non_po slopes on the wrong threshold.
+  kmid <- as.integer(design$kmid)
 
   # Patient cluster IDs (0-based) for quasi-REML dispersion & clustered scores.
   pat_id_0 <- integer(0)
@@ -2773,6 +2808,16 @@ mostr_nonpo_bootstrap_refit_batch <- function(
   B <- ncol(pat_matrix)
   pat_w <- as.matrix(pat_matrix)
   storage.mode(pat_w) <- "double"
+  # An ordinary bootstrap draw holds k independent copies of a patient drawn k
+  # times; quasi-REML must score them as k clusters, not one cluster of weight
+  # k (which inflates the dispersion and over-smooths the draw). Taken before
+  # the `normwt` rescaling below, which changes `pat_w` but not the counts.
+  # FWB weights are genuine weights on one patient each.
+  pat_copies <- if (identical(method, "bootstrap")) {
+    pat_w
+  } else {
+    matrix(0, nrow = 0L, ncol = 0L)
+  }
 
   # Check outcome-state and factor-level support on ordinary bootstrap draws
   # (FWB has strictly positive weights on every patient, so all levels stay).
@@ -2825,6 +2870,7 @@ mostr_nonpo_bootstrap_refit_batch <- function(
     orig_weights = ctx$orig_w,
     row_pat_idx = as.integer(ctx$row_pat_idx - 1L),
     pat_weights = pat_w,
+    pat_copies = pat_copies,
     skip_draws = as.logical(skip_draws),
     term_z_start = ctx$spec$term_z_start,
     term_z_len = ctx$spec$term_z_len,

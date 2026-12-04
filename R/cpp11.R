@@ -8,8 +8,8 @@ cpp_mostr_nonpo_fit <- function(X_loc, Z_npo, y, K, kmid, weights, pat_id, term_
   .Call(`_mostr_cpp_mostr_nonpo_fit`, X_loc, Z_npo, y, K, kmid, weights, pat_id, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, theta_init, maxit, gtol, max_outer, reml_tol, compute_vcov, compute_uncond_vcov, n_threads)
 }
 
-cpp_mostr_nonpo_bootstrap_batch <- function(X_loc, Z_npo, y, K, kmid, orig_weights, row_pat_idx, pat_weights, skip_draws, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, refit_sp, theta_init, maxit, gtol, max_outer, reml_tol, n_threads) {
-  .Call(`_mostr_cpp_mostr_nonpo_bootstrap_batch`, X_loc, Z_npo, y, K, kmid, orig_weights, row_pat_idx, pat_weights, skip_draws, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, refit_sp, theta_init, maxit, gtol, max_outer, reml_tol, n_threads)
+cpp_mostr_nonpo_bootstrap_batch <- function(X_loc, Z_npo, y, K, kmid, orig_weights, row_pat_idx, pat_weights, pat_copies, skip_draws, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, refit_sp, theta_init, maxit, gtol, max_outer, reml_tol, n_threads) {
+  .Call(`_mostr_cpp_mostr_nonpo_bootstrap_batch`, X_loc, Z_npo, y, K, kmid, orig_weights, row_pat_idx, pat_weights, pat_copies, skip_draws, term_z_start, term_z_len, term_B_list, S_list, sp_init, sp_fixed_mask, use_quasi_reml, refit_sp, theta_init, maxit, gtol, max_outer, reml_tol, n_threads)
 }
 
 cpp_mostr_nonpo_path_eval <- function(X_loc, Z_npo, y, K, kmid, weights, pat_id, term_z_start, term_z_len, term_B_list, S_list, sp, path_data, theta, need_hess, compute_J_cluster, n_threads) {

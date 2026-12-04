@@ -99,6 +99,12 @@ markov_path_setup <- function(setup, ranges, path) {
   )
   out <- markov_observed_transition_setup(setup, ranges)
   out$data[[path$p_var]] <- rows$previous
+  # The position of each row in `data`, carried through the set-up fit's row
+  # selection (`subset`, `na.action`) so `markov_setup_recorded_rows()` can
+  # tell genuine transitions from filled-in previous states. Row names can't
+  # do this: subsetting a tibble or data.table renumbers them 1..m, which
+  # silently paired each fitted row with the wrong row of `data`.
+  out$data[[markov_setup_row_column]] <- seq_len(nrow(out$data))
   out$subset_rows <- rows$use
   list(
     setup = out,
@@ -168,17 +174,33 @@ markov_check_observed_states <- function(fitted_labels, labels) {
   )
 }
 
+markov_setup_row_column <- ".markov_setup_row"
+
 # Which rows of the set-up fit are genuine fully observed transitions (not
-# filled-in previous states that end stretches).
-markov_setup_recorded_rows <- function(fit_data, data, recorded, n_fitted) {
-  row <- match(rownames(fit_data), rownames(data))
-  if (anyNA(row) || length(row) != n_fitted) {
+# filled-in previous states that end stretches). `fit_data` carries each row's
+# position in the set-up data in `markov_setup_row_column`.
+markov_setup_recorded_rows <- function(fit_data, recorded, n_fitted) {
+  row <- fit_data[[markov_setup_row_column]]
+  if (
+    is.null(row) ||
+      length(row) != n_fitted ||
+      anyNA(row) ||
+      any(row < 1L | row > length(recorded))
+  ) {
     mostr_abort(
       "Internal error: the rows of the set-up fit for unobserved states ",
       "can't be matched to the rows of `data`."
     )
   }
   recorded[row]
+}
+
+# The set-up fit's rows `keep`, without the row-position bookkeeping column,
+# so the stored model data has the user's columns only.
+markov_setup_fit_data <- function(fit_data, keep) {
+  fit_data <- fit_data[keep, , drop = FALSE]
+  fit_data[[markov_setup_row_column]] <- NULL
+  fit_data
 }
 
 # Restrict a `mostr_fit` (pure PO or non-PO) to its fully observed transition
@@ -292,6 +314,12 @@ markov_path_observed <- function(x, y, labels, weights, ids, patient_ids) {
 mostm_path_layout <- function(setup, ranges, path) {
   rows <- mostm_subset_row_index(setup$subset_rows, nrow(setup$data))
   data <- setup$data[rows, , drop = FALSE]
+  # An absorbing state that no row reaches is not among `ranges$labels`, as in
+  # a bootstrap resample without any patient who died. No visit can be in it,
+  # so it is dropped, as the complete-data fit ignores it; an NA position
+  # would make the compiled path likelihood refuse the whole refit.
+  absorb <- match(as_state_labels(path$absorb), ranges$labels)
+  absorb <- absorb[!is.na(absorb)]
   markov_path_layout(
     data = data,
     ranges = list(
@@ -299,7 +327,7 @@ mostm_path_layout <- function(setup, ranges, path) {
       lo = ranges$lo[rows],
       hi = ranges$hi[rows]
     ),
-    absorb = match(as_state_labels(path$absorb), ranges$labels),
+    absorb = absorb,
     id_var = path$id_var,
     time_var = path$time_var,
     p_var = path$p_var,
@@ -356,11 +384,10 @@ mostm_fit_mostr_paths <- function(
 
   keep <- markov_setup_recorded_rows(
     fitted$fit_data,
-    set_up$setup$data,
     set_up$recorded,
     nrow(start$x)
   )
-  fit_data <- fitted$fit_data[keep, , drop = FALSE]
+  fit_data <- markov_setup_fit_data(fitted$fit_data, keep)
 
   plan <- markov_path_plan_design(
     layout,
@@ -834,11 +861,10 @@ mostm_fit_mostr_nonpo_paths <- function(
 
   keep <- markov_setup_recorded_rows(
     fitted$fit_data,
-    set_up$setup$data,
     set_up$recorded,
     nrow(start$x)
   )
-  fit_data <- fitted$fit_data[keep, , drop = FALSE]
+  fit_data <- markov_setup_fit_data(fitted$fit_data, keep)
   fit <- markov_mostr_keep_rows(start, keep)
 
   fit_ids <- if (nrow(fit_data) > 0L) {

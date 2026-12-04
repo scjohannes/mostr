@@ -42,7 +42,9 @@ no \code{NA}s).
 \item Longitudinal panel data (multiple rows per patient ID, such as full
 trajectories or a held-out test set): starts each patient from their
 earliest row in \code{newdata}, simulates forward over \code{times}, and returns
-columns aligned 1-to-1 with the rows of \code{newdata}.
+columns aligned 1-to-1 with the rows of \code{newdata}. Each patient ID
+and visit time pair must appear only once; give counterfactual
+copies of the same patients distinct IDs.
 \item Baseline-only profiles (one row per patient, or no patient ID column,
 such as counterfactual profiles): simulates full trajectories across
 \code{times} and returns \code{n_draws} rows by \code{nrow(newdata) * length(times)}

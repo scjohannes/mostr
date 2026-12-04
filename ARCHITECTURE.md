@@ -90,6 +90,24 @@ Vignette correlation heatmaps omit tile labels. `plot_correlation_heatmap()`
 chooses a 0-1 fill scale for nonnegative finite correlations and -1 to 1 when
 negative values occur or no finite values are available; explicit `fill_limits`
 override this choice for both observed and model-based plots.
+The model side of `plot_transitions()` and `plot_correlation()` comes from
+`markov_transition_trace()` in `R/diagnostic-trace.R`. Starting profiles with
+an unknown starting state (fits with `start_states`) are traced from each
+starting state and mixed at the first visit by `trace_mix_start_states()`,
+with the weights `sops()` uses: updated by the follow-up for the stored
+cohort, the starting-state model alone for supplied `newdata` and for
+`bmostr` fits with random effects. Later first-order kernels do not depend on
+the starting state, so this mixing is exact for the correlations too; a
+second-order fit with an unknown starting state is refused. For a `bmostr`
+fit with random effects, `plot_transition_model_setup()` repeats every row
+once per fixed value of the effect (`trace_expand_re_nodes()`, 15 equal-weight
+values, `options(mostr.plot_re_nodes)`), the trace predicts each row given its
+value (`trace_predict_bmostr_at_re_nodes()`), and the summaries average over
+rows, so the effect stays fixed along a trajectory and is integrated out per
+trajectory, as in `avg_sops(re_mode = "marginal")`. Chaining kernels that
+each integrate the effect out had redrawn it at every visit. Fewer draws go
+into each chunk, and `plot_model_trace_summaries()` divides the transition
+counts and totals by the number of copies.
 Strata for `facet_var` come from `plot_facet_groups()` and
 `plot_group_subset()` in `R/diagnostic-data.R`; a missing value is its own
 stratum, so the row selection is always `TRUE` or `FALSE` (#52). Observed
@@ -330,7 +348,26 @@ flowchart TD
   SOPs, MVN, and batched bootstrap/FWB dispatch through
   `compile_sop_nonpo_plan()`, `cpp_run_sop_nonpo_batch()` (`src/sops_fast.cpp`),
   and `cpp_mostr_nonpo_bootstrap_batch()` (`src/mostr_nonpo.cpp`), with exact
-  `options(mostr.fast_path = FALSE)` pure-R parity. Analytical
+  `options(mostr.fast_path = FALSE)` pure-R parity. The anchor threshold
+  `kmid` (from the median state of the fitted data) is part of `nonpo_spec`:
+  an R-path bootstrap/FWB refit that reuses the full fit's spec
+  (`spec_override`) solves and reads its parameters with the full fit's
+  `kmid`, not the resample's median, as the compiled batch does. With
+  `options(mostr.bootstrap_refit_sp = TRUE)` the batch re-estimates `sp` per
+  draw by quasi-REML; for ordinary bootstrap draws it receives the draw counts
+  (`pat_copies`) and `eval_J_cluster()` scores a patient drawn k times as k
+  clusters (k (s/k)(s/k)^T, penalty share split over all copies), as an R
+  refit of the materialised resample with fresh ids does, while FWB weights
+  stay one weighted cluster per patient. A smoothing parameter fixed at 0
+  (`s(..., sp = 0)`, `non_po_sp = 0`) leaves its block unpenalised:
+  `eval_penalty_logdet_and_traces()` drops it from the penalty
+  log-determinant and its directions from the rank (restricting a shared
+  component to the range of its positive-`sp` blocks), so REML selection of
+  the other `sp` works. Variables
+  inside `s()` other than its predictor (`k`, `sp`) are settings, so
+  `mostr_data_vars()` leaves them out of the missing-value model frame and
+  of the check that `non_po` variables appear in `formula`; the `bmostr`
+  model frames (`R/bmostr-fit.R`, `R/bmostr-priors.R`) use it too. Analytical
   `method = "delta"` is refused for `engine = "mostr"`
   (`stop_delta_mostr_unsupported()`, class `mostr_delta_unsupported_engine`)
   while staying intact for `engine = "orm"` and `engine = "vglm"`.
@@ -357,7 +394,16 @@ flowchart TD
   for observed levels (`re_mode = "fitted"` default) and 9-point Golub-Welsch
   Gauss-Hermite quadrature over $\mathcal{N}(0, \sum \sigma_r^2 x_r^2)$ for
   unseen levels or `re_mode = "marginal"` / `include_re = FALSE` (keeping
-  conditioned `by` subgroup REs at their fitted draws). `bmostr_compute_diagnostics()`
+  conditioned `by` subgroup REs at their fitted draws). Random slopes whose
+  variable SOP prediction changes along the trajectory (time, gap, previous
+  state(s); `bmostr_re_dynamic_vars()`) are evaluated on each visit's and
+  origin state's design rows (`bmostr_sop_visit_frames()`, the same rows
+  `compile_sop_nonpo_plan()` builds), as in the Stan likelihood: fitted draws
+  enter as per-row plan columns, and each marginalized such slope gets its own
+  tensor Gauss-Hermite dimension (`bmostr_re_quad_grid()`, at most 3
+  dimensions) instead of joining the combined static SD. Record-updated
+  starting-state weights take one RE offset per patient, so fitted dynamic
+  slopes on missing-start stored patients are refused there. `bmostr_compute_diagnostics()`
   also stores post-warmup per-chain NUTS sampler parameter matrices
   (`diagnostics$sampler_params`) and log-posterior (`diagnostics$lp`), and
   `R/bmostr-bayesplot.R` provides `bmostr_public_draws_theta()` (transforming
@@ -380,7 +426,8 @@ flowchart TD
   `bayesplot::ppc_*()`, supporting both full forward Markov simulation
   (`type = "trajectory"`, default — with absorbing-state carry-forward,
   unobserved non-absorbing visit masking when `newdata = NULL`, longitudinal
-  1-to-1 alignment, baseline counterfactual expansion, 1st- and 2nd-order
+  1-to-1 alignment (refusing repeated `(id, time)` pairs, which would share
+  one trajectory), baseline counterfactual expansion, 1st- and 2nd-order
   Markov chains, and group-persistent random effects under
   `re_mode = "marginal"` vs `"fitted"`) and conditional one-step draws
   (`type = "one_step"`).
@@ -672,6 +719,10 @@ in a `"failure_reasons"` attribute. The callers then use
 `keep_successful_draws()` instead of filtering `NULL`s: it warns once with the
 number of failed draws and the first reason, and stops with "All bootstrap
 iterations failed." and that reason when every draw failed.
+Parallel workers attach the packages from `bootstrap_worker_packages()`: the
+engine's packages plus, through `bootstrap_formula_packages()`, the package of
+every function the model formula calls by bare name (rms for `rcs()`), looked
+up in the formula's environment; without them every refit failed.
 
 The ordinary bootstrap refits each resample on all of its patients, so a state
 missing from one `by` group but present elsewhere still has its coefficients.
@@ -897,7 +948,14 @@ flowchart TD
     `robcov_mostr_paths()` in `R/missing-states-fit.R` run two-start safeguards
     and compute patient-clustered sandwich / Wood-hybrid covariances directly
     from path scores (`get_vcov_robust()` refuses custom `cluster` on path
-    fits). Fast C++ bootstrap (`R/mostr-bootstrap-fast.R`) is gated off for
+    fits). Their set-up fit (carried-forward previous states, used only for
+    design columns, knots and starting values) is matched back to the genuine
+    observed transitions through an explicit row-position column
+    (`.markov_setup_row`, dropped from the stored model data), never through
+    row names, which tibble and data.table subsetting renumbers.
+    `mostm_path_layout()` drops a declared absorbing state that no row
+    reaches (a bootstrap resample without deaths), as the complete-data fit
+    does. Fast C++ bootstrap (`R/mostr-bootstrap-fast.R`) is gated off for
     path/start-state fits so resamples run through the full path refitter.
 - **Zero-`rms` auto-REML starting-state model (`R/missing-states-start.R`)**:
   `validate_mostm_start_states()` validates `start_states` and `start_formula`
@@ -1313,6 +1371,11 @@ followed by the mapped visit times (visit times only when
 `baseline_time = NULL`); average times, all real-time average comparisons,
 tidy-SOP `time_in_state()`, and `delta_real_time_weights()` share this default so point, draw, and analytical
 totals cover the same period.
+`validate_interpolation_baseline_time()` (`R/sops-interpolate.R`) checks
+`baseline_time` for `interpolate_sops()` and for the compiled time-benefit
+spec `build_tb_rt_spec()`, so both paths refuse a non-scalar, non-finite or
+non-numeric value and one at or after the first mapped visit with the same
+message.
 Simulation, bootstrap, and posterior inference reduce each draw before computing
 time-total summaries. `summarize_comparison_draws()` keeps groups in their
 first-appearance order, and `avg_state_time()` additionally joins posterior summaries
@@ -1397,6 +1460,17 @@ replaced the set values, in the estimates and in the stored draws. Ratios
 stay ratios of each group's averaged summaries. The delta method still
 refuses any `by` (`delta_validate_comparison_scope()` in
 `R/sops-delta-comparisons.R`).
+
+`avg_sops_impl()` removes `time` and `state` from `by` and refuses
+`estimate` (`resolve_sops_output_by()` in `R/sops-api.R`); time benefit
+refuses `estimate` in `avg_comparison_time_benefit_point()`. The reference
+path averages per-patient rows whose `time` and `state` columns hold the visit
+and the state, not data columns of these names, so grouping by them changes
+nothing. The compiled path groups baseline profiles and would label every row
+with a profile's baseline value, so the names are removed before either path
+runs. As a result `avg_state_time(by = "time")` gives the totals over all
+visits. A data column named `time`, `state` or `estimate` needs another name
+to be used for grouping.
 
 A `by` column may name any column of the averaged profiles, whether the model
 uses it or not, but it must have no missing values among them, because a

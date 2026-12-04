@@ -482,6 +482,9 @@ avg_comparison_time_benefit_point <- function(
   time_unit,
   ...
 ) {
+  # The time-benefit rows carry their result in `estimate`, so a group column
+  # of that name would collide with it on both paths.
+  stop_by_names_estimate(setup$by)
   start_context <- markov_start_prediction_context(
     model = model,
     newdata_pred = setup$newdata_pred,

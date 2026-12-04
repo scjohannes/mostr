@@ -1163,6 +1163,9 @@ build_tb_rt_spec <- function(
   }
   tm <- standardize_time_map(time_map)
   mapped_visits <- map_sop_time_values(times, tm)
+  # The same refusals as `interpolate_sops()` on the reference path; this
+  # function runs before that check would.
+  validate_interpolation_baseline_time(baseline_time, min(mapped_visits))
   t_grid <- if (is.null(target_times)) {
     sort(unique(c(baseline_time, mapped_visits)))
   } else {
