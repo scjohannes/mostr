@@ -130,7 +130,7 @@ compile_sop_execution_plan <- function(
   }
   structure(
     list(
-      version = 1L,
+      version = 1L, #?
       model_class = class(model)[1L],
       link = "logit",
       recursion_order = if (second_order) 2L else 1L,

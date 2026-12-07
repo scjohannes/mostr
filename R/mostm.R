@@ -649,6 +649,7 @@ mostm <- function(
     )
     model <- markov_set_settings(model, settings)
     markov_set_engine(model, engine)
+    #! attr(model, "model_based_SE") <- fit$... # If we want model-based SEs, see below
   }
   #? is this needed for robcov_*? Check below
   fit <- attach_data(markov_set_model_call(fitted$fit, model_call))
@@ -663,8 +664,8 @@ mostm <- function(
     stop_unsupported_markov_link(fit$family)
   }
 
-  #CONTINUE_CHECK#
   #? is it right that we only export robust, no model-based SEs?
+  #! some argument to get model-based SEs
   robust <- switch(
     engine,
     orm = robcov_orm(

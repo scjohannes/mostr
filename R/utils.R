@@ -162,6 +162,7 @@ notify_sop_r_engine_fallback <- function(reason = NULL) {
   if (is.environment(state) && isTRUE(state$shown)) {
     return(invisible(FALSE))
   }
+  #? Notifies one time, then sets shown (already shown) to TRUE and does not show again?
   if (is.environment(state)) {
     state$shown <- TRUE
   }

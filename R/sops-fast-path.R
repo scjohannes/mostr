@@ -204,7 +204,7 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
 
   # Helper: X * Gamma_t -> LP [N x M]
   calc_lp <- function(X) {
-    X %*% Gamma_t
+    X %*% Gamma_t #? why not crossprod()?
   }
 
   absorb_idx <- if (!is.null(absorb)) {
@@ -221,6 +221,7 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
     scalar <- drop(X_init %*% po$beta)
     lp_to_probs(outer(scalar, po$cutpoints, "+"), M)
   }
+  #CONTINUE_CHECK#
   check_transition_probabilities(initial, "the first SOP time point")
   check_crossed_thresholds(initial, n_pat, times[1L])
   P_out <- array(0, dim = c(n_pat, n_times, n_states))
@@ -303,7 +304,7 @@ lp_to_probs <- function(eta, M) {
   cum_probs <- stats::plogis(eta) # [N x M]
   n_rows <- nrow(eta)
   probs <- matrix(0, nrow = n_rows, ncol = M + 1)
-
+  #? being in state 2 or greater --> thinking in thresholds, the states are ordered greater to lower?
   probs[, 1] <- 1 - cum_probs[, 1]
 
   if (M > 1) {
@@ -325,4 +326,3 @@ normalize_probability_rows <- function(probs) {
   probs[valid, ] <- probs[valid, , drop = FALSE] / totals[valid]
   probs
 }
-

@@ -597,6 +597,7 @@ markov_prepare_stored_data <- function(
     as.character(scheduled_start)
   starting_profile_data <- refit_data[at_start, , drop = FALSE]
   # Stored row weights are fitting metadata, not prediction variables.
+  #? Why drop? Any disadvatnag from keeping it for potential future use?
   starting_profile_data[[markov_prior_weight_column()]] <- NULL
   # A bookkeeping column, so it starts with `.markov_`; see
   # `markov_internal_column()`.
