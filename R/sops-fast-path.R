@@ -221,7 +221,6 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
     scalar <- drop(X_init %*% po$beta)
     lp_to_probs(outer(scalar, po$cutpoints, "+"), M)
   }
-  #CONTINUE_CHECK#
   check_transition_probabilities(initial, "the first SOP time point")
   check_crossed_thresholds(initial, n_pat, times[1L])
   P_out <- array(0, dim = c(n_pat, n_times, n_states))
@@ -243,6 +242,7 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
         )
       } else {
         scalar <- drop(X_visit %*% po$beta)
+        #! checks only NA values, no additional probability-specific checks - confusing naming
         check_transition_probabilities(scalar, paste0("SOP time point ", t_idx))
         previous <- markov_update_po_native(
           previous,

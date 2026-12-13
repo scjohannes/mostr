@@ -402,7 +402,7 @@ delta_orm_backend_aliases <- function(model, coefficient_names) {
   ) {
     return(list(coefficient_names))
   }
-
+  # depends on ordering; must be the same as in orm model
   threshold_names <- coefficient_names[seq_len(threshold_count)]
   design <- model$Design
   slope_aliases <- list(

@@ -1,3 +1,4 @@
+# Adjustment factor for orm models
 markov_sandwich_adjustment <- function(
   n,
   p,
@@ -50,7 +51,9 @@ markov_assemble_sandwich <- function(
     type = type,
     cadjust = cadjust
   )
+  # [n x p] %*% [p x n] = [p x p]
   meat <- crossprod(sandwich_scores) * adjustment_factor
+  # [n x p] %*% [p x p] = [n x p]
   transformed_scores <- sandwich_scores %*% bread
   covariance <- crossprod(transformed_scores) * adjustment_factor
   covariance <- (covariance + t(covariance)) / 2
@@ -95,6 +98,7 @@ markov_correlation_positive_definite <- function(x) {
   min(eigenvalues) > tolerance
 }
 
+#? validate_orm_case_weights?
 orm_case_weights <- function(model, n) {
   weights <- model$weights
   if (is.null(weights) || length(weights) == 0L) {
@@ -480,6 +484,8 @@ compute_scores_orm <- function(model) {
   # ratios of tail probabilities on the log scale so that they stay exact even
   # when both tails underflow.
   lowest <- y_idx == 1L
+  # derivative of log P(Y = 1) = log (1 - F(eta_1)) with respect to eta_1 is
+  # - F'(eta_1)/(1-F(eta_1)) = -F(eta_1)(1-F(eta_1)/(1-F(eta_1)) = -F(-eta_1)
   d_eta[lowest, 1L] <- -stats::plogis(eta[lowest, 1L])
   highest <- y_idx == M + 1L
   d_eta[highest, M] <- stats::plogis(eta[highest, M], lower.tail = FALSE)
@@ -489,12 +495,11 @@ compute_scores_orm <- function(model) {
     k <- y_idx[middle]
     upper <- cbind(middle, k - 1L)
     lower <- cbind(middle, k)
+    # get the linear predictor values for respective cut-points and observations
     a <- eta[upper]
     b <- eta[lower]
     # eta_{k-1} - eta_k from the coefficient differences rather than a - b,
-    # which would lose precision when |eta| is large. With
-    # P(Y = k) = F(a) F(-b) (1 - exp(b - a)), the scores are
-    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
+    # which would lose precision when |eta| is large.
     gap <- rowSums(
       X[middle, , drop = FALSE] *
         (Gamma[k - 1L, , drop = FALSE] - Gamma[k, , drop = FALSE])
@@ -510,7 +515,11 @@ compute_scores_orm <- function(model) {
         "zero or less."
       )
     }
+    # (1 - exp(b - a))
     one_minus_ratio <- -expm1(-gap)
+    # With P(Y = k) = F(a) - F(b) = F(a) F(-b) (1 - exp(b - a))
+    # The scores are
+    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
     d_eta[upper] <- exp(
       stats::plogis(a, lower.tail = FALSE, log.p = TRUE) -
         stats::plogis(b, lower.tail = FALSE, log.p = TRUE)
