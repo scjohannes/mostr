@@ -5,7 +5,7 @@
         parallel = TRUE), data = no_one, id_var = "id", absorb = 6, engine = "vglm")
     Condition
       Error in `mostm()`:
-      ! The default `first_followup_time = 1` is not observed in the numeric time variable.
+      ! The default `first_followup_time = 1` is not observed in the numeric time variable. Try setting `first_followup_time` explicitly.
 
 ---
 

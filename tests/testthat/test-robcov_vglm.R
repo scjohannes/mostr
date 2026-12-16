@@ -248,10 +248,18 @@ describe("robcov_vglm()", {
     skip_if_not_installed("rms")
 
     # Each data set is fitted once with rms::orm() and once with VGAM::vglm().
+    # Tighten vglm()'s IRLS convergence criterion to epsilon = 1e-12 so
+    # cross-package comparison reflects the shared likelihood rather than
+    # vglm()'s default 1e-7 stopping tolerance.
     fit_both <- function(formula, data, family) {
       list(
         orm = rms::orm(formula, data = data, x = TRUE, y = TRUE),
-        vglm = VGAM::vglm(formula, family = family, data = data)
+        vglm = VGAM::vglm(
+          formula,
+          family = family,
+          data = data,
+          control = VGAM::vglm.control(epsilon = 1e-12)
+        )
       )
     }
 
@@ -299,24 +307,39 @@ describe("robcov_vglm()", {
     })
 
     # rms::robcov() makes no small-sample correction for clusters, so the
-    # clustered rows turn it off.
+    # clustered rows turn it off. With vglm(epsilon = 1e-12), binary fits agree
+    # to ~1.4e-10 relative (1e-9 tolerance) and ordinal fits agree to ~1.8e-9
+    # relative (1e-8 tolerance), limited by rms::orm()'s default convergence
+    # tolerance across the two separate optimizers.
     cases <- list(
-      list(label = "binary", fits = binary, cluster = NULL, args = list(), tolerance = 1e-6),
+      list(
+        label = "binary",
+        fits = binary,
+        cluster = NULL,
+        args = list(),
+        tolerance = 1e-9
+      ),
       list(
         label = "binary, clustered",
         fits = binary_clustered,
         cluster = binary_clusters,
         args = list(cadjust = FALSE),
-        tolerance = 1e-6,
+        tolerance = 1e-9,
         n_clusters = n_clusters
       ),
-      list(label = "ordinal", fits = ordinal, cluster = NULL, args = list(), tolerance = 1e-5),
+      list(
+        label = "ordinal",
+        fits = ordinal,
+        cluster = NULL,
+        args = list(),
+        tolerance = 1e-8
+      ),
       list(
         label = "ordinal, clustered",
         fits = ordinal,
         cluster = rep(seq_len(100), each = 5),
         args = list(cadjust = FALSE),
-        tolerance = 1e-5
+        tolerance = 1e-8
       )
     )
 
@@ -349,6 +372,159 @@ describe("robcov_vglm()", {
       if (!is.null(case$n_clusters)) {
         expect_equal(vglm_robust$n_clusters, case$n_clusters, info = case$label)
       }
+    }
+  })
+
+  it("matches sandwich::vcovCL for equivalent binary and ordinal models", {
+    skip_on_cran()
+    skip_if_not_installed("VGAM")
+    skip_if_not_installed("MASS")
+    skip_if_not_installed("sandwich")
+
+    n_clusters <- 40L
+    cluster <- rep(seq_len(n_clusters), each = 6L)
+    sim <- withr::with_seed(4217, {
+      n <- length(cluster)
+      x1 <- stats::rnorm(n)
+      x2 <- stats::rnorm(n)
+      cluster_effect <- rep(stats::rnorm(n_clusters, sd = 0.5), each = 6L)
+      lp <- 0.6 * x1 - 0.4 * x2 + cluster_effect
+      y_bin <- stats::rbinom(n, 1L, stats::plogis(-0.3 + lp))
+      cuts <- c(-1, 0, 1)
+      probs <- cbind(
+        stats::plogis(cuts[1L] - lp),
+        stats::plogis(cuts[2L] - lp) - stats::plogis(cuts[1L] - lp),
+        stats::plogis(cuts[3L] - lp) - stats::plogis(cuts[2L] - lp),
+        1 - stats::plogis(cuts[3L] - lp)
+      )
+      y_ord <- ordered(apply(probs, 1L, function(p) {
+        sample.int(4L, 1L, prob = pmax(p, 1e-4))
+      }))
+      list(
+        binary = data.frame(y = y_bin, x1 = x1, x2 = x2),
+        ordinal = data.frame(y = y_ord, x1 = x1, x2 = x2)
+      )
+    })
+
+    cases <- list(
+      list(
+        label = "unclustered HC0",
+        cluster = NULL,
+        type = "HC0",
+        cadjust = FALSE
+      ),
+      list(
+        label = "unclustered HC1",
+        cluster = NULL,
+        type = "HC1",
+        cadjust = FALSE
+      ),
+      list(
+        label = "clustered HC0 unadjusted",
+        cluster = cluster,
+        type = "HC0",
+        cadjust = FALSE
+      ),
+      list(
+        label = "clustered HC0 cadjust",
+        cluster = cluster,
+        type = "HC0",
+        cadjust = TRUE
+      ),
+      list(
+        label = "clustered HC1 cadjust",
+        cluster = cluster,
+        type = "HC1",
+        cadjust = TRUE
+      )
+    )
+
+    # 1. Binary logistic: tight convergence in vglm() and glm() brings
+    # agreement to ~2e-10 relative (shared 1e-9 tolerance with the orm test).
+    vglm_bin <- VGAM::vglm(
+      y ~ x1 + x2,
+      family = VGAM::binomialff,
+      data = sim$binary,
+      control = VGAM::vglm.control(epsilon = 1e-12)
+    )
+    glm_bin <- stats::glm(
+      y ~ x1 + x2,
+      data = sim$binary,
+      family = stats::binomial(),
+      control = stats::glm.control(epsilon = 1e-14, maxit = 100L)
+    )
+    for (case in cases) {
+      vglm_var <- robcov_vglm(
+        vglm_bin,
+        cluster = case$cluster,
+        type = case$type,
+        cadjust = case$cadjust
+      )$var
+      sw_var <- sandwich::vcovCL(
+        glm_bin,
+        cluster = case$cluster,
+        type = case$type,
+        cadjust = case$cadjust
+      )
+      expect_equal(
+        unname(vglm_var),
+        unname(sw_var),
+        tolerance = 1e-9,
+        info = paste("binary", case$label)
+      )
+    }
+
+    # 2. Ordinal proportional odds: tighten vglm() and polr() (BFGS reltol and
+    # finite-difference Hessian step `ndeps = 1e-6`), bringing agreement to
+    # ~1.5e-8 relative (shared 1e-7 tolerance with the orm test).
+    vglm_ord <- VGAM::vglm(
+      y ~ x1 + x2,
+      family = VGAM::cumulative(reverse = TRUE, parallel = TRUE),
+      data = sim$ordinal,
+      control = VGAM::vglm.control(epsilon = 1e-12)
+    )
+    polr_ord <- MASS::polr(
+      y ~ x1 + x2,
+      data = sim$ordinal,
+      Hess = TRUE,
+      control = list(reltol = 1e-15, ndeps = rep(1e-6, 5L), maxit = 1000L)
+    )
+
+    # MASS::polr() orders coefficients as [slopes, intercepts] and uses
+    # logit P(Y <= k) = zeta_k - x'beta, whereas cumulative(reverse = TRUE)
+    # orders [intercepts, slopes] with logit P(Y >= k + 1) = alpha_k + x'beta
+    # (alpha_k = -zeta_k, same slope sign).
+    align_polr_vcov <- function(vcov_mat, n_intercepts) {
+      p <- ncol(vcov_mat)
+      n_slopes <- p - n_intercepts
+      order_idx <- c((n_slopes + 1L):p, seq_len(n_slopes))
+      signs <- c(rep(-1, n_intercepts), rep(1, n_slopes))
+      aligned <- vcov_mat[order_idx, order_idx, drop = FALSE]
+      aligned * outer(signs, signs)
+    }
+
+    for (case in cases) {
+      vglm_var <- robcov_vglm(
+        vglm_ord,
+        cluster = case$cluster,
+        type = case$type,
+        cadjust = case$cadjust
+      )$var
+      sw_var <- align_polr_vcov(
+        sandwich::vcovCL(
+          polr_ord,
+          cluster = case$cluster,
+          type = case$type,
+          cadjust = case$cadjust
+        ),
+        n_intercepts = VGAM::npred(vglm_ord)
+      )
+      expect_equal(
+        unname(vglm_var),
+        unname(sw_var),
+        tolerance = 1e-7,
+        info = paste("ordinal", case$label)
+      )
     }
   })
 

@@ -34,7 +34,7 @@ markov_sandwich_adjustment <- function(
 }
 
 markov_assemble_sandwich <- function(
-  sandwich_scores,
+  sandwich_scores, # scores summed within patients
   bread,
   n,
   p,
@@ -50,10 +50,55 @@ markov_assemble_sandwich <- function(
     type = type,
     cadjust = cadjust
   )
+  # `sandwich_scores` (G x p) holds each patient's summed log-likelihood
+  # gradient (score) for each parameter. Every column sums to 0 at the MLE.
+  #
+  # Interpreting a score contribution (holding all parameters at beta_hat):
+  # If we nudge a parameter slightly upward, does this row's observed outcome
+  # become more or less likely? A positive score means a slightly higher
+  # parameter value increases that row's log-likelihood.
+  #
+  # The meat M = c * S'S estimates how much the total score varies and covaries
+  # across samples:
+  # - Diagonal (j, j): square each patient's score for parameter j and sum.
+  #   With strong intra-patient correlation, a patient's daily scores tend to
+  #   point in the same direction, so summing within patient before squaring
+  #   gives a large number. With weak intra-patient correlation, daily scores
+  #   partly cancel out toward 0 before squaring, giving a smaller number.
+  # - Off-diagonal (j, k): multiply each patient's scores for parameters j and
+  #   k (e.g. time and tx) and sum across all G patients.
   meat <- crossprod(sandwich_scores) * adjustment_factor
+
+  # Bread B = I^-1 is the inverse of the observed information matrix, which
+  # measures the curvature (steepness) of the log-likelihood peak:
+  # - Steep peak -> large I -> small B: a patient's score barely moves beta_hat.
+  # - Flat hill  -> small I -> large B: the same score moves beta_hat further.
+  #
+  # Why `sandwich_scores %*% bread` gives each patient's influence on beta_hat:
+  # At the MLE all patient scores sum to 0. Dropping patient g leaves the
+  # remaining patients' scores at -s_g. One Newton step back to a zero score
+  # solves I * (beta_hat - beta_hat_(-g)) ~= s_g, giving:
+  #   beta_hat - beta_hat_(-g) ~= I^-1 %*% s_g = B %*% s_g.
+  #
+  # With multiple parameters, multiplying row s_g by the full matrix B combines
+  # patient g's direct pull on a parameter (e.g., s_alpha * Var(alpha)) with
+  # spillover from every other parameter through their covariances (e.g.,
+  # s_tx * Cov(alpha, tx)). That is why even a control patient with s_tx = 0
+  # still influences beta_hat_tx via the intercepts.
+  #
+  # Result (G x p): one row per patient, one column per estimated coefficient.
+  # - A positive entry +d means dropping that patient and refitting would lower
+  #   that estimated coefficient by roughly d.
+  # - Every column still sums to 0 (at the unpenalized MLE).
   transformed_scores <- sandwich_scores %*% bread
+
+  # Because beta_hat - beta* ~= sum_g t_g over independent patients and each
+  # t_g = B %*% s_g already scales like 1/G (just like (x_g - mean(x)) / G for
+  # a sample mean, where Var(mean) = (G / (G - 1)) * sum(((x_g - xbar) / G)^2)),
+  # squaring and summing `transformed_scores` gives Var(beta_hat) = B M B
+  # directly, while staying numerically positive semidefinite.
   covariance <- crossprod(transformed_scores) * adjustment_factor
-  covariance <- (covariance + t(covariance)) / 2
+  covariance <- (covariance + t(covariance)) / 2 # Symmetrize rounding error.
 
   list(
     meat = meat,
@@ -229,6 +274,7 @@ orm_model_bread <- function(fit) {
   source <- "stats::vcov(fit, intercepts = \"all\")"
   if (sandwich_penalty) {
     bread <- fit$var.from.info.matrix
+    # fit$var is already sandwiched; using it as bread would double-sandwich it.
     source <- "var.from.info.matrix"
   } else {
     bread <- fit$orig.var
@@ -248,6 +294,8 @@ orm_model_bread <- function(fit) {
     )
   }
 
+  # Convert orm's covariance representation into a plain R matrix whose row and
+  # column names match names(coef(fit)) (already plain when from stats::vcov).
   bread <- delta_normalize_orm_backend_matrix(bread, fit, names(coefficients))
   bread <- tryCatch(
     validate_coef_vcov(coefficients, bread, arg = "orm model bread"),
@@ -262,6 +310,8 @@ orm_model_bread <- function(fit) {
       mostr_abort(error)
     }
   )
+  # Floating-point rounding error scales with entry magnitude; max(1, ...)
+  # avoids dividing by 0 if the matrix were all zeros.
   symmetry_error <- max(abs(bread - t(bread))) / max(1, max(abs(bread)))
   if (!is.finite(symmetry_error) || symmetry_error > 1e-8) {
     mostr_abort(
@@ -453,7 +503,7 @@ compute_scores_orm <- function(model) {
   }
 
   beta <- stats::coef(model)
-  Gamma <- get_effective_coefs(model, beta = beta)
+  Gamma <- get_effective_coefs(model, beta = beta) # builds the linear predictors
   X <- cbind("(Intercept)" = 1, as.matrix(model$x))
   X <- X[, colnames(Gamma), drop = FALSE]
 
@@ -480,8 +530,14 @@ compute_scores_orm <- function(model) {
   # ratios of tail probabilities on the log scale so that they stay exact even
   # when both tails underflow.
   lowest <- y_idx == 1L
+  # Derivative of log P(Y = 1) = log(1 - F(eta_1)) with respect to eta_1 is
+  # -F'(eta_1) / (1 - F(eta_1)) = -F(eta_1)(1 - F(eta_1)) / (1 - F(eta_1)) =
+  # -F(eta_1).
   d_eta[lowest, 1L] <- -stats::plogis(eta[lowest, 1L])
   highest <- y_idx == M + 1L
+  # Derivative of log P(Y = M + 1) = log F(eta_M) with respect to eta_M is
+  # F'(eta_M) / F(eta_M) = F(eta_M)(1 - F(eta_M)) / F(eta_M) = 1 - F(eta_M) =
+  # F(-eta_M).
   d_eta[highest, M] <- stats::plogis(eta[highest, M], lower.tail = FALSE)
 
   middle <- which(y_idx > 1L & y_idx <= M)
@@ -489,12 +545,11 @@ compute_scores_orm <- function(model) {
     k <- y_idx[middle]
     upper <- cbind(middle, k - 1L)
     lower <- cbind(middle, k)
+    # Linear predictors at the upper and lower cut-points for each middle row.
     a <- eta[upper]
     b <- eta[lower]
     # eta_{k-1} - eta_k from the coefficient differences rather than a - b,
-    # which would lose precision when |eta| is large. With
-    # P(Y = k) = F(a) F(-b) (1 - exp(b - a)), the scores are
-    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
+    # which would lose precision when |eta| is large.
     gap <- rowSums(
       X[middle, , drop = FALSE] *
         (Gamma[k - 1L, , drop = FALSE] - Gamma[k, , drop = FALSE])
@@ -510,7 +565,10 @@ compute_scores_orm <- function(model) {
         "zero or less."
       )
     }
+    # 1 - exp(b - a) = 1 - exp(-gap)
     one_minus_ratio <- -expm1(-gap)
+    # With P(Y = k) = F(a) - F(b) = F(a) F(-b) (1 - exp(b - a)), the scores are
+    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
     d_eta[upper] <- exp(
       stats::plogis(a, lower.tail = FALSE, log.p = TRUE) -
         stats::plogis(b, lower.tail = FALSE, log.p = TRUE)

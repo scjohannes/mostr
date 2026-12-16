@@ -1,4 +1,25 @@
 # Markov model data metadata helpers.
+#
+# `mostm()` attaches three data frames to a fitted model (all three keep every
+# column of the post-`subset` input data and only patients with at least one
+# fitted row):
+#
+# - `markov_data` (`markov_model_data()`): only the rows that entered the
+#   likelihood (after `subset` and `na.omit`), in fitted order. Kept strictly
+#   1-to-1 with the model's score matrix so patient-clustered sandwich and
+#   unconditional variance calculations align row-for-row.
+# - `markov_refit_data` (`markov_model_refit_data()`): all post-`subset` rows
+#   of the fitted patients, including rows dropped by `na.omit` during fitting
+#   (for example, a patient with `y = NA` on day 1 whose `yprev` and baseline
+#   covariates on day 1 are observed and whose later days were fitted). Needed
+#   so `markov_starting_profile_data` and bootstrap/FWB draws can both refit
+#   the model (dropping the `y = NA` row again) and still extract that
+#   patient's day-1 starting profile for standardization. Without it, such a
+#   patient would vanish from bootstrap standardization cohorts even though
+#   they were in the point estimate.
+# - `markov_starting_profile_data`: one row per fitted patient taken from
+#   `markov_refit_data` at `first_followup_time` (without
+#   `.mostr_prior_weight`), used as default `newdata`.
 
 # Rebuild the rows used by an rms fit. `subset` is the already evaluated row
 # selection and `weight_column` names the stored row-weight column of `data`.
@@ -13,6 +34,7 @@ markov_rms_model_frame <- function(
   na_action <- if (!is.null(dots$na.action)) {
     eval(dots$na.action, eval_env)
   } else {
+    # na.delete is the orm default na.action
     utils::getFromNamespace("na.delete", "Hmisc")
   }
   args <- list(formula = formula, data = data)
@@ -29,7 +51,7 @@ markov_rms_model_frame <- function(
 
 validate_markov_id_var <- function(id_var, data, data_arg = "data") {
   if (!is.character(id_var) || length(id_var) != 1 || is.na(id_var)) {
-    mostr_abort("`id_var` must be a single column name.")
+    mostr_abort("`id_var` must be a character giving a single column name.")
   }
   if (!id_var %in% names(data)) {
     mostr_abort("ID variable '", id_var, "' not found in ", data_arg, ".")
@@ -53,12 +75,23 @@ warn_duplicate_markov_id_time <- function(data, id_var, time_var = "time") {
     return(invisible(NULL))
   }
 
+  # Report row indices (not ID values) so the warning stays privacy-safe.
+  dup_rows <- which(duplicated(key))
+  shown_rows <- paste(utils::head(dup_rows, 5L), collapse = ", ")
+  row_summary <- if (length(dup_rows) > 5L) {
+    paste0(shown_rows, ", ... (", length(dup_rows), " total)")
+  } else {
+    shown_rows
+  }
+
   warning(
     "mostm() received data with duplicate `",
     id_var,
     "` x `",
     time_var,
-    "` combinations. This is usually accidental in Markov transition data; ",
+    "` combinations (duplicate row(s): ",
+    row_summary,
+    "). This is usually accidental in Markov transition data; ",
     "automatic SOP prediction from stored data will use one prediction row ",
     "per `",
     id_var,
@@ -83,6 +116,7 @@ markov_capture_refit_args <- function(call, env, formal_names, ...) {
     out[nm] <- list(get(nm, envir = env, inherits = FALSE))
   }
 
+  # Treat dot arguments separately, because they are not in formal_names.
   dot_names <- ...names()
   for (i in seq_len(...length())) {
     nm <- dot_names[[i]]
@@ -325,6 +359,9 @@ markov_model_prior_weight_column <- function(model) {
   markov_model_metadata_attr(model, "markov_prior_weight_column")
 }
 
+# Returns `markov_refit_data` (all post-`subset` rows of fitted patients,
+# including unfitted `na.omit` rows such as a day-1 `y = NA` row needed for
+# bootstrap starting profiles), falling back to `markov_data`. See file header.
 markov_model_refit_data <- function(model) {
   markov_model_metadata_attr(model, "markov_refit_data") %||%
     markov_model_data(model)
@@ -484,7 +521,7 @@ markov_first_followup_time <- function(time, first_followup_time) {
       if (!1 %in% scheduled) {
         mostr_abort(
           "The default `first_followup_time = 1` is not observed in the ",
-          "numeric time variable."
+          "numeric time variable. Try setting `first_followup_time` explicitly."
         )
       }
       return(1)
