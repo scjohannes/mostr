@@ -68,18 +68,34 @@ extern "C" SEXP _mostr_cpp_markov_update_second_order_po(SEXP previous, SEXP sca
     return cpp11::as_sexp(cpp_markov_update_second_order_po(cpp11::as_cpp<cpp11::decay_t<doubles>>(previous), cpp11::as_cpp<cpp11::decay_t<doubles>>(scalar_predictor), cpp11::as_cpp<cpp11::decay_t<doubles>>(cutpoints), cpp11::as_cpp<cpp11::decay_t<int>>(observations), cpp11::as_cpp<cpp11::decay_t<int>>(states), cpp11::as_cpp<cpp11::decay_t<integers>>(older), cpp11::as_cpp<cpp11::decay_t<integers>>(current), cpp11::as_cpp<cpp11::decay_t<integers>>(absorb)));
   END_CPP11
 }
+// sops.cpp
+doubles cpp_logits_to_probs_draws(doubles logits, int draws, int observations, int thresholds);
+extern "C" SEXP _mostr_cpp_logits_to_probs_draws(SEXP logits, SEXP draws, SEXP observations, SEXP thresholds) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_logits_to_probs_draws(cpp11::as_cpp<cpp11::decay_t<doubles>>(logits), cpp11::as_cpp<cpp11::decay_t<int>>(draws), cpp11::as_cpp<cpp11::decay_t<int>>(observations), cpp11::as_cpp<cpp11::decay_t<int>>(thresholds)));
+  END_CPP11
+}
+// sops.cpp
+doubles cpp_markov_update_second_order_draws(doubles previous, doubles transition, int draws, int observations, int states, integers older, integers current, integers absorb);
+extern "C" SEXP _mostr_cpp_markov_update_second_order_draws(SEXP previous, SEXP transition, SEXP draws, SEXP observations, SEXP states, SEXP older, SEXP current, SEXP absorb) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_markov_update_second_order_draws(cpp11::as_cpp<cpp11::decay_t<doubles>>(previous), cpp11::as_cpp<cpp11::decay_t<doubles>>(transition), cpp11::as_cpp<cpp11::decay_t<int>>(draws), cpp11::as_cpp<cpp11::decay_t<int>>(observations), cpp11::as_cpp<cpp11::decay_t<int>>(states), cpp11::as_cpp<cpp11::decay_t<integers>>(older), cpp11::as_cpp<cpp11::decay_t<integers>>(current), cpp11::as_cpp<cpp11::decay_t<integers>>(absorb)));
+  END_CPP11
+}
 
 extern "C" {
 static const R_CallMethodDef CallEntries[] = {
-    {"_mostr_cpp_blrm_probabilities",            (DL_FUNC) &_mostr_cpp_blrm_probabilities,             7},
-    {"_mostr_cpp_markov_update_draws",           (DL_FUNC) &_mostr_cpp_markov_update_draws,            7},
-    {"_mostr_cpp_markov_update_logits",          (DL_FUNC) &_mostr_cpp_markov_update_logits,           4},
-    {"_mostr_cpp_markov_update_po",              (DL_FUNC) &_mostr_cpp_markov_update_po,               5},
-    {"_mostr_cpp_markov_update_second_order",    (DL_FUNC) &_mostr_cpp_markov_update_second_order,     7},
-    {"_mostr_cpp_markov_update_second_order_po", (DL_FUNC) &_mostr_cpp_markov_update_second_order_po,  8},
-    {"_mostr_cpp_reduce_sops_draws",             (DL_FUNC) &_mostr_cpp_reduce_sops_draws,              7},
-    {"_mostr_cpp_run_sop_delta",                 (DL_FUNC) &_mostr_cpp_run_sop_delta,                 10},
-    {"_mostr_cpp_sample_categorical_rows",       (DL_FUNC) &_mostr_cpp_sample_categorical_rows,        1},
+    {"_mostr_cpp_blrm_probabilities",               (DL_FUNC) &_mostr_cpp_blrm_probabilities,                7},
+    {"_mostr_cpp_logits_to_probs_draws",            (DL_FUNC) &_mostr_cpp_logits_to_probs_draws,             4},
+    {"_mostr_cpp_markov_update_draws",              (DL_FUNC) &_mostr_cpp_markov_update_draws,               7},
+    {"_mostr_cpp_markov_update_logits",             (DL_FUNC) &_mostr_cpp_markov_update_logits,              4},
+    {"_mostr_cpp_markov_update_po",                 (DL_FUNC) &_mostr_cpp_markov_update_po,                  5},
+    {"_mostr_cpp_markov_update_second_order",       (DL_FUNC) &_mostr_cpp_markov_update_second_order,        7},
+    {"_mostr_cpp_markov_update_second_order_draws", (DL_FUNC) &_mostr_cpp_markov_update_second_order_draws,  8},
+    {"_mostr_cpp_markov_update_second_order_po",    (DL_FUNC) &_mostr_cpp_markov_update_second_order_po,     8},
+    {"_mostr_cpp_reduce_sops_draws",                (DL_FUNC) &_mostr_cpp_reduce_sops_draws,                 7},
+    {"_mostr_cpp_run_sop_delta",                    (DL_FUNC) &_mostr_cpp_run_sop_delta,                    10},
+    {"_mostr_cpp_sample_categorical_rows",          (DL_FUNC) &_mostr_cpp_sample_categorical_rows,           1},
     {NULL, NULL, 0}
 };
 }

@@ -130,3 +130,62 @@ markov_update_second_order_po_native <- function(
   )
   check_native_crossed_thresholds(out, dims[1L], time)
 }
+
+# Rows whose cut-points cross keep their raw probabilities, negative values
+# included, for check_crossed_thresholds() to report.
+logits_to_probs_draws_native <- function(
+  logits,
+  draws = NULL,
+  observations = NULL,
+  thresholds = NULL
+) {
+  dims <- dim(logits)
+  if (is.null(draws) || is.null(observations) || is.null(thresholds)) {
+    if (length(dims) != 3L) {
+      mostr_abort(
+        "Draw logit array must have dimensions [draws, observations, thresholds]."
+      )
+    }
+    draws <- draws %||% dims[1L]
+    observations <- observations %||% dims[2L]
+    thresholds <- thresholds %||% dims[3L]
+  }
+  values <- if (is.double(logits)) logits else as.numeric(logits)
+  cpp_logits_to_probs_draws(
+    values,
+    as.integer(draws),
+    as.integer(observations),
+    as.integer(thresholds)
+  )
+}
+
+markov_update_second_order_draws_native <- function(
+  previous,
+  transition,
+  older,
+  current,
+  absorb
+) {
+  dims <- dim(previous)
+  if (length(dims) != 4L || dims[3L] != dims[4L]) {
+    mostr_abort(
+      "Second-order draw state array must have dimensions [draws, observations, states, states]."
+    )
+  }
+  previous_values <- if (is.double(previous)) previous else as.numeric(previous)
+  transition_values <- if (is.double(transition)) {
+    transition
+  } else {
+    as.numeric(transition)
+  }
+  cpp_markov_update_second_order_draws(
+    previous_values,
+    transition_values,
+    as.integer(dims[1L]),
+    as.integer(dims[2L]),
+    as.integer(dims[3L]),
+    as.integer(older),
+    as.integer(current),
+    as.integer(absorb)
+  )
+}
