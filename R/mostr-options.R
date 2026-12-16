@@ -67,6 +67,12 @@
 #'     per posterior draw, profile, visit and state. A call that would keep
 #'     more stops with an error. Use fewer `n_draws`, or average with
 #'     [avg_sops()] or [avg_comparisons()], before raising it.}
+#'   \item{`mostr.use_r_engine`}{Default `FALSE`. By default, `orm`, `vglm`,
+#'     and `blrm` models compute state occupancy probabilities with the
+#'     compiled C++ engine. Setting `options(mostr.use_r_engine = TRUE)` forces
+#'     the step-by-step pure-R engine instead, which produces the same
+#'     probabilities more slowly and is intended for direct C++-versus-R
+#'     verification checks.}
 #' }
 #'
 #' These limits count the largest numeric arrays only. The fitted model, the
@@ -84,6 +90,7 @@
 #' @aliases mostr.max_sops_draw_cells
 #' @aliases mostr.blrm_chunk_size
 #' @aliases mostr.blrm_avg_chunk_size
+#' @aliases mostr.use_r_engine
 #' @seealso [inferences()], [sops()], [avg_sops()]
 #' @examples
 #' # Allow posterior draw batching to use up to 512 MiB, then restore the

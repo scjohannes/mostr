@@ -128,6 +128,17 @@ validate_option_positive_integer_or_null <- function(value, option_name) {
   as.integer(value)
 }
 
+validate_option_logical_flag <- function(value, option_name) {
+  if (!is.logical(value) || length(value) != 1L || is.na(value)) {
+    mostr_abort(
+      "Option `",
+      option_name,
+      "` must be TRUE or FALSE."
+    )
+  }
+  value
+}
+
 .mostr_options <- list(
   max_batched_design_rows = list(
     default = 5e4,
@@ -160,6 +171,10 @@ validate_option_positive_integer_or_null <- function(value, option_name) {
   blrm_avg_chunk_size = list(
     default = NULL,
     validate = validate_option_positive_integer_or_null
+  ),
+  use_r_engine = list(
+    default = FALSE,
+    validate = validate_option_logical_flag
   )
 )
 

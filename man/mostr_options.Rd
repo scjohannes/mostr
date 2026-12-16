@@ -10,6 +10,7 @@
 \alias{mostr.max_sops_draw_cells}
 \alias{mostr.blrm_chunk_size}
 \alias{mostr.blrm_avg_chunk_size}
+\alias{mostr.use_r_engine}
 \title{Options that limit memory use}
 \description{
 mostr splits large calculations into pieces so that memory stays bounded.
@@ -79,6 +80,12 @@ With \code{rmsb::blrm()} fits, \code{\link[=sops]{sops()}} and \code{\link[=comp
 per posterior draw, profile, visit and state. A call that would keep
 more stops with an error. Use fewer \code{n_draws}, or average with
 \code{\link[=avg_sops]{avg_sops()}} or \code{\link[=avg_comparisons]{avg_comparisons()}}, before raising it.}
+\item{\code{mostr.use_r_engine}}{Default \code{FALSE}. By default, \code{orm}, \code{vglm},
+and \code{blrm} models compute state occupancy probabilities with the
+compiled C++ engine. Setting \code{options(mostr.use_r_engine = TRUE)} forces
+the step-by-step pure-R engine instead, which produces the same
+probabilities more slowly and is intended for direct C++-versus-R
+verification checks.}
 }
 
 These limits count the largest numeric arrays only. The fitted model, the

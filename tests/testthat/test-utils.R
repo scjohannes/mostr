@@ -254,7 +254,8 @@ test_that("mostr_option() returns defaults and validates overrides", {
     mostr.posterior_working_bytes = NULL,
     mostr.max_sops_draw_cells = NULL,
     mostr.blrm_chunk_size = NULL,
-    mostr.blrm_avg_chunk_size = NULL
+    mostr.blrm_avg_chunk_size = NULL,
+    mostr.use_r_engine = NULL
   ))
 
   expect_identical(mostr:::mostr_option("max_batched_design_rows"), 5e4)
@@ -265,19 +266,26 @@ test_that("mostr_option() returns defaults and validates overrides", {
   expect_identical(mostr:::mostr_option("max_sops_draw_cells"), 5e7)
   expect_null(mostr:::mostr_option("blrm_chunk_size"))
   expect_null(mostr:::mostr_option("blrm_avg_chunk_size"))
+  expect_false(mostr:::mostr_option("use_r_engine"))
 
   withr::local_options(list(
     mostr.max_batched_design_rows = 0,
     mostr.execution_plan_max_bytes = Inf,
     mostr.max_sops_draw_cells = Inf,
     mostr.blrm_chunk_size = 4,
-    mostr.blrm_avg_chunk_size = 12
+    mostr.blrm_avg_chunk_size = 12,
+    mostr.use_r_engine = TRUE
   ))
   expect_identical(mostr:::mostr_option("max_batched_design_rows"), 0)
   expect_identical(mostr:::mostr_option("execution_plan_max_bytes"), Inf)
   expect_identical(mostr:::mostr_option("max_sops_draw_cells"), Inf)
   expect_identical(mostr:::mostr_option("blrm_chunk_size"), 4L)
   expect_identical(mostr:::mostr_option("blrm_avg_chunk_size"), 12L)
+  expect_true(mostr:::mostr_option("use_r_engine"))
+  withr::with_options(
+    list(mostr.use_r_engine = FALSE),
+    expect_false(mostr:::mostr_option("use_r_engine"))
+  )
 
   invalid_cases <- list(
     list(key = "max_batched_design_rows", value = -1),
@@ -297,7 +305,12 @@ test_that("mostr_option() returns defaults and validates overrides", {
     list(key = "blrm_chunk_size", value = Inf),
     list(key = "blrm_chunk_size", value = "2"),
     list(key = "blrm_avg_chunk_size", value = -2),
-    list(key = "blrm_avg_chunk_size", value = 2.5)
+    list(key = "blrm_avg_chunk_size", value = 2.5),
+    list(key = "use_r_engine", value = NA),
+    list(key = "use_r_engine", value = 1),
+    list(key = "use_r_engine", value = "true"),
+    list(key = "use_r_engine", value = c(TRUE, FALSE)),
+    list(key = "use_r_engine", value = logical())
   )
 
   for (case in invalid_cases) {

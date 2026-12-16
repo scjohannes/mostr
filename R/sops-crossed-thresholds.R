@@ -103,3 +103,282 @@ run_draw_recording_crossings <- function(fn, ...) {
     }
   )
 }
+
+# Create an accumulator that tracks crossed cut-points across draw chunks and
+# visits, uniformly for both Bayesian posterior draws (`unit = "posterior
+# draws"`) and frequentist simulation draws (`unit = "simulation draws"`).
+# Stored as a plain list so parallel draw-chunk workers can return chunk-level
+# accumulators and merge them with `merge_crossed_draw_accumulators()`.
+new_crossed_draw_accumulator <- function(
+  n_draws,
+  n_profiles,
+  unit = c("simulation draws", "posterior draws", "bootstrap samples"),
+  unit_one = NULL
+) {
+  unit <- match.arg(unit)
+  n_draws <- as.integer(n_draws)
+  n_profiles <- as.integer(n_profiles)
+  if (length(n_draws) != 1L || is.na(n_draws) || n_draws < 0L) {
+    mostr_abort("`n_draws` must be a non-negative integer.")
+  }
+  if (length(n_profiles) != 1L || is.na(n_profiles) || n_profiles < 1L) {
+    mostr_abort("`n_profiles` must be a positive integer.")
+  }
+  if (is.null(unit_one)) {
+    unit_one <- switch(
+      unit,
+      "simulation draws" = "draw",
+      "posterior draws" = "posterior draw",
+      "bootstrap samples" = "sample"
+    )
+  }
+  structure(
+    list(
+      n_draws = n_draws,
+      n_profiles = n_profiles,
+      unit = unit,
+      unit_one = unit_one,
+      crossed_draws = logical(n_draws),
+      first_by_draw = list(),
+      first_visit = NULL,
+      partial = FALSE
+    ),
+    class = "mostr_crossed_draw_accumulator"
+  )
+}
+
+# Merge two crossing-visit records, keeping the earliest crossing visit and
+# combining profile IDs and minimum probability when both belong to the same
+# visit (for example across second-order pair chunks or draw chunks at one
+# visit).
+merge_crossing_visit_record <- function(existing, incoming) {
+  if (is.null(existing)) {
+    return(incoming)
+  }
+  if (is.null(incoming)) {
+    return(existing)
+  }
+  same_visit <- if (
+    !is.null(existing$visit_index) && !is.null(incoming$visit_index)
+  ) {
+    identical(existing$visit_index, incoming$visit_index)
+  } else {
+    identical(existing$time, incoming$time)
+  }
+  if (same_visit) {
+    profile_ids <- sort(unique(c(existing$profile_ids, incoming$profile_ids)))
+    existing$profile_ids <- profile_ids
+    existing$profiles <- length(profile_ids)
+    existing$minimum_probability <- min(
+      existing$minimum_probability,
+      incoming$minimum_probability
+    )
+    return(existing)
+  }
+  if (
+    !is.null(existing$visit_index) &&
+      !is.null(incoming$visit_index) &&
+      incoming$visit_index < existing$visit_index
+  ) {
+    return(incoming)
+  }
+  existing
+}
+
+# Inspect one 3D chunk of transition probabilities `[chunk_draws, rows, states]`
+# and record any draws whose cut-points cross below
+# `-mostr_const("crossed_threshold_tolerance")`.
+#
+# `draw_indices` holds the 1-based positions within `1..accumulator$n_draws`
+# (not raw Stan draw IDs) corresponding to the first dimension of `probs`.
+# `visit_index` is an optional integer visit order (1, 2, ...) used to pick the
+# earliest crossing visit when chunks are processed out of visit order.
+accumulate_crossed_draw_indices <- function(
+  accumulator,
+  probs,
+  draw_indices,
+  time,
+  rows = NULL,
+  visit_index = NULL,
+  partial = FALSE
+) {
+  if (!inherits(accumulator, "mostr_crossed_draw_accumulator")) {
+    mostr_abort(
+      "`accumulator` must be created with `new_crossed_draw_accumulator()`."
+    )
+  }
+  dims <- dim(probs)
+  if (length(dims) != 3L) {
+    mostr_abort(
+      "`probs` must be a 3D array [draws, rows, states] for chunked crossing checks."
+    )
+  }
+  draw_indices <- as.integer(draw_indices)
+  if (
+    length(draw_indices) != dims[1L] ||
+      anyNA(draw_indices) ||
+      any(draw_indices < 1L | draw_indices > accumulator$n_draws)
+  ) {
+    mostr_abort(
+      "`draw_indices` must hold one 1-based draw position in 1..",
+      accumulator$n_draws,
+      " per slice of `probs`."
+    )
+  }
+
+  tolerance <- mostr_const("crossed_threshold_tolerance")
+  crossed_cells <- !is.na(probs) & probs < -tolerance
+  if (!any(crossed_cells)) {
+    return(accumulator)
+  }
+
+  crossed_mat <- matrix(FALSE, nrow = dims[1L], ncol = dims[2L])
+  for (s in seq_len(dims[3L])) {
+    crossed_mat <- crossed_mat | crossed_cells[, , s]
+  }
+  n_profiles <- accumulator$n_profiles
+  rows <- rows %||% seq_len(dims[2L])
+  visit_idx <- if (is.null(visit_index)) NULL else as.integer(visit_index)
+
+  local_crossed <- which(rowSums(crossed_mat) > 0L)
+  for (b in local_crossed) {
+    global_draw <- draw_indices[b]
+    crossed_rows_b <- which(crossed_mat[b, ])
+    profiles_b <- sort(unique((rows[crossed_rows_b] - 1L) %% n_profiles + 1L))
+    probs_b <- probs[b, , , drop = FALSE]
+    cells_b <- crossed_cells[b, , , drop = FALSE]
+    rec <- list(
+      visit_index = visit_idx,
+      time = time,
+      profile_ids = profiles_b,
+      profiles = length(profiles_b),
+      n_profiles = n_profiles,
+      minimum_probability = min(probs_b[cells_b])
+    )
+    key <- as.character(global_draw)
+    accumulator$first_by_draw[[key]] <- merge_crossing_visit_record(
+      accumulator$first_by_draw[[key]],
+      rec
+    )
+    accumulator$crossed_draws[global_draw] <- TRUE
+  }
+
+  crossed_rows_all <- which(colSums(crossed_mat) > 0L)
+  profiles_all <- sort(unique(
+    (rows[crossed_rows_all] - 1L) %% n_profiles + 1L
+  ))
+  visit_rec <- list(
+    visit_index = visit_idx,
+    time = time,
+    profile_ids = profiles_all,
+    profiles = length(profiles_all),
+    n_profiles = n_profiles,
+    minimum_probability = min(probs[crossed_cells])
+  )
+  accumulator$first_visit <- merge_crossing_visit_record(
+    accumulator$first_visit,
+    visit_rec
+  )
+  if (isTRUE(partial)) {
+    accumulator$partial <- TRUE
+  }
+  accumulator
+}
+
+# Merge a list of chunk-level accumulators (for example from parallel draw
+# chunks) into one accumulator covering all chunks.
+merge_crossed_draw_accumulators <- function(accumulators) {
+  if (!is.list(accumulators) || length(accumulators) == 0L) {
+    mostr_abort("`accumulators` must be a non-empty list of accumulators.")
+  }
+  merged <- accumulators[[1L]]
+  if (!inherits(merged, "mostr_crossed_draw_accumulator")) {
+    mostr_abort(
+      "Every element of `accumulators` must be a crossed-draw accumulator."
+    )
+  }
+  for (idx in seq_along(accumulators)[-1L]) {
+    acc <- accumulators[[idx]]
+    if (!inherits(acc, "mostr_crossed_draw_accumulator")) {
+      mostr_abort(
+        "Every element of `accumulators` must be a crossed-draw accumulator."
+      )
+    }
+    if (
+      !identical(acc$n_draws, merged$n_draws) ||
+        !identical(acc$n_profiles, merged$n_profiles) ||
+        !identical(acc$unit, merged$unit)
+    ) {
+      mostr_abort("Cannot merge crossed-draw accumulators with mismatched specs.")
+    }
+    merged$crossed_draws <- merged$crossed_draws | acc$crossed_draws
+    for (key in names(acc$first_by_draw)) {
+      merged$first_by_draw[[key]] <- merge_crossing_visit_record(
+        merged$first_by_draw[[key]],
+        acc$first_by_draw[[key]]
+      )
+    }
+    merged$first_visit <- merge_crossing_visit_record(
+      merged$first_visit,
+      acc$first_visit
+    )
+    merged$partial <- isTRUE(merged$partial) || isTRUE(acc$partial)
+  }
+  merged
+}
+
+# Raise a `mostr_crossed_thresholds` error when any draw in `accumulator`
+# crossed cut-points, matching `stop_crossed_thresholds()` for `"posterior
+# draws"` and `stop_crossed_threshold_draws()` for `"simulation draws"` and
+# `"bootstrap samples"`. Pass `partial = TRUE` when stopping early before all
+# draw chunks or second-order history chunks were inspected.
+abort_if_crossed_draws <- function(accumulator, partial = NULL) {
+  if (!inherits(accumulator, "mostr_crossed_draw_accumulator")) {
+    mostr_abort(
+      "`accumulator` must be created with `new_crossed_draw_accumulator()`."
+    )
+  }
+  crossed <- which(accumulator$crossed_draws)
+  if (length(crossed) == 0L) {
+    return(invisible(accumulator))
+  }
+  is_partial <- if (is.null(partial)) {
+    isTRUE(accumulator$partial)
+  } else {
+    isTRUE(partial)
+  }
+
+  if (identical(accumulator$unit, "posterior draws")) {
+    visit <- accumulator$first_visit
+    stop_crossed_thresholds(
+      profiles = visit$profiles,
+      n_profiles = accumulator$n_profiles,
+      time = visit$time,
+      minimum = visit$minimum_probability,
+      draws = length(crossed),
+      n_draws = accumulator$n_draws,
+      draws_lower_bound = is_partial
+    )
+  }
+
+  results <- vector("list", accumulator$n_draws)
+  for (idx in crossed) {
+    rec <- accumulator$first_by_draw[[as.character(idx)]]
+    results[[idx]] <- structure(
+      list(
+        condition = list(
+          profiles = rec$profiles,
+          n_profiles = rec$n_profiles,
+          time = rec$time,
+          minimum_probability = rec$minimum_probability
+        )
+      ),
+      class = "mostr_crossed_threshold_draw"
+    )
+  }
+  stop_crossed_threshold_draws(
+    results = results,
+    unit = accumulator$unit,
+    unit_one = accumulator$unit_one
+  )
+}

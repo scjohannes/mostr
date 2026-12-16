@@ -333,3 +333,364 @@ test_that("crossed cut-points in a chunked diagnostic trace report the call's dr
   expect_identical(error$n_draws, 4L)
   expect_true(error$draws_lower_bound)
 })
+
+test_that("chunked crossed-draw accumulator tracks posterior and simulation draws", {
+  ok_chunk <- array(c(0.2, 0.3, 0.4, 0.5, 0.4, 0.2), dim = c(2L, 1L, 3L))
+  # A tiny rounding negative within tolerance must not be flagged.
+  rounding_chunk <- array(c(0.5, -1e-11, 0.5), dim = c(1L, 1L, 3L))
+
+  # No crossings -> silent no-op for both units.
+  for (unit in c("simulation draws", "posterior draws")) {
+    acc <- mostr:::new_crossed_draw_accumulator(
+      n_draws = 3L,
+      n_profiles = 1L,
+      unit = unit
+    )
+    acc <- mostr:::accumulate_crossed_draw_indices(
+      acc,
+      ok_chunk,
+      draw_indices = 1:2,
+      time = 1,
+      visit_index = 1L
+    )
+    acc <- mostr:::accumulate_crossed_draw_indices(
+      acc,
+      rounding_chunk,
+      draw_indices = 3L,
+      time = 2,
+      visit_index = 2L
+    )
+    expect_no_error(mostr:::abort_if_crossed_draws(acc))
+  }
+
+  # Build two draw chunks across 5 total draws and 2 profiles (4 stacked rows
+  # = 2 profiles x 2 previous states).
+  # Chunk 1 covers draws 1..2: draw 2 crosses at time 2 for profile 1 (-0.05),
+  # and crosses again at time 3 for both profiles (-0.12). Its first crossing
+  # must stay at time 2 for 1 profile.
+  chunk1_t2 <- array(0.25, dim = c(2L, 4L, 4L))
+  chunk1_t2[2L, 3L, 2L] <- -0.05 # row 3 -> profile (3-1) %% 2 + 1 = 1
+  chunk1_t3 <- array(0.25, dim = c(2L, 4L, 4L))
+  chunk1_t3[2L, 1L, 2L] <- -0.12
+  chunk1_t3[2L, 2L, 2L] <- -0.09
+
+  # Chunk 2 covers draws 3..5: draw 4 crosses at time 1 for profile 2 (-0.08),
+  # and draw 5 crosses at time 2 for profile 2 (-0.04) across two partial row
+  # slices at the same visit.
+  chunk2_t1 <- array(0.25, dim = c(3L, 2L, 4L))
+  chunk2_t1[2L, 2L, 3L] <- -0.08 # draw 4, profile 2
+  chunk2_t2_part1 <- array(0.25, dim = c(3L, 2L, 4L))
+  chunk2_t2_part1[3L, 2L, 2L] <- -0.04 # draw 5, profile 2
+  chunk2_t2_part2 <- array(0.25, dim = c(3L, 2L, 4L))
+  chunk2_t2_part2[3L, 1L, 2L] <- -0.07 # draw 5, profile 1 (same visit)
+
+  # --- Simulation draws (MVN), including parallel chunk merge ---
+  sim_acc1 <- mostr:::new_crossed_draw_accumulator(
+    n_draws = 5L,
+    n_profiles = 2L,
+    unit = "simulation draws"
+  )
+  sim_acc1 <- mostr:::accumulate_crossed_draw_indices(
+    sim_acc1,
+    chunk1_t2,
+    draw_indices = 1:2,
+    time = 2,
+    visit_index = 2L
+  )
+  sim_acc1 <- mostr:::accumulate_crossed_draw_indices(
+    sim_acc1,
+    chunk1_t3,
+    draw_indices = 1:2,
+    time = 3,
+    visit_index = 3L
+  )
+
+  sim_acc2 <- mostr:::new_crossed_draw_accumulator(
+    n_draws = 5L,
+    n_profiles = 2L,
+    unit = "simulation draws"
+  )
+  sim_acc2 <- mostr:::accumulate_crossed_draw_indices(
+    sim_acc2,
+    chunk2_t1,
+    draw_indices = 3:5,
+    time = 1,
+    visit_index = 1L
+  )
+  sim_acc2 <- mostr:::accumulate_crossed_draw_indices(
+    sim_acc2,
+    chunk2_t2_part1,
+    draw_indices = 3:5,
+    time = 2,
+    rows = 1:2,
+    visit_index = 2L
+  )
+  sim_acc2 <- mostr:::accumulate_crossed_draw_indices(
+    sim_acc2,
+    chunk2_t2_part2,
+    draw_indices = 3:5,
+    time = 2,
+    rows = 3:4,
+    visit_index = 2L
+  )
+
+  merged_sim <- mostr:::merge_crossed_draw_accumulators(
+    list(sim_acc1, sim_acc2)
+  )
+  # Draw 5 crossed for both profiles across the two slices at time 2.
+  expect_identical(merged_sim$first_by_draw[["5"]]$profiles, 2L)
+  expect_identical(merged_sim$first_by_draw[["5"]]$minimum_probability, -0.07)
+
+  sim_err <- expect_error(
+    mostr:::abort_if_crossed_draws(merged_sim),
+    "cross in 3 of the 5 simulation draws",
+    fixed = TRUE,
+    class = "mostr_crossed_thresholds"
+  )
+  expect_match(
+    conditionMessage(sim_err),
+    "In the first such draw (number 2), the cut-points cross for 1 of the 2 profiles at time 2.",
+    fixed = TRUE
+  )
+  expect_identical(sim_err$draws, 3L)
+  expect_identical(sim_err$n_draws, 5L)
+  expect_identical(sim_err$first$profiles, 1L)
+  expect_identical(sim_err$first$n_profiles, 2L)
+  expect_identical(sim_err$first$time, 2)
+  expect_identical(sim_err$first$minimum_probability, -0.05)
+
+  # --- Posterior draws (blrm): complete vs early-stop partial ---
+  post_acc <- mostr:::new_crossed_draw_accumulator(
+    n_draws = 4L,
+    n_profiles = 2L,
+    unit = "posterior draws"
+  )
+  post_c1 <- array(0.25, dim = c(2L, 2L, 4L))
+  post_c1[2L, 1L, 2L] <- -0.06 # draw 2, profile 1 at time 3
+  post_c2 <- array(0.25, dim = c(2L, 2L, 4L))
+  post_c2[1L, 2L, 2L] <- -0.11 # draw 3, profile 2 at time 3
+
+  post_acc <- mostr:::accumulate_crossed_draw_indices(
+    post_acc,
+    post_c1,
+    draw_indices = 1:2,
+    time = 3,
+    visit_index = 3L
+  )
+  partial_err <- expect_error(
+    mostr:::abort_if_crossed_draws(post_acc, partial = TRUE),
+    "cross for 1 of the 2 profiles at time 3 in at least 1 of the 4 posterior draws",
+    fixed = TRUE,
+    class = "mostr_crossed_thresholds"
+  )
+  expect_identical(partial_err$draws, 1L)
+  expect_identical(partial_err$n_draws, 4L)
+  expect_true(partial_err$draws_lower_bound)
+
+  post_acc <- mostr:::accumulate_crossed_draw_indices(
+    post_acc,
+    post_c2,
+    draw_indices = 3:4,
+    time = 3,
+    visit_index = 3L
+  )
+  full_err <- expect_error(
+    mostr:::abort_if_crossed_draws(post_acc),
+    "cross for 2 of the 2 profiles at time 3 in 2 of the 4 posterior draws",
+    fixed = TRUE,
+    class = "mostr_crossed_thresholds"
+  )
+  expect_identical(full_err$draws, 2L)
+  expect_identical(full_err$n_draws, 4L)
+  expect_false(full_err$draws_lower_bound)
+  expect_identical(full_err$minimum_probability, -0.11)
+})
+
+test_that("soprob_markov_pure_r() matches soprob_markov() with zero C++ calls", {
+  skip_on_cran() # Fits multiple cached grid cells; parity is deterministic.
+  forbid_cpp <- function(...) {
+    stop("Unexpected C++ kernel call inside soprob_markov_pure_r().")
+  }
+
+  # Frequentist cells: orm (1st & 2nd order) and vglm (1st & 2nd order, PO & PPO).
+  cells <- list(
+    grid_cell("orm", order = 1L),
+    grid_cell("orm", order = 2L),
+    grid_cell("vglm", order = 1L, odds = "full"),
+    grid_cell("vglm", order = 1L, odds = "partial"),
+    grid_cell("vglm", order = 2L, odds = "full"),
+    grid_cell("vglm", order = 2L, odds = "partial")
+  )
+  for (cell in cells) {
+    fit <- grid_fit(cell)
+    profiles <- grid_profiles(cell)[1:3, , drop = FALSE]
+    settings <- mostr:::resolve_markov_settings(fit)
+    expected <- soprob_markov(fit, newdata = profiles, times = 1:4)
+
+    pure_out <- with_mocked_bindings(
+      cpp_markov_update_logits = forbid_cpp,
+      cpp_markov_update_po = forbid_cpp,
+      cpp_markov_update_draws = forbid_cpp,
+      cpp_markov_update_second_order = forbid_cpp,
+      cpp_markov_update_second_order_po = forbid_cpp,
+      cpp_blrm_probabilities = forbid_cpp,
+      mostr:::soprob_markov_pure_r(
+        fit,
+        newdata = profiles,
+        times = 1:4,
+        settings = settings
+      )
+    )
+    expect_equal(
+      pure_out,
+      expected,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = grid_label(cell)
+    )
+
+    # Also check single-profile edge case (n_pat = 1) for dimension safety.
+    one_profile <- profiles[1L, , drop = FALSE]
+    expected_one <- soprob_markov(fit, newdata = one_profile, times = 1:4)
+    pure_one <- with_mocked_bindings(
+      cpp_markov_update_logits = forbid_cpp,
+      cpp_markov_update_po = forbid_cpp,
+      cpp_markov_update_draws = forbid_cpp,
+      cpp_markov_update_second_order = forbid_cpp,
+      cpp_markov_update_second_order_po = forbid_cpp,
+      cpp_blrm_probabilities = forbid_cpp,
+      mostr:::soprob_markov_pure_r(
+        fit,
+        newdata = one_profile,
+        times = 1:4,
+        settings = settings
+      )
+    )
+    expect_equal(
+      pure_one,
+      expected_one,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(grid_label(cell), "n=1")
+    )
+  }
+
+  # Mock blrm cells: 1st-order PO/cPPO and 2nd-order PO/cPPO (plus single draw).
+  blrm_draws <- rbind(
+    c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60, -0.25),
+    c(0.9, -0.2, -1.1, 0.10, 0.03, -0.45, -0.35),
+    c(1.5, 0.3, -1.6, 0.70, 0.12, -0.75, -0.15)
+  )
+  colnames(blrm_draws) <- c(
+    "y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev"
+  )
+  blrm_design <- fake_blrm_design(
+    c("tx", "time", "yprev", "ypprev"),
+    tau_var = "time"
+  )
+  blrm_profiles <- data.frame(
+    id = c("a", "b"),
+    time = 1,
+    tx = c(0, 1),
+    yprev = factor(c(1, 2), levels = 1:4),
+    ypprev = factor(c(2, 1), levels = 1:4)
+  )
+  local_mocked_bindings(blrm_design_matrix = blrm_design)
+
+  blrm_cases <- list(
+    list(label = "blrm 1st-order PO", ppo = FALSE, second_order = FALSE),
+    list(label = "blrm 1st-order cPPO", ppo = TRUE, second_order = FALSE),
+    list(label = "blrm 2nd-order PO", ppo = FALSE, second_order = TRUE),
+    list(label = "blrm 2nd-order cPPO", ppo = TRUE, second_order = TRUE)
+  )
+  for (case in blrm_cases) {
+    p2_var <- if (case$second_order) "ypprev"
+    model <- if (case$ppo) {
+      fake_blrm(
+        cbind(blrm_draws, tau_time = c(0.05, -0.10, 0.12)),
+        tau = "tau_time",
+        cppo = function(y) as.numeric(y) - 1,
+        p2_var = p2_var,
+        absorb = 4L
+      )
+    } else {
+      fake_blrm(blrm_draws, p2_var = p2_var, absorb = 4L)
+    }
+    settings <- mostr:::resolve_markov_settings(model)
+    expected <- soprob_markov(
+      model,
+      newdata = blrm_profiles,
+      times = 1:4,
+      n_draws = NULL
+    )
+    pure_out <- with_mocked_bindings(
+      cpp_markov_update_logits = forbid_cpp,
+      cpp_markov_update_po = forbid_cpp,
+      cpp_markov_update_draws = forbid_cpp,
+      cpp_markov_update_second_order = forbid_cpp,
+      cpp_markov_update_second_order_po = forbid_cpp,
+      cpp_blrm_probabilities = forbid_cpp,
+      mostr:::soprob_markov_pure_r(
+        model,
+        newdata = blrm_profiles,
+        times = 1:4,
+        settings = settings,
+        n_draws = NULL
+      )
+    )
+    expect_equal(
+      pure_out,
+      expected,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = case$label
+    )
+
+    # Single-draw + single-profile check for blrm.
+    expected_single <- soprob_markov(
+      model,
+      newdata = blrm_profiles[1L, , drop = FALSE],
+      times = 1:3,
+      n_draws = 1L,
+      seed = 7
+    )
+    pure_single <- with_mocked_bindings(
+      cpp_markov_update_logits = forbid_cpp,
+      cpp_markov_update_po = forbid_cpp,
+      cpp_markov_update_draws = forbid_cpp,
+      cpp_markov_update_second_order = forbid_cpp,
+      cpp_markov_update_second_order_po = forbid_cpp,
+      cpp_blrm_probabilities = forbid_cpp,
+      mostr:::soprob_markov_pure_r(
+        model,
+        newdata = blrm_profiles[1L, , drop = FALSE],
+        times = 1:3,
+        settings = settings,
+        n_draws = 1L,
+        seed = 7
+      )
+    )
+    expect_equal(
+      pure_single,
+      expected_single,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(case$label, "single draw/profile")
+    )
+  }
+
+  # Pure-R blrm also stops with `mostr_crossed_thresholds` when cut-points cross.
+  local_mocked_bindings(blrm_design_matrix = crossed_fake_design)
+  crossed_model <- crossed_fake_blrm()
+  expect_error(
+    with_mocked_bindings(
+      cpp_blrm_probabilities = forbid_cpp,
+      cpp_markov_update_draws = forbid_cpp,
+      mostr:::soprob_markov_pure_r(
+        crossed_model,
+        newdata = blrm_profiles[, c("id", "time", "tx", "yprev")],
+        times = 1:3,
+        settings = mostr:::resolve_markov_settings(crossed_model),
+        n_draws = NULL
+      )
+    ),
+    "cross for 2 of the 2 profiles at time 3 in 2 of the 4 posterior draws",
+    class = "mostr_crossed_thresholds"
+  )
+})
