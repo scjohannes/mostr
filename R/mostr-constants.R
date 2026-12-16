@@ -187,13 +187,11 @@ mostr_option <- function(name, call = rlang::caller_env()) {
 }
 
 .mostr_state_keys <- c(
-  "refit_coefficients_only",
-  "sop_fallback_notification"
+  "refit_coefficients_only"
 )
 
 .mostr_state <- new.env(parent = emptyenv())
 .mostr_state$refit_coefficients_only <- FALSE
-.mostr_state$sop_fallback_notification <- NULL
 
 mostr_state <- function(name, call = rlang::caller_env()) {
   name <- validate_mostr_key(name, .mostr_state_keys, "state", call)

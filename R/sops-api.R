@@ -451,49 +451,22 @@ sops_blrm <- function(
     )
   }
 
-  draw_values <- matrix(NA_real_, nrow = n_requested, ncol = n_cells)
-  rownames(draw_values) <- draw_indices
-  chunks <- split_draw_indices(
-    draw_indices,
-    chunk_size = mostr_option("blrm_chunk_size") %||%
-      posterior_chunk_size(n_cells, n_requested)
+  draw_res <- predict_markov_sops_draws(
+    model = model,
+    newdata = newdata,
+    times = times,
+    settings = settings,
+    draw_indices = draw_indices,
+    include_re = include_re,
+    draw_chunk_size = mostr_option("blrm_chunk_size") %||%
+      posterior_chunk_size(n_cells, n_requested),
+    cppo_env = parent.frame(2L),
+    chunk_reducer = function(arr, chunk_ids, chunk_pos) {
+      matrix(as.numeric(arr), nrow = dim(arr)[1L])
+    }
   )
-  gamma_draws <- cache_blrm_gamma_draws(fit, draw_indices, include_re)
-  prediction_cache <- if (is.null(settings$p2_var)) {
-    cache <- new.env(parent = emptyenv())
-    cache$cursor <- 0L
-    cache$X <- list()
-    cache$Z <- list()
-    cache
-  } else {
-    NULL
-  }
-  row_cursor <- 1L
-  for (chunk in chunks) {
-    if (!is.null(prediction_cache)) {
-      prediction_cache$cursor <- 0L
-    }
-    arr <- predict_markov_sops(
-      model = model,
-      newdata = newdata,
-      times = times,
-      settings = settings,
-      include_re = include_re,
-      n_draws = NULL,
-      .draw_indices = chunk,
-      .n_draws_total = length(draw_indices),
-      .gamma_draws = subset_cached_draw_matrix(
-        gamma_draws,
-        draw_indices,
-        chunk
-      ),
-      .prediction_cache = prediction_cache
-    )
-    for (i in seq_along(chunk)) {
-      draw_values[row_cursor, ] <- as.vector(arr[i, , , ])
-      row_cursor <- row_cursor + 1L
-    }
-  }
+  draw_values <- do.call(rbind, draw_res$chunks)
+  rownames(draw_values) <- draw_indices
 
   stats <- summarize_posterior_draw_matrix(
     draw_values,
@@ -1102,63 +1075,31 @@ avg_sops_blrm <- function(
   fit <- sops_model_fit(model)
   prediction_data <- newdata_expanded[group_setup$rows, , drop = FALSE]
   draw_indices <- select_posterior_draws(fit, n_draws, seed)
-  chunks <- split_draw_indices(
-    draw_indices,
-    chunk_size = mostr_option("blrm_avg_chunk_size") %||%
+  draw_res <- predict_markov_sops_draws(
+    model = model,
+    newdata = prediction_data,
+    times = times,
+    settings = settings,
+    draw_indices = draw_indices,
+    include_re = include_re,
+    draw_chunk_size = mostr_option("blrm_avg_chunk_size") %||%
       posterior_chunk_size(
         nrow(prediction_data) * length(times) * length(y_levels),
         length(draw_indices)
-      )
-  )
-  gamma_draws <- cache_blrm_gamma_draws(fit, draw_indices, include_re)
-  n_cells <- group_setup$n_groups * length(times) * length(y_levels)
-  draw_values <- matrix(
-    NA_real_,
-    nrow = length(draw_indices),
-    ncol = n_cells,
-    dimnames = list(draw_indices, NULL)
-  )
-  prediction_cache <- if (is.null(settings$p2_var)) {
-    cache <- new.env(parent = emptyenv())
-    cache$cursor <- 0L
-    cache$X <- list()
-    cache$Z <- list()
-    cache
-  } else {
-    NULL
-  }
-  row_cursor <- 1L
-
-  for (chunk in chunks) {
-    if (!is.null(prediction_cache)) {
-      prediction_cache$cursor <- 0L
-    }
-    arr <- predict_markov_sops(
-      model = model,
-      newdata = prediction_data,
-      times = times,
-      settings = settings,
-      include_re = include_re,
-      n_draws = NULL,
-      .draw_indices = chunk,
-      .n_draws_total = length(draw_indices),
-      .gamma_draws = subset_cached_draw_matrix(
-        gamma_draws,
-        draw_indices,
-        chunk
       ),
-      .prediction_cache = prediction_cache
-    )
-    reduced <- reduce_sops_draw_array(
-      arr,
-      group_setup$groups,
-      group_setup$n_groups
-    )
-    reduced <- aperm(reduced, c(1L, 3L, 4L, 2L))
-    rows <- row_cursor:(row_cursor + length(chunk) - 1L)
-    draw_values[rows, ] <- matrix(as.numeric(reduced), nrow = length(chunk))
-    row_cursor <- row_cursor + length(chunk)
-  }
+    cppo_env = parent.frame(2L),
+    chunk_reducer = function(arr, chunk_ids, chunk_pos) {
+      reduced <- reduce_sops_draw_array(
+        arr,
+        group_setup$groups,
+        group_setup$n_groups
+      )
+      reduced <- aperm(reduced, c(1L, 3L, 4L, 2L))
+      matrix(as.numeric(reduced), nrow = dim(arr)[1L])
+    }
+  )
+  draw_values <- do.call(rbind, draw_res$chunks)
+  rownames(draw_values) <- draw_indices
 
   cells <- posterior_group_cells(group_setup$metadata, times, y_levels)
   stats <- summarize_posterior_draw_matrix(

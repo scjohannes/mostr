@@ -127,37 +127,6 @@ orm_has_random_effects <- function(model) {
   any(c("sigma", "sigma1", "sigma2", "gamma") %in% names(model))
 }
 
-with_sop_fallback_notification_scope <- function(code) {
-  if (is.environment(mostr_state("sop_fallback_notification"))) {
-    return(force(code))
-  }
-  state <- new.env(parent = emptyenv())
-  state$shown <- FALSE
-  with_mostr_state("sop_fallback_notification", state, force(code))
-}
-
-notify_sop_r_engine_fallback <- function(reason = NULL) {
-  state <- mostr_state("sop_fallback_notification")
-  if (is.environment(state) && isTRUE(state$shown)) {
-    return(invisible(FALSE))
-  }
-  if (is.environment(state)) {
-    state$shown <- TRUE
-  }
-
-  detail <- if (is.null(reason) || !nzchar(reason)) {
-    ""
-  } else {
-    paste0(" Reason: ", reason)
-  }
-  message(
-    "Compiled C++ SOP calculations were not used; ",
-    "falling back to the R implementation.",
-    detail
-  )
-  invisible(TRUE)
-}
-
 # The row numbers a fit dropped for missing values, from its `na.action`
 # record. `Hmisc::na.delete()`, the default of `rms::orm()`, records a list of
 # class "delete" whose first element counts the missing values per variable;

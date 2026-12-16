@@ -246,7 +246,7 @@ test_that("the R engine refuses `y_levels` that do not match the fitted states",
   )
   for (times in list(1, 1:3)) {
     expect_error(
-      soprob_markov_r_engine(fit, newdata = sample[sample$time == 1, ][1:3, ],
+      soprob_markov_pure_r(fit, newdata = sample[sample$time == 1, ][1:3, ],
         times = times, settings = settings),
       "`y_levels` defines 4 states, but the fitted model defines 2 states",
       fixed = TRUE

@@ -533,7 +533,7 @@ test_that("get_vcov_robust aligns a cluster formula with the rows an orm fit use
   )
 })
 
-test_that("markov_msm_build validates model classes and design alignment", {
+test_that("build_sop_plan validates model classes and design alignment", {
   coefs_named <- function(columns) {
     function(model, beta = NULL) {
       matrix(0, nrow = 1, ncol = length(columns), dimnames = list(NULL, columns))
@@ -560,7 +560,9 @@ test_that("markov_msm_build validates model classes and design alignment", {
       args = list(
         structure(list(), class = "not_supported"),
         data.frame(yprev = 1),
-        settings = markov_settings(y_levels = 1:6)
+        times = 1,
+        settings = markov_settings(y_levels = 1:6),
+        rows_prepared = TRUE
       ),
       error = "supports only vglm and orm"
     ),
@@ -574,7 +576,8 @@ test_that("markov_msm_build validates model classes and design alignment", {
         structure(list(), class = "orm"),
         data.frame(id = 1, time = 2, yprev = 1),
         times = c(2, 3),
-        settings = markov_settings(y_levels = 1:2)
+        settings = markov_settings(y_levels = 1:2),
+        rows_prepared = TRUE
       ),
       error = "Design matrix columns missing"
     )
@@ -584,7 +587,7 @@ test_that("markov_msm_build validates model classes and design alignment", {
     if (length(case$mocks) > 0L) {
       do.call(local_mocked_bindings, case$mocks)
     }
-    do.call(mostr:::markov_msm_build, case$args)
+    do.call(mostr:::build_sop_plan, case$args)
   }
   for (case in cases) {
     expect_error(build(case), case$error, fixed = TRUE, info = case$label)

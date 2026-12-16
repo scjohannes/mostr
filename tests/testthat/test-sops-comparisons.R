@@ -456,7 +456,7 @@ test_that("time-benefit simulation inference uses real-time comparison scale", {
     get_coef = function(model) c(a = 0, b = 0),
     get_vcov_robust = function(model) diag(2) * 1e-8,
     set_coef = function(model, new_coefs) model,
-    predict_markov_sops = function(...) sops_array,
+    soprob_markov_pure_r = function(...) sops_array,
     {
       withr::local_seed(1)
       out <- mostr:::inferences_avg_comparisons_time_benefit_simulation(

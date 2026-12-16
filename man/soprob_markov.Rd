@@ -37,7 +37,7 @@ one that was in the fitted data. Only \code{blrm} fits have random effects, so
 
 \item{seed}{Optional seed used when selecting posterior draws.}
 
-\item{...}{Reserved for internal posterior draw batching.}
+\item{...}{Additional arguments (currently unused).}
 }
 \value{
 An array of state probabilities. Frequentist fits return
@@ -47,8 +47,8 @@ fitted states.
 }
 \description{
 Computes participant-level state occupancy probabilities from a supported
-Markov transition model. Frequentist first-order models use the optimized
-native engine; other supported workflows use an engine written in R.
+Markov transition model using the compiled C++ recursion engines (or the
+pure-R engine when \code{options(mostr.use_r_engine = TRUE)} is set).
 }
 \section{Settings taken from the fit}{
 

@@ -222,10 +222,13 @@ test_that("analytical derivatives match numerical differences of public results"
   }
 })
 
-test_that("sops() and avg_sops() match between compiled fast path and R-engine fallback", {
+test_that("Track 1 compiled plan, chunked C++ streaming, and pure-R engine agree to 1e-12", {
   skip_on_cran()
+  forbid_cpp <- function(...) {
+    stop("Unexpected C++ kernel call under options(mostr.use_r_engine = TRUE).")
+  }
   cells <- c(
-    grid_consistency_cells(),
+    grid_core_cells(times = c("linear", "factor")),
     list(
       grid_inner_absorbing(grid_cell("orm")),
       grid_inner_absorbing(grid_cell("vglm", order = 2L, odds = "partial"))
@@ -245,21 +248,48 @@ test_that("sops() and avg_sops() match between compiled fast path and R-engine f
         c(list(fit, newdata = profiles), args)
       ))
     )
-    expect_message(
-      fallback_sops <- withr::with_options(
+    # Tight execution-plan budget streams via chunked C++ Track 1 with zero R
+    # fallback message.
+    expect_no_message(
+      streamed_sops <- withr::with_options(
         list(mostr.execution_plan_max_bytes = 1),
         suppressWarnings(do.call(
           sops,
           c(list(fit, newdata = profiles), args)
         ))
-      ),
-      "Compiled C\\+\\+ SOP calculations were not used"
+      )
     )
     expect_equal(
-      fallback_sops,
+      streamed_sops,
       fast_sops,
       tolerance = MOSTR_TOL_INTERNAL,
-      info = paste(label, "sops")
+      info = paste(label, "sops streamed vs compiled")
+    )
+
+    # Explicit pure-R opt-in calls zero C++ kernels and matches to 1e-12.
+    pure_sops <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_logits = forbid_cpp,
+        cpp_markov_update_po = forbid_cpp,
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order = forbid_cpp,
+        cpp_markov_update_second_order_po = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        expect_no_message(suppressWarnings(do.call(
+          sops,
+          c(list(fit, newdata = profiles), args)
+        )))
+      )
+    )
+    expect_equal(
+      pure_sops,
+      fast_sops,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "sops pure-R vs compiled")
     )
 
     avg_args <- c(
@@ -274,18 +304,298 @@ test_that("sops() and avg_sops() match between compiled fast path and R-engine f
     expect_no_message(
       fast_avg <- suppressWarnings(do.call(avg_sops, avg_args))
     )
-    expect_message(
-      fallback_avg <- withr::with_options(
+    expect_no_message(
+      streamed_avg <- withr::with_options(
         list(mostr.execution_plan_max_bytes = 1),
         suppressWarnings(do.call(avg_sops, avg_args))
-      ),
-      "Compiled C\\+\\+ SOP calculations were not used"
+      )
     )
     expect_equal(
-      fallback_avg,
+      streamed_avg,
       fast_avg,
       tolerance = MOSTR_TOL_INTERNAL,
-      info = paste(label, "avg_sops")
+      info = paste(label, "avg_sops streamed vs compiled")
+    )
+
+    pure_avg <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_logits = forbid_cpp,
+        cpp_markov_update_po = forbid_cpp,
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order = forbid_cpp,
+        cpp_markov_update_second_order_po = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        expect_no_message(suppressWarnings(do.call(avg_sops, avg_args)))
+      )
+    )
+    expect_equal(
+      pure_avg,
+      fast_avg,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "avg_sops pure-R vs compiled")
+    )
+  }
+})
+
+test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and blrm to 1e-12", {
+  skip_on_cran()
+  forbid_cpp <- function(...) {
+    stop("Unexpected C++ kernel call under options(mostr.use_r_engine = TRUE).")
+  }
+
+  # Frequentist MVN across orm/vglm, 1st/2nd order, PO/PPO, and all 3 MVN callers.
+  mvn_cells <- list(
+    grid_cell("orm", order = 1L),
+    grid_cell("orm", order = 2L),
+    grid_cell("vglm", order = 1L, odds = "full"),
+    grid_cell("vglm", order = 1L, odds = "partial"),
+    grid_cell("vglm", order = 2L, odds = "full"),
+    grid_cell("vglm", order = 2L, odds = "partial")
+  )
+  for (cell in mvn_cells) {
+    fit <- grid_fit(cell)
+    profiles <- grid_profiles(cell)
+    profiles$marker <- rep_len(c(1L, 0L, 1L), nrow(profiles))
+    args <- grid_public_args(cell)
+    label <- grid_label(cell)
+
+    # 1. Individual sops() MVN (chunked draws + streamed designs vs pure-R).
+    ind <- suppressWarnings(do.call(
+      sops,
+      c(list(fit, newdata = profiles), args)
+    ))
+    ind_cpp <- inferences(ind, method = "mvn", n_draws = 5, seed = 41, return_draws = TRUE)
+    ind_chunked <- withr::with_options(
+      list(mostr.posterior_working_bytes = 1, mostr.execution_plan_max_bytes = 1),
+      inferences(ind, method = "mvn", n_draws = 5, seed = 41, return_draws = TRUE)
+    )
+    ind_pure <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_logits = forbid_cpp,
+        cpp_markov_update_po = forbid_cpp,
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order = forbid_cpp,
+        cpp_markov_update_second_order_po = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        inferences(ind, method = "mvn", n_draws = 5, seed = 41, return_draws = TRUE)
+      )
+    )
+    expect_equal(
+      ind_chunked[, c("conf.low", "conf.high", "std.error")],
+      ind_cpp[, c("conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "sops MVN chunked vs compiled")
+    )
+    expect_equal(
+      ind_pure[, c("conf.low", "conf.high", "std.error")],
+      ind_cpp[, c("conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "sops MVN pure-R vs compiled")
+    )
+    expect_equal(
+      get_draws(ind_pure)$estimate,
+      get_draws(ind_cpp)$estimate,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "sops MVN draws pure-R vs compiled")
+    )
+
+    # 2. Averaged avg_sops(..., by = "marker") MVN.
+    avg <- suppressWarnings(do.call(
+      avg_sops,
+      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), by = "marker"), args)
+    ))
+    avg_cpp <- inferences(avg, method = "mvn", n_draws = 5, seed = 42, return_draws = TRUE)
+    avg_pure <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_logits = forbid_cpp,
+        cpp_markov_update_po = forbid_cpp,
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order = forbid_cpp,
+        cpp_markov_update_second_order_po = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        inferences(avg, method = "mvn", n_draws = 5, seed = 42, return_draws = TRUE)
+      )
+    )
+    expect_equal(
+      avg_pure[, c("conf.low", "conf.high", "std.error")],
+      avg_cpp[, c("conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "avg_sops MVN pure-R vs compiled")
+    )
+    expect_equal(
+      get_draws(avg_pure)$estimate,
+      get_draws(avg_cpp)$estimate,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "avg_sops MVN draws pure-R vs compiled")
+    )
+
+    # 3. Individual comparisons() MVN (comparison_simulation_draws).
+    cmp <- suppressWarnings(do.call(
+      comparisons,
+      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), state_sets = "1"), args)
+    ))
+    cmp_cpp <- inferences(cmp, method = "mvn", n_draws = 5, seed = 43, return_draws = TRUE)
+    cmp_pure <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_logits = forbid_cpp,
+        cpp_markov_update_po = forbid_cpp,
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order = forbid_cpp,
+        cpp_markov_update_second_order_po = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        inferences(cmp, method = "mvn", n_draws = 5, seed = 43, return_draws = TRUE)
+      )
+    )
+    expect_equal(
+      cmp_pure[, c("conf.low", "conf.high", "std.error")],
+      cmp_cpp[, c("conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "comparisons MVN pure-R vs compiled")
+    )
+
+    # 4. avg_comparisons(estimand = "time_benefit") MVN.
+    tb <- suppressWarnings(do.call(
+      avg_comparisons,
+      c(
+        list(
+          fit,
+          newdata = profiles,
+          variables = list(tx = c(0, 1)),
+          estimand = "time_benefit"
+        ),
+        args
+      )
+    ))
+    tb_cpp <- inferences(tb, method = "mvn", n_draws = 5, seed = 44, return_draws = TRUE)
+    tb_pure <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_logits = forbid_cpp,
+        cpp_markov_update_po = forbid_cpp,
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order = forbid_cpp,
+        cpp_markov_update_second_order_po = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        inferences(tb, method = "mvn", n_draws = 5, seed = 44, return_draws = TRUE)
+      )
+    )
+    expect_equal(
+      tb_pure[, c("conf.low", "conf.high", "std.error")],
+      tb_cpp[, c("conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(label, "time_benefit MVN pure-R vs compiled")
+    )
+  }
+
+  # Bayesian blrm Track 2 (1st & 2nd order, PO & cPPO, chunked draws) vs pure-R.
+  blrm_draws <- rbind(
+    c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60, -0.25),
+    c(0.9, -0.2, -1.1, 0.10, 0.03, -0.45, -0.35),
+    c(1.5, 0.3, -1.6, 0.70, 0.12, -0.75, -0.15),
+    c(1.1, 0.0, -1.2, 0.25, 0.05, -0.55, -0.20)
+  )
+  colnames(blrm_draws) <- c(
+    "y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev"
+  )
+  blrm_design <- fake_blrm_design(
+    c("tx", "time", "yprev", "ypprev"),
+    tau_var = "time"
+  )
+  blrm_profiles <- data.frame(
+    id = c("a", "b"),
+    time = 1,
+    tx = c(0, 1),
+    yprev = factor(c(1, 2), levels = 1:4),
+    ypprev = factor(c(2, 1), levels = 1:4)
+  )
+  local_mocked_bindings(blrm_design_matrix = blrm_design)
+  withr::local_options(mostr.blrm_chunk_size = 2L, mostr.blrm_avg_chunk_size = 2L)
+
+  blrm_cases <- list(
+    list(label = "blrm 1st PO", ppo = FALSE, second_order = FALSE),
+    list(label = "blrm 1st cPPO", ppo = TRUE, second_order = FALSE),
+    list(label = "blrm 2nd PO", ppo = FALSE, second_order = TRUE),
+    list(label = "blrm 2nd cPPO", ppo = TRUE, second_order = TRUE)
+  )
+  for (case in blrm_cases) {
+    p2_var <- if (case$second_order) "ypprev"
+    model <- if (case$ppo) {
+      fake_blrm(
+        cbind(blrm_draws, tau_time = c(0.05, -0.10, 0.12, -0.04)),
+        tau = "tau_time",
+        cppo = function(y) as.numeric(y) - 1,
+        p2_var = p2_var,
+        absorb = 4L
+      )
+    } else {
+      fake_blrm(blrm_draws, p2_var = p2_var, absorb = 4L)
+    }
+
+    sops_cpp <- sops(model, newdata = blrm_profiles, times = 1:4, n_draws = NULL, return_draws = TRUE)
+    sops_pure <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        sops(model, newdata = blrm_profiles, times = 1:4, n_draws = NULL, return_draws = TRUE)
+      )
+    )
+    expect_equal(
+      sops_pure[, c("estimate", "conf.low", "conf.high", "std.error")],
+      sops_cpp[, c("estimate", "conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(case$label, "sops")
+    )
+    expect_equal(
+      get_draws(sops_pure)$estimate,
+      get_draws(sops_cpp)$estimate,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(case$label, "sops draws")
+    )
+
+    avg_cpp <- avg_sops(model, newdata = blrm_profiles, variables = list(tx = c(0, 1)), times = 1:4, n_draws = NULL, return_draws = TRUE)
+    avg_pure <- withr::with_options(
+      list(mostr.use_r_engine = TRUE),
+      with_mocked_bindings(
+        cpp_markov_update_draws = forbid_cpp,
+        cpp_markov_update_second_order_draws = forbid_cpp,
+        cpp_blrm_probabilities = forbid_cpp,
+        cpp_reduce_sops_draws = forbid_cpp,
+        avg_sops(model, newdata = blrm_profiles, variables = list(tx = c(0, 1)), times = 1:4, n_draws = NULL, return_draws = TRUE)
+      )
+    )
+    expect_equal(
+      avg_pure[, c("estimate", "conf.low", "conf.high", "std.error")],
+      avg_cpp[, c("estimate", "conf.low", "conf.high", "std.error")],
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(case$label, "avg_sops")
+    )
+    expect_equal(
+      get_draws(avg_pure)$estimate,
+      get_draws(avg_cpp)$estimate,
+      tolerance = MOSTR_TOL_INTERNAL,
+      info = paste(case$label, "avg_sops draws")
     )
   }
 })

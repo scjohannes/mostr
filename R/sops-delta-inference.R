@@ -128,13 +128,14 @@ delta_validate_sop_scope <- function(object, model, by) {
 }
 
 delta_compile_plan <- function(object, model_plan, newdata, times) {
-  plan <- compile_sop_execution_plan(
+  plan <- build_sop_plan(
     model = model_plan,
     newdata = newdata,
     times = times,
     # Only first-order models reach analytical inference
     # (`delta_validate_sop_scope()`).
-    settings = markov_result_settings(object)
+    settings = markov_result_settings(object),
+    require_budget = TRUE
   )
 
   Gamma <- model_gamma_matrix(model_plan)

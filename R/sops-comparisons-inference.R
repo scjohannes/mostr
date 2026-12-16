@@ -154,49 +154,40 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
     vcov = vcov
   )
 
-  analysis_fn <- function(i) {
-    model_i <- set_coef(model, beta_draws[i, ])
-    sops_array <- tryCatch(
-      predict_markov_sops(
-        model = model_i,
-        newdata = setup$newdata_pred,
-        times = setup$times,
-        settings = setup$settings
-      ),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning("soprob_markov failed in draw ", i, ": ", e$message)
-        NULL
-      }
-    )
-    if (is.null(sops_array)) {
-      return(NULL)
+  chunk_reducer <- function(arr, ids, pos) {
+    n_c <- dim(arr)[1L]
+    pieces <- vector("list", n_c)
+    for (b in seq_len(n_c)) {
+      draw_b <- reduce_time_benefit_array_for_setup(
+        sops_array = slice_draw_3d(arr, b),
+        setup = setup,
+        comparison = args$comparison,
+        weights = NULL,
+        time_unit = args$time_unit,
+        time_map = args$time_map,
+        baseline_time = args$baseline_time,
+        target_times = args$target_times
+      )
+      draw_b$draw_id <- ids[b]
+      pieces[[b]] <- draw_b
     }
-    draw_i <- reduce_time_benefit_array_for_setup(
-      sops_array = sops_array,
-      setup = setup,
-      comparison = args$comparison,
-      weights = NULL,
-      time_unit = args$time_unit,
-      time_map = args$time_map,
-      baseline_time = args$baseline_time,
-      target_times = args$target_times
-    )
-    draw_i$draw_id <- i
-    draw_i
+    bind_rows_fill(pieces)
   }
 
-  draw_results <- apply_sop_simulation_draws(
-    n_draws = nrow(beta_draws),
-    analysis_fn = analysis_fn,
-    workers = workers
+  draw_res <- predict_markov_sops_draws(
+    model = model,
+    newdata = setup$newdata_pred,
+    times = setup$times,
+    settings = setup$settings,
+    beta_draws = beta_draws,
+    workers = workers,
+    chunk_reducer = chunk_reducer
   )
 
-  draw_results <- Filter(Negate(is.null), draw_results)
-  if (length(draw_results) == 0L) {
+  if (draw_res$n_successful == 0L) {
     mostr_abort("All simulation draws failed.")
   }
-  draws_df <- bind_rows_fill(draw_results)
+  draws_df <- bind_rows_fill(draw_res$chunks)
   finalize_avg_comparison_draw_inference(
     object = object,
     draws_df = draws_df,
@@ -205,7 +196,7 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
     return_draws = return_draws,
     metadata = list(
       n_draws = n_draws,
-      n_successful = length(draw_results),
+      n_successful = draw_res$n_successful,
       conf_level = conf_level,
       conf_type = conf_type,
       method = "mvn",

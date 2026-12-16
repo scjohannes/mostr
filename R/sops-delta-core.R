@@ -220,7 +220,7 @@ sop_delta_condition <- function(message, class, ...) {
 }
 
 sop_delta_validate_plan <- function(plan, model, map, coef) {
-  if (!inherits(plan, "markov_sop_exec_plan") || !identical(plan$version, 1L)) {
+  if (!inherits(plan, "markov_sop_exec_plan")) {
     mostr_abort("Invalid or unsupported SOP execution plan.")
   }
   if (!identical(plan$recursion_order, 1L)) {

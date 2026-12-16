@@ -34,6 +34,13 @@ reduce_sops_draw_array <- function(probs, groups, group_count) {
   if (length(dims) != 4L || length(groups) != dims[2]) {
     mostr_abort("Posterior SOP array and grouping index are not aligned.")
   }
+  if (isTRUE(mostr_option("use_r_engine"))) {
+    return(reduce_sops_draw_array_pure_r(
+      probs,
+      as.integer(groups),
+      as.integer(group_count)
+    ))
+  }
   values <- if (is.double(probs)) probs else as.numeric(probs)
   cpp_reduce_sops_draws(
     values,
@@ -44,6 +51,26 @@ reduce_sops_draw_array <- function(probs, groups, group_count) {
     as.integer(groups),
     as.integer(group_count)
   )
+}
+
+reduce_sops_draw_array_pure_r <- function(probs, groups, group_count) {
+  dims <- dim(probs)
+  nd <- dims[1L]
+  n_times <- dims[3L]
+  n_states <- dims[4L]
+  out <- array(0, dim = c(nd, group_count, n_times, n_states))
+  for (g in seq_len(group_count)) {
+    idx <- which(groups == g)
+    if (length(idx) == 0L) {
+      next
+    }
+    acc <- array(0, dim = c(nd, n_times, n_states))
+    for (i in idx) {
+      acc <- acc + array(probs[, i, , , drop = FALSE], dim = c(nd, n_times, n_states))
+    }
+    out[, g, , ] <- acc / length(idx)
+  }
+  out
 }
 
 markov_update_draws_native <- function(

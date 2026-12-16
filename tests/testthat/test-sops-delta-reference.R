@@ -310,7 +310,7 @@ test_that("fitted orm and vglm delta plans match the independent reference", {
 
   for (model in fits$models) {
     for (absorb in list(6, c(1, 6), c(3, 6))) {
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = fits$baseline,
         times = 1:4,
@@ -346,7 +346,7 @@ test_that("factor-time delta plans match the independent reference", {
 
   for (model in models) {
     for (absorb in list(NULL, 2)) {
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = baseline,
         times = levels(data$time),

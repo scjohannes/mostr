@@ -12,6 +12,24 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-12-16: Two-track C++ SOP recursion engines and opt-in pure-R universal fallback
+
+**Decided.** Replaced the legacy mixed compiled/R fallback SOP execution architecture with two dedicated C++ tracks and an explicit opt-in pure-R universal fallback:
+
+1. **Track 1 (Chunked Point & Bootstrap/FWB Refit Engine, `R/sops-execution-plan.R`).**
+   Retired `R/sops-fast-path.R` (`markov_msm_build()`, `markov_msm_run()`), legacy `plan$version = 1L`, and the fallback notification plumbing (`with_sop_fallback_notification_scope()`, `notify_sop_r_engine_fallback()`, and `mostr_state("sop_fallback_notification")`). Standardized the plan API on `build_sop_plan(..., require_budget = TRUE)`, `run_sop_plan_order1()`, and `run_sop_plan_order2()`, and added chunked/streamed C++ execution (`run_sop_streamed_order1()`, `run_sop_streamed_order2()`) when total prebuilt design bytes exceed `mostr.execution_plan_max_bytes`. Standard `orm` and `vglm` fits never auto-fallback to R; `build_sop_plan(..., require_budget = TRUE)` still enforces `mostr_execution_plan_too_large` for `cpp_run_sop_delta()`.
+2. **Track 2 (Unified Multi-Draw C++ Engine, `R/sops-draws-engine.R`, `src/sops.cpp`).**
+   Added `predict_markov_sops_draws()` unifying Bayesian `blrm` posterior draws (`sops_blrm()`, `avg_sops_blrm()`, `soprob_markov()`) and all three frequentist MVN callers (`inferences_simulation()`, `comparison_simulation_draws()`, `inferences_avg_comparisons_time_benefit_simulation()`). Draw chunks are sized by `mostr.posterior_working_bytes` (or explicit `draw_chunk_size`, eliminating internal `...` smuggling), use `cpp_blrm_probabilities()` (PO & `blrm` cPPO), `cpp_logits_to_probs_draws()` (general `vglm` PPO), `cpp_markov_update_draws()` + `cpp_reduce_sops_draws()` (Order 1), and `cpp_markov_update_second_order_draws()` (Order 2 for both `blrm` and MVN), parallelize across draw chunks in MVN when `workers > 1 && length(chunks) > 1`, and report crossed thresholds consistently via the chunked crossed-draw accumulator (`R/sops-crossed-thresholds.R`).
+3. **Universal Pure-R Fallback (`options(mostr.use_r_engine = TRUE)`, `R/sops-engine.R`).**
+   Retired mixed `soprob_markov_r_engine()` in favor of `soprob_markov_pure_r()` (plus `reduce_sops_draw_array_pure_r()`), which invokes zero C++ kernels and is triggered only by `options(mostr.use_r_engine = TRUE)` or custom `mostm` subclasses without compiled SOP support (`model_supports_compiled_sops(model) == FALSE`). Verified parity between compiled C++ (Track 1 compiled/streamed and Track 2 `blrm` + MVN) and pure-R to `1e-12` across the test grid.
+
+**Why.** Automatic fallback to R on large frequentist designs caused unexpected 3x–4x slowdowns and noisy messages; `blrm` second-order recursion ran a slow 4D R loop; and MVN simulation repeated single-draw R loops and data-frame key packing per draw. Unifying multi-draw workloads onto chunked C++ kernels eliminates per-draw R overhead, removes silent auto-fallbacks, and turns `options(mostr.use_r_engine = TRUE)` into a clean zero-C++ verification oracle.
+
+**Rejected:**
+- Keeping silent or message-notified automatic fallback to R when `execution_plan_max_bytes` is exceeded: replaced by chunked/streamed C++ Track 1.
+- Maintaining separate draw loops for `blrm`, `sops`/`avg_sops` MVN, individual comparison MVN, and time-benefit MVN: unified under `predict_markov_sops_draws()` with per-caller chunk reducers.
+- Smuggling internal draw-chunking arguments through `...`: replaced with explicit internal parameters alongside `check_unused_dots(...)` on all public prediction functions.
+
 ## 2026-12-16: CRAN v1.0 architecture, export surface, and participant terminology
 
 **Decided.** Locked the CRAN v1.0 public API, model container, and package-wide

@@ -134,7 +134,7 @@ covariance accessors are internal.
 | Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-blrm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`) returning Option A1 S3 class `c("mostm_<engine>", "mostm")` with slots `$fit`, `$engine`, `$settings`, `$call`, `$vcov = list(robust, model, info)`, `$data`; unified exported S3 methods (`coef`, `vcov(type = c("robust", "model"))`, `print`, `summary`, `print.summary`, `logLik`, `formula`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`) and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`) |
 | Settings & constants | `R/markov-settings.R`, `R/mostr-constants.R`, `R/mostr-options.R` | `markov_settings`, `markov_model_settings`, `resolve_markov_settings`, `markov_result_settings`; validated `mostr_const()`, `mostr_option()`, `mostr_state()`, and `with_mostr_state()` registry |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; visit time resolution (`get_time_info`..`assign_sop_visit`) and `warn_skipped_sop_visits` |
-| Recursion | `R/sops-dispatch.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Native propagation, with an engine in R for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds |
+| Recursion | `R/sops-dispatch.R`, `R/sops-execution-plan.R`, `R/sops-draws-engine.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Two-track C++ architecture: Track 1 prebuilt/streamed point & refit engine (`build_sop_plan`, `run_sop_plan_order1`/`2`, `run_sop_streamed_order1`/`2`), Track 2 unified multi-draw engine (`predict_markov_sops_draws` for `blrm` posterior + frequentist MVN), and opt-in 100% pure-R universal fallback (`soprob_markov_pure_r` via `options(mostr.use_r_engine = TRUE)`); first- and second-order histories; chunked crossed-threshold detection |
 | Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | `inferences(method = "delta")`; native derivative recursion, coefficient uncertainty, and participant sampling contributions |
 | Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences` (default `method = "mvn"`, plus `"delta"`, `"bootstrap"`, `"fwb"`); `get_draws`; MVN draws, posterior draws, ordinary and fractional weighted refits |
 | Summaries | `R/sops-interpolate.R`, `R/sops-time-in-state.R`, `R/sops-delta-accessors.R` | `interpolate_sops` (exported visit-time mapping); internal `time_in_state` integration helper and internal `delta_vcov` / `vcov.markov_*` covariance subsets |
@@ -375,7 +375,7 @@ flowchart TD
   public function that was called checks the model once; the engines, the
   execution plan and the analytical inference code below it take a checked
   model. Likewise the number of thresholds is checked once per call, when
-  `markov_msm_build()` builds the designs, and not again for each set of
+  `sop_plan_setup()` builds the designs, and not again for each set of
   coefficients.
 - Fits that reach mostr without passing `mostm()`'s formula checks are caught
   later. `validate_markov_model()` and `validate_robcov_orm_fit()` in
@@ -821,8 +821,8 @@ flowchart LR
   replay, `avg_comparison_replay_avg_sops()`, call after resolving),
   `sops_blrm()`, `avg_sops_blrm()`, `predict_markov_sops()` (the internal
   form of `soprob_markov()`, used by every package caller),
-  `soprob_markov_r_engine()`, `compile_sop_execution_plan()`,
-  `markov_msm_build()`, `assign_sop_visit()`,
+  `soprob_markov_pure_r()`, `build_sop_plan()`,
+  `predict_markov_sops_draws()`, `assign_sop_visit()`,
   `stop_absorbing_start()`, `resolve_markov_source_data()`,
   `resolve_prediction_variables()`, `resolve_comparison_variables()`,
   `match_previous_state_variables()`, `warn_skipped_sop_visits()`,
@@ -951,9 +951,10 @@ Plans compiled without `soprob_markov()` (the delta-method and per-profile
 inference paths) start from the prediction rows of a result that already
 passed the check. The engines therefore have no special case for an absorbing
 start: the first-order recursion predicts the first visit from the starting
-row, and the second-order engines (`soprob_markov_second_order_run()` in
-`R/sops-engine.R`, `run_second_order_execution_plan()` in
-`R/sops-execution-plan.R`, and the test reference
+row, and the second-order engines (`soprob_markov_second_order_pure_r()` in
+`R/sops-engine.R`, `run_sop_plan_order2()` and `run_sop_streamed_order2()` in
+`R/sops-execution-plan.R`, `predict_markov_sops_draws()` in
+`R/sops-draws-engine.R`, and the test reference
 `reference_second_order_plan_sops()`) put each participant's predicted first-visit
 probabilities next to their most recent starting state. Before the check, a
 first-order start in an absorbing state was predicted from a previous state the
@@ -965,10 +966,10 @@ absorbing state.
 Rows enter the engines through `prepare_prediction_rows()` in
 `R/sops-dispatch.R`, called by `predict_markov_sops()` (every SOP route:
 the public SOP, time and comparison functions, `soprob_markov()`, and the
-bootstrap, draw and comparison replays) and by `compile_sop_execution_plan()`
-when the inference paths call it directly on the rows of an earlier result
-(`predict_markov_sops()` passes it rows that are already prepared, with
-`rows_prepared = TRUE`). It runs after `stop_absorbing_start()` and after
+bootstrap, draw and comparison replays) and by `build_sop_plan()` /
+`predict_markov_sops_draws()` when the inference paths call them directly on
+the rows of an earlier result (`predict_markov_sops()` passes rows that are
+already prepared, with `rows_prepared = TRUE`). It runs after `stop_absorbing_start()` and after
 `variables` has set its columns, so a column that `variables` sets may be
 missing in `newdata`. It does two things:
 
@@ -1040,23 +1041,28 @@ before. Anything lower is a crossing.
 Where the check lives:
 
 - Probability-returning code keeps crossed values for the caller:
-  `lp_to_probs()` (fast-path first visit, second-order plans, `"orm"`
-  reference predictions) clips only rounding negatives;
-  `cpp_blrm_probabilities()` returns crossed rows raw; VGAM's own prediction
-  (`predict_vglm_response_markov()`) never clipped. The callers run
-  `check_crossed_thresholds()` next to `check_no_na_values()`:
-  `markov_msm_run()`, `run_second_order_execution_plan()`,
-  `soprob_markov_r_engine()` and its second-order run, and the transition
-  trace in `R/diagnostic-trace.R`. Prediction rows stack the profiles once per
+  `lp_to_probs()` (first visit, second-order plans, `"orm"` reference
+  predictions) clips only rounding negatives; `cpp_blrm_probabilities()` and
+  `cpp_logits_to_probs_draws()` return crossed rows raw; VGAM's own prediction
+  (`predict_vglm_response_markov()`) never clipped. The callers check crossings
+  next to `check_no_na_values()`: Track 1 (`run_sop_plan_order1()`,
+  `run_sop_plan_order2()`, `run_sop_streamed_order1()`,
+  `run_sop_streamed_order2()`), the pure-R fallback (`soprob_markov_pure_r()`
+  and `soprob_markov_second_order_pure_r()`), and the transition trace in
+  `R/diagnostic-trace.R` call `check_crossed_thresholds()`; Track 2
+  (`predict_markov_sops_draws()`) tracks crossings across draw and history
+  chunks with `new_crossed_draw_accumulator()`,
+  `accumulate_crossed_draw_indices()`, `merge_crossed_draw_accumulators()`, and
+  `abort_if_crossed_draws()`. Prediction rows stack the profiles once per
   previous state (or pair), so row r is profile (r - 1) %% n + 1; posterior
   arrays also give the number of draws.
 - The number of states in `y_levels` must be one more than the fit's
   cut-points. `validate_sop_state_count()` in `R/sops-execution-plan.R`
-  checks this on the compiled path (called by `markov_msm_build()`) and at
-  the start of `soprob_markov_r_engine()`, whose cut-point count comes from
-  `fitted_threshold_count()` (vglm constraint-matrix rows, `non.slopes` for
-  orm and blrm). Without it the R engine recycled the first visit's
-  probabilities over the wrong number of states (#54).
+  checks this on the compiled path (called by `sop_plan_setup()`) and at
+  the start of `soprob_markov_pure_r()` and `predict_blrm_sops_draws()`, whose
+  cut-point count comes from `fitted_threshold_count()` (vglm constraint-matrix
+  rows, `non.slopes` for orm and blrm). Without it the pure-R engine recycled
+  the first visit's probabilities over the wrong number of states (#54).
 - The update kernels that never return probabilities
   (`cpp_markov_update_logits()`, `cpp_markov_update_po()`,
   `cpp_markov_update_second_order_po()`) check every row, including previous
@@ -1082,7 +1088,7 @@ The test-only reference `reference_checked_probabilities()` in
 `tests/testthat/helper-sops-native-reference.R` follows the same rule, and
 `reference_posterior_probabilities()` describes the raw rows of the blrm
 kernel. `tests/testthat/test-sops-crossed-thresholds.R` covers the public
-calls, the R engine (`soprob_markov_r_engine()`), the tolerance, MVN and bootstrap inference, and a
+calls, the pure-R engine (`soprob_markov_pure_r()`), the chunked crossed-draw accumulator, the tolerance, MVN and bootstrap inference, and a
 hand-made `blrm` fit with a non-proportional effect of time.
 
 ### Average time in states
@@ -1792,28 +1798,69 @@ variance and the coverage of the intervals are not tests: they are a one-off
 validation study in the ignored `benchmarks/local/validation-unconditional/`,
 whose scenarios and acceptance bands are in its README.
 
-One function, `markov_msm_build()`, builds the prediction designs of every
-visit for first- and second-order orm and vglm fits; `sops()`, MVN draws and
-delta inference all use it through `compile_sop_execution_plan()`. It builds a
-visit's design in one piece, or one combination of previous states at a time
-above `mostr.max_batched_design_rows` rows, with identical results. Designs
-built one previous state at a time (`markov_msm_build()` and
-`markov_msm_run()`) are compared with
-public `sops()` on every first-order grid set-up, plus spline, numeric
-previous-state and factor-time set-ups, in `tests/testthat/test-orm-fast-path.R`.
-Since `sops()` is checked against the readable loop, this check is indirectly
-independent too.
+### Two-Track C++ Execution and Pure-R Universal Fallback
+
+SOP prediction and draw-based inference route through two compiled C++ tracks
+plus an explicit opt-in pure-R universal engine (`R/sops-dispatch.R`):
+
+```mermaid
+flowchart TD
+    A["predict_markov_sops() / predict_markov_sops_draws()"] --> B{"options(mostr.use_r_engine = TRUE)\nor !model_supports_compiled_sops()?"}
+    B -->|yes| R["Universal Pure-R Engine\nsoprob_markov_pure_r() (zero C++ calls)"]
+    B -->|no| C{"Point / Refit or Multi-Draw?"}
+    C -->|"Frequentist point/refit (orm, vglm)"| T1["Track 1 (R/sops-execution-plan.R)"]
+    T1 -->|"design_bytes <= execution_plan_max_bytes"| T1P["build_sop_plan() -> run_sop_plan_order1/2()"]
+    T1 -->|"design_bytes > execution_plan_max_bytes"| T1S["run_sop_streamed_order1/2() (chunked C++, never falls back to R)"]
+    C -->|"blrm posterior OR frequentist MVN"| T2["Track 2 (R/sops-draws-engine.R)\npredict_markov_sops_draws()"]
+    T2 --> T2K["PO/cPPO: cpp_blrm_probabilities\nGeneral PPO: cpp_logits_to_probs_draws\nOrder 1: cpp_markov_update_draws + cpp_reduce_sops_draws\nOrder 2: cpp_markov_update_second_order_draws"]
+```
+
+- **Track 1 (`R/sops-execution-plan.R`)** handles single-fit frequentist point
+  predictions and bootstrap/FWB refits (`orm` and `vglm`, first- and
+  second-order). `sop_plan_setup()` builds visit design matrices in one piece or
+  one combination of previous states at a time above
+  `mostr.max_batched_design_rows` rows. When all visit designs fit within
+  `mostr.execution_plan_max_bytes`, `build_sop_plan()` retains them once and
+  `run_sop_plan_order1()` / `run_sop_plan_order2()` execute the C++ update
+  kernels (`cpp_markov_update_po`, `cpp_markov_update_logits`,
+  `cpp_markov_update_second_order_po`, `cpp_markov_update_second_order`). When
+  the multi-visit footprint exceeds `mostr.execution_plan_max_bytes`,
+  `run_sop_streamed_order1()` and `run_sop_streamed_order2()` stream one visit
+  (and profile / state-pair chunk) at a time through the exact same C++ kernels,
+  so standard `orm`/`vglm` fits never auto-fallback to R. Analytical delta
+  inference (`R/sops-delta-core.R`, `R/sops-delta-inference.R`) continues to
+  call `build_sop_plan(..., require_budget = TRUE)` so oversized designs still
+  abort with `mostr_execution_plan_too_large` for `cpp_run_sop_delta()`.
+- **Track 2 (`R/sops-draws-engine.R`)** unifies all multi-draw SOP workloads in
+  `predict_markov_sops_draws()`: Bayesian `blrm` posterior draws (`sops_blrm()`,
+  `avg_sops_blrm()`, `soprob_markov()`) and all three frequentist MVN callers
+  (`inferences_simulation()`, `comparison_simulation_draws()`, and
+  `inferences_avg_comparisons_time_benefit_simulation()`). Draw chunks are sized
+  by `mostr.posterior_working_bytes` (or explicit `draw_chunk_size`, never
+  smuggled through `...`). PO (`orm`, `vglm` PO, `blrm` PO) and `blrm` cPPO
+  draws use `cpp_blrm_probabilities()`; general `vglm` PPO MVN draws use
+  `cpp_logits_to_probs_draws()`; Order 1 uses `cpp_markov_update_draws()` +
+  `cpp_reduce_sops_draws()`; Order 2 uses
+  `cpp_markov_update_second_order_draws()`. When `workers > 1` and multiple draw
+  chunks exist in MVN, chunks execute in parallel via `furrr::future_map()` with
+  zero overhead when `workers == 1`. Crossed thresholds are accumulated across
+  chunks and visits via `new_crossed_draw_accumulator()`,
+  `accumulate_crossed_draw_indices()`, `merge_crossed_draw_accumulators()`, and
+  `abort_if_crossed_draws()`.
+- **Universal Pure-R Fallback (`R/sops-engine.R`)** is `soprob_markov_pure_r()`,
+  which calls zero C++ kernels (and pairs with `reduce_sops_draw_array_pure_r()`
+  for draw averaging). It is never triggered automatically for `orm`, `vglm`, or
+  `blrm`; it runs only when `options(mostr.use_r_engine = TRUE)` is set or when
+  a custom `mostm` subclass reports `model_supports_compiled_sops(model) == FALSE`.
+  Because it shares the visit and previous-state helpers (`assign_sop_visit()`,
+  `make_previous_state_column()`) with the compiled tracks, it serves as an
+  opt-in pure-R parity oracle (`MOSTR_TOL_INTERNAL = 1e-12` across Track 1 and
+  Track 2 in `tests/testthat/test-sops-native-slow-loop.R`) alongside the fully
+  independent readable loop in `tests/testthat/helper-slow-loop.R`.
 
 The remaining test files are mostly table-driven: tests that differ only in
 inputs share one `test_that()` with a list of cases, each named in the failure
 message through `info`, and share their fits.
-
-`soprob_markov_r_engine()` in `R/sops-engine.R` is not one of these test-only
-references. It is the production engine written in R: the only one for `blrm`,
-and the fallback when prediction designs exceed
-`mostr.execution_plan_max_bytes`. It shares the visit and previous-state
-helpers (`assign_sop_visit()`, `make_previous_state_column()`) with the
-compiled path, so agreement between the two is not an independent check.
 
 GitHub Actions runs R CMD check and runs the native and analytical-inference
 tests under address/undefined sanitizers and Valgrind. Planted-bug checks, which

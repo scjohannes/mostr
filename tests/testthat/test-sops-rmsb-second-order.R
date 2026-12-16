@@ -235,7 +235,7 @@ test_that("compiled second-order ORM plans match the reference recursion", {
   baseline <- data[data$time == 1L, ]
   withr::local_options(mostr.execution_plan_max_bytes = 1)
   condition <- tryCatch(
-    mostr:::compile_sop_execution_plan(
+    mostr:::build_sop_plan(
       model,
       baseline,
       times = 1:6,
@@ -252,7 +252,7 @@ test_that("compiled second-order ORM plans match the reference recursion", {
   withr::local_options(
     mostr.execution_plan_max_bytes = 256 * 1024^2
   )
-  plan <- mostr:::compile_sop_execution_plan(
+  plan <- mostr:::build_sop_plan(
     model,
     baseline,
     times = 1:6,
@@ -261,11 +261,11 @@ test_that("compiled second-order ORM plans match the reference recursion", {
       p2_var = "ypprev"
     )
   )
-  actual <- mostr:::run_sop_execution_plan(
+  actual <- mostr:::run_sop_plan(
     plan,
     mostr:::model_gamma_matrix(model)
   )
-  expected <- mostr:::soprob_markov_r_engine(
+  expected <- mostr:::soprob_markov_pure_r(
     model,
     baseline,
     times = 1:6,

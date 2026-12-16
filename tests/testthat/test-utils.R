@@ -329,7 +329,6 @@ test_that("mostr_option() returns defaults and validates overrides", {
 
 test_that("mostr_state() and with_mostr_state() scope internal state safely", {
   expect_false(mostr:::mostr_state("refit_coefficients_only"))
-  expect_null(mostr:::mostr_state("sop_fallback_notification"))
 
   out <- mostr:::with_mostr_state("refit_coefficients_only", TRUE, {
     expect_true(mostr:::mostr_state("refit_coefficients_only"))
@@ -348,25 +347,4 @@ test_that("mostr_state() and with_mostr_state() scope internal state safely", {
     class = "mostr_error"
   )
   expect_false(mostr:::mostr_state("refit_coefficients_only"))
-
-  # Notification scope uses internal state without modifying global options().
-  expect_null(getOption("mostr.sop_fallback_notification"))
-  messages <- character()
-  withCallingHandlers(
-    mostr:::with_sop_fallback_notification_scope({
-      expect_null(getOption("mostr.sop_fallback_notification"))
-      expect_true(is.environment(mostr:::mostr_state("sop_fallback_notification")))
-      expect_true(mostr:::notify_sop_r_engine_fallback("first"))
-      mostr:::with_sop_fallback_notification_scope({
-        expect_false(mostr:::notify_sop_r_engine_fallback("second"))
-      })
-    }),
-    message = function(m) {
-      messages <<- c(messages, conditionMessage(m))
-      invokeRestart("muffleMessage")
-    }
-  )
-  expect_length(messages, 1L)
-  expect_match(messages[[1L]], "first", fixed = TRUE)
-  expect_null(mostr:::mostr_state("sop_fallback_notification"))
 })

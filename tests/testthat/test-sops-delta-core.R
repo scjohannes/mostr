@@ -14,7 +14,7 @@ delta_vglm_case <- local({
         ,
         drop = FALSE
       ]
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = baseline,
         times = 1:5,
@@ -52,7 +52,7 @@ delta_orm_case <- local({
         ,
         drop = FALSE
       ]
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = baseline,
         times = 1:4,
@@ -71,10 +71,10 @@ delta_orm_case <- local({
 })
 
 central_sop_jacobian <- function(plan, model) {
-  point <- run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
+  point <- run_sop_plan(plan, mostr:::model_gamma_matrix(model))
   out <- numeric_jacobian(
     model,
-    function(model) run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
+    function(model) run_sop_plan(plan, mostr:::model_gamma_matrix(model))
   )
   states <- dimnames(point)[[3L]]
   dimnames(out) <- list(NULL, NULL, states, names(get_coef(model)))
@@ -88,7 +88,7 @@ test_that("VGLM analytical SOP Jacobians match raw-coefficient differences", {
   case <- delta_vglm_case()
 
   analytical <- run_sop_delta_plan(case$plan, case$model)
-  point <- run_sop_execution_plan(
+  point <- run_sop_plan(
     case$plan,
     mostr:::model_gamma_matrix(case$model)
   )
@@ -124,7 +124,7 @@ test_that("ORM analytical SOP Jacobians match raw-coefficient differences", {
   case <- delta_orm_case()
 
   analytical <- run_sop_delta_plan(case$plan, case$model)
-  point <- run_sop_execution_plan(
+  point <- run_sop_plan(
     case$plan,
     mostr:::model_gamma_matrix(case$model)
   )
@@ -428,7 +428,7 @@ test_that("analytical SOP validation rejects unsupported model structures", {
     id_var = "id",
     engine = "vglm"
   )))
-  partial_plan <- compile_sop_execution_plan(
+  partial_plan <- build_sop_plan(
     model = partial_model,
     newdata = case$baseline,
     times = 1:3,

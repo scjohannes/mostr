@@ -74,41 +74,6 @@
 #' }
 #'
 #' @noRd
-soprob_markov_r_engine <- function(
-  model,
-  newdata,
-  times = NULL,
-  settings,
-  include_re = FALSE,
-  n_draws = 100L,
-  seed = NULL,
-  ...
-) {
-  dots <- list(...)
-  unknown_dots <- setdiff(
-    names(dots),
-    c(".draw_indices", ".gamma_draws", ".prediction_cache", ".n_draws_total")
-  )
-  if (length(unknown_dots) > 0) {
-    mostr_abort("Unused arguments: ", paste(unknown_dots, collapse = ", "))
-  }
-  soprob_markov_engine_core(
-    model = model,
-    newdata = newdata,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    draw_indices = dots$.draw_indices,
-    gamma_draws = dots$.gamma_draws,
-    prediction_cache = dots$.prediction_cache,
-    n_draws_total = dots$.n_draws_total,
-    cppo_env = parent.frame(),
-    pure_r = FALSE
-  )
-}
-
 # Universal step-by-step pure-R Markov SOP recursion.
 #
 # Calls zero compiled C++ kernels (`cpp_*` / `*_native`), so it serves both as
@@ -130,48 +95,7 @@ soprob_markov_pure_r <- function(
   gamma_draws = NULL,
   prediction_cache = NULL,
   n_draws_total = NULL,
-  cppo_env = parent.frame(),
-  ...
-) {
-  dots <- list(...)
-  unknown_dots <- setdiff(
-    names(dots),
-    c(".draw_indices", ".gamma_draws", ".prediction_cache", ".n_draws_total")
-  )
-  if (length(unknown_dots) > 0) {
-    mostr_abort("Unused arguments: ", paste(unknown_dots, collapse = ", "))
-  }
-  soprob_markov_engine_core(
-    model = model,
-    newdata = newdata,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    draw_indices = draw_indices %||% dots$.draw_indices,
-    gamma_draws = gamma_draws %||% dots$.gamma_draws,
-    prediction_cache = prediction_cache %||% dots$.prediction_cache,
-    n_draws_total = n_draws_total %||% dots$.n_draws_total,
-    cppo_env = cppo_env,
-    pure_r = TRUE
-  )
-}
-
-soprob_markov_engine_core <- function(
-  model,
-  newdata,
-  times = NULL,
-  settings,
-  include_re = FALSE,
-  n_draws = 100L,
-  seed = NULL,
-  draw_indices = NULL,
-  gamma_draws = NULL,
-  prediction_cache = NULL,
-  n_draws_total = NULL,
-  cppo_env = parent.frame(),
-  pure_r = TRUE
+  cppo_env = parent.frame()
 ) {
   object <- model
   data <- newdata
@@ -226,10 +150,10 @@ soprob_markov_engine_core <- function(
       select_posterior_draws(fit, n_draws, seed)
   }
 
-  # Define prediction function. In pure-R mode, `blrm` uses the pure-R
-  # probability calculation instead of `blrm_probabilities_native()` so zero C++
-  # kernels are invoked.
-  prd <- if (ftype == "rmsb" && isTRUE(pure_r)) {
+  # Pure-R prediction callback: `blrm` uses `predict_blrm_response_pure_r()` so
+  # zero C++ kernels are invoked; frequentist and custom backends use
+  # `model_predict_response()`.
+  prd <- if (ftype == "rmsb") {
     function(obj, d) {
       predict_blrm_response_pure_r(
         sops_model_fit(obj),
@@ -242,23 +166,8 @@ soprob_markov_engine_core <- function(
         cppo_env = cppo_env
       )
     }
-  } else if (ftype == "rmsb") {
-    function(obj, d) {
-      model_predict_response(
-        sops_model_fit(obj),
-        d,
-        include_re = include_re,
-        id_var = settings$id_var,
-        draw_indices = draw_indices,
-        gamma_draws = gamma_draws,
-        prediction_cache = prediction_cache_arg,
-        cppo_env = cppo_env
-      )
-    }
-  } else if (isTRUE(pure_r)) {
-    function(obj, d) model_predict_response(obj, d)
   } else {
-    function(obj, d) model_predict_response(sops_model_fit(obj), d)
+    function(obj, d) model_predict_response(obj, d)
   }
 
   # Prepare dimensions
@@ -286,9 +195,7 @@ soprob_markov_engine_core <- function(
   p_t1 <- prd(object, data)
   check_no_na_values(p_t1, "the first SOP time point")
   check_crossed_thresholds(p_t1, n_pat, times[1L], n_draws = n_draws_total)
-  if (isTRUE(pure_r)) {
-    p_t1 <- clip_rounding_negatives(p_t1)
-  }
+  p_t1 <- clip_rounding_negatives(p_t1)
 
   # Determine draw count (supports `blrm` and custom 3D response backends).
   if (ftype == "rmsb" && length(fit$draws)) {
@@ -320,7 +227,7 @@ soprob_markov_engine_core <- function(
   }
 
   if (!is.null(p2_var)) {
-    return(soprob_markov_second_order_run(
+    return(soprob_markov_second_order_pure_r(
       P = P,
       object = object,
       data = data,
@@ -331,8 +238,7 @@ soprob_markov_engine_core <- function(
       absorb_names = absorb_names,
       settings = settings,
       time_info = time_info,
-      n_draws_total = n_draws_total,
-      pure_r = pure_r
+      n_draws_total = n_draws_total
     ))
   }
 
@@ -369,9 +275,7 @@ soprob_markov_engine_core <- function(
       times[it],
       n_draws = n_draws_total
     )
-    if (isTRUE(pure_r)) {
-      trans_probs <- clip_rounding_negatives(trans_probs)
-    }
+    trans_probs <- clip_rounding_negatives(trans_probs)
 
     # --- 5. The Update Step (Markov) ---
     # S_it(l) sums S_i,t-1(k) * T_it(l | k) over previous states k.
@@ -397,22 +301,12 @@ soprob_markov_engine_core <- function(
     } else {
       previous <- P[, , it - 1, , drop = FALSE]
       previous <- array(previous, dim = c(nd, n_pat, n_states))
-      p_current <- if (isTRUE(pure_r)) {
-        markov_update_draws_pure_r(
-          previous,
-          trans_probs,
-          non_absorb_idx,
-          absorb_idx
-        )
-      } else {
-        markov_update_draws_native(
-          previous,
-          trans_probs,
-          non_absorb_idx,
-          absorb_idx
-        )
-      }
-      P[, , it, ] <- p_current
+      P[, , it, ] <- markov_update_draws_pure_r(
+        previous,
+        trans_probs,
+        non_absorb_idx,
+        absorb_idx
+      )
     }
   }
 
@@ -759,7 +653,7 @@ check_no_na_values <- function(probs, context) {
   )
 }
 
-soprob_markov_second_order_run <- function(
+soprob_markov_second_order_pure_r <- function(
   P,
   object,
   data,
@@ -770,8 +664,7 @@ soprob_markov_second_order_run <- function(
   absorb_names,
   settings,
   time_info,
-  n_draws_total = NULL,
-  pure_r = FALSE
+  n_draws_total = NULL
 ) {
   p_var <- settings$p_var
   p2_var <- settings$p2_var
@@ -881,44 +774,24 @@ soprob_markov_second_order_run <- function(
           paste0("second-order SOP time point ", it)
         )
         check_crossed_thresholds(trans_probs, n_pat, times[it])
-        if (isTRUE(pure_r)) {
-          trans_probs <- clip_rounding_negatives(trans_probs)
-          contribution <- markov_update_second_order_pure_r(
-            joint_prev,
-            trans_probs,
-            pair_grid$h[chunk],
-            pair_grid$j[chunk],
-            integer()
-          )
-        } else {
-          contribution <- markov_update_second_order_native(
-            joint_prev,
-            trans_probs,
-            pair_grid$h[chunk],
-            pair_grid$j[chunk],
-            integer()
-          )
-        }
+        trans_probs <- clip_rounding_negatives(trans_probs)
+        contribution <- markov_update_second_order_pure_r(
+          joint_prev,
+          trans_probs,
+          pair_grid$h[chunk],
+          pair_grid$j[chunk],
+          integer()
+        )
         joint_current <- joint_current + contribution
       }
       if (length(absorb_idx) > 0L) {
-        absorb_contribution <- if (isTRUE(pure_r)) {
-          markov_update_second_order_pure_r(
-            joint_prev,
-            matrix(numeric(), nrow = 0L, ncol = n_states),
-            integer(),
-            integer(),
-            absorb_idx
-          )
-        } else {
-          markov_update_second_order_native(
-            joint_prev,
-            matrix(numeric(), nrow = 0L, ncol = n_states),
-            integer(),
-            integer(),
-            absorb_idx
-          )
-        }
+        absorb_contribution <- markov_update_second_order_pure_r(
+          joint_prev,
+          matrix(numeric(), nrow = 0L, ncol = n_states),
+          integer(),
+          integer(),
+          absorb_idx
+        )
         joint_current <- joint_current + absorb_contribution
       }
       P[, it, ] <- apply(joint_current, c(1, 3), sum)
@@ -980,9 +853,7 @@ soprob_markov_second_order_run <- function(
           n_draws = n_draws_total,
           partial = length(chunks) > 1L
         )
-        if (isTRUE(pure_r)) {
-          trans_probs <- clip_rounding_negatives(trans_probs)
-        }
+        trans_probs <- clip_rounding_negatives(trans_probs)
         for (chunk_pos in seq_along(chunk)) {
           pair_i <- chunk[chunk_pos]
           h <- pair_grid$h[pair_i]

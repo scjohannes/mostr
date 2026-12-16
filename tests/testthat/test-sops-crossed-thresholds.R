@@ -120,11 +120,11 @@ test_that("sops() agrees with the readable loop on both sides of the crossing", 
   expect_error(loop(3L), "cut-points cross")
 })
 
-test_that("the R engine, which predicts with VGAM, also stops", {
+test_that("the pure-R engine, which predicts with VGAM, also stops", {
   skip_on_cran() # The pass depends on the seed.
   case <- make_crossed_threshold_case()
   expect_error(
-    soprob_markov_r_engine(
+    soprob_markov_pure_r(
       case$model,
       newdata = case$profiles,
       times = 1:3,

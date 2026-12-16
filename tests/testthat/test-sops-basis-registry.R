@@ -86,7 +86,7 @@ test_that("lsp time bases give the same SOPs through the compiled plan and the R
       settings = mostr:::resolve_markov_settings(case$fit)
     )
     reference <- do.call(
-      mostr:::soprob_markov_r_engine,
+      mostr:::soprob_markov_pure_r,
       c(list(case$fit), internal_args)
     )
     expect_equal(
@@ -97,11 +97,11 @@ test_that("lsp time bases give the same SOPs through the compiled plan and the R
     )
 
     plan <- do.call(
-      mostr:::compile_sop_execution_plan,
+      mostr:::build_sop_plan,
       c(list(case$plan_model), internal_args)
     )
     expect_s3_class(plan, "markov_sop_exec_plan")
-    planned <- mostr:::run_sop_execution_plan(
+    planned <- mostr:::run_sop_plan(
       plan,
       mostr:::model_gamma_matrix(case$plan_model)
     )

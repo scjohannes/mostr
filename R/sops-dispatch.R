@@ -1,8 +1,8 @@
 #' Calculate State Occupancy Probabilities
 #'
 #' Computes participant-level state occupancy probabilities from a supported
-#' Markov transition model. Frequentist first-order models use the optimized
-#' native engine; other supported workflows use an engine written in R.
+#' Markov transition model using the compiled C++ recursion engines (or the
+#' pure-R engine when `options(mostr.use_r_engine = TRUE)` is set).
 #'
 #' @param model A Markov transition model fitted by [mostm()]. Models
 #'   fitted directly with rms, VGAM, or rmsb are not supported.
@@ -20,7 +20,7 @@
 #'   `TRUE` gives an error for other fits.
 #' @param n_draws Number of `blrm` posterior draws, or `NULL` for all draws.
 #' @param seed Optional seed used when selecting posterior draws.
-#' @param ... Reserved for internal posterior draw batching.
+#' @param ... Additional arguments (currently unused).
 #' @return An array of state probabilities. Frequentist fits return
 #'   `[participant, time, state]`; Bayesian fits return
 #'   `[draw, participant, time, state]`. The state dimension is named by the
@@ -66,14 +66,14 @@ soprob_markov <- function(
   }
   validate_markov_model(model)
   predict_markov_sops(
-    model,
-    newdata,
+    model = model,
+    newdata = newdata,
     times = times,
     settings = settings,
     include_re = include_re,
     n_draws = n_draws,
     seed = seed,
-    ...
+    cppo_env = parent.frame()
   )
 }
 
@@ -124,16 +124,24 @@ predict_markov_sops <- function(
   include_re = FALSE,
   n_draws = 100L,
   seed = NULL,
+  cppo_env = parent.frame(),
   ...
 ) {
-  dots <- list(...)
+  check_unused_dots(...)
   # The public SOP functions already refused absorbing starts among the user's
   # profiles; this also covers direct calls and `variables` that set the
   # previous state.
   stop_absorbing_start(newdata, settings, source = "rows")
   newdata <- prepare_prediction_rows(model, newdata, settings)
-  run_r_engine <- function() {
-    soprob_markov_r_engine(
+
+  # Universal pure-R route: triggered only by explicit opt-in
+  # (`options(mostr.use_r_engine = TRUE)`) or a custom `mostm` subclass without
+  # compiled SOP support. Standard `orm`/`vglm`/`blrm` fits never auto-fallback.
+  if (
+    isTRUE(mostr_option("use_r_engine")) ||
+      !model_supports_compiled_sops(model)
+  ) {
+    return(soprob_markov_pure_r(
       model = model,
       newdata = newdata,
       times = times,
@@ -141,52 +149,68 @@ predict_markov_sops <- function(
       include_re = include_re,
       n_draws = n_draws,
       seed = seed,
-      ...
-    )
-  }
-  fit <- sops_model_fit(model)
-  vglm_fast <- inherits(fit, "vglm") &&
-    methods::is(fit, "vglm") &&
-    isTRUE(tryCatch(
-      !is.null(methods::slot(fit, "constraints")),
-      error = function(e) FALSE
+      cppo_env = cppo_env
     ))
-  orm_fast <- inherits(fit, "orm") && !inherits(fit, "blrm")
-  use_fast <- (vglm_fast || orm_fast) && length(dots) == 0L
-
-  if (!use_fast) {
-    if (!is_blrm_model(model)) {
-      reason <- if (length(dots) > 0L) {
-        "additional backend arguments need the R engine."
-      } else {
-        "the fitted model or configuration has no compiled execution plan."
-      }
-      notify_sop_r_engine_fallback(reason)
-    }
-    return(run_r_engine())
   }
 
-  validate_fast_previous_state_support(model, settings)
-  fallback_condition <- NULL
-  plan <- tryCatch(
-    compile_sop_execution_plan(
+  # Track 2: Compiled multi-draw engine for Bayesian `blrm` fits.
+  if (is_blrm_model(model)) {
+    return(predict_markov_sops_draws(
       model = model,
       newdata = newdata,
       times = times,
       settings = settings,
-      rows_prepared = TRUE
-    ),
-    mostr_execution_plan_too_large = function(e) {
-      fallback_condition <<- e
-      NULL
-    }
-  )
-  if (is.null(plan)) {
-    notify_sop_r_engine_fallback(conditionMessage(fallback_condition))
-    return(run_r_engine())
+      include_re = include_re,
+      n_draws = n_draws,
+      seed = seed,
+      rows_prepared = TRUE,
+      cppo_env = cppo_env
+    ))
   }
-  resolved_times <- plan$times
-  out <- run_sop_execution_plan(plan, model_gamma_matrix(fit))
+
+  # Track 1: Compiled frequentist (`orm` / `vglm`) point and refit engine.
+  # Uses a pre-built multi-visit plan within `mostr.execution_plan_max_bytes`,
+  # and chunked/streamed C++ execution above it (never auto-falling back to R).
+  validate_fast_previous_state_support(model, settings)
+  fit <- sops_model_fit(model)
+  Gamma <- model_gamma_matrix(fit)
+  plan <- tryCatch(
+    build_sop_plan(
+      model = model,
+      newdata = newdata,
+      times = times,
+      settings = settings,
+      rows_prepared = TRUE,
+      require_budget = TRUE
+    ),
+    mostr_execution_plan_too_large = function(e) NULL
+  )
+  if (!is.null(plan)) {
+    resolved_times <- plan$times
+    out <- run_sop_plan(plan, Gamma)
+  } else {
+    streamed <- if (is.null(settings$p2_var)) {
+      run_sop_streamed_order1(
+        model = model,
+        newdata = newdata,
+        times = times,
+        settings = settings,
+        Gamma = Gamma,
+        rows_prepared = TRUE
+      )
+    } else {
+      run_sop_streamed_order2(
+        model = model,
+        newdata = newdata,
+        times = times,
+        settings = settings,
+        Gamma = Gamma,
+        rows_prepared = TRUE
+      )
+    }
+    resolved_times <- dimnames(streamed)[[2L]]
+    out <- streamed
+  }
   dimnames(out) <- list(
     rownames(newdata),
     resolved_times,
@@ -198,8 +222,8 @@ predict_markov_sops <- function(
 # The rows the engines predict from, checked and with their previous states
 # in the form the model reads them. Both are needed wherever prediction rows
 # enter an engine: `predict_markov_sops()`, which every SOP route passes
-# through, and `compile_sop_execution_plan()` when the inference paths call
-# it directly on the rows of an earlier result.
+# through, and `build_sop_plan()` when the inference paths call it directly on
+# the rows of an earlier result.
 prepare_prediction_rows <- function(model, data, settings) {
   stop_missing_predictors(model, data, settings)
   normalize_prediction_states(model, data, settings)

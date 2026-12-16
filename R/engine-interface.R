@@ -130,6 +130,24 @@ model_threshold_count.default <- function(model) {
   NULL
 }
 
+# Whether `model` is supported by the compiled C++ SOP engines (Track 1 for
+# frequentist `orm`/`vglm` fits and Track 2 for `blrm` and frequentist MVN).
+# Custom `mostm` subclasses without compiled support fall through to the
+# universal pure-R engine `soprob_markov_pure_r()`.
+model_supports_compiled_sops <- function(model) {
+  fit <- sops_model_fit(model)
+  if (inherits(fit, "blrm") || inherits(fit, "orm")) {
+    return(TRUE)
+  }
+  if (inherits(fit, "vglm") && methods::is(fit, "vglm")) {
+    return(isTRUE(tryCatch(
+      !is.null(methods::slot(fit, "constraints")),
+      error = function(e) FALSE
+    )))
+  }
+  FALSE
+}
+
 # --- Engine Dispatchers ------------------------------------------------------
 
 engine_fit <- function(engine, setup, ...) {

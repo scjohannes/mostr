@@ -362,36 +362,42 @@ test_that("get_draws() preserves covariates for individual SOP draws", {
   expect_equal(sample_row$age, orig_row$age)
 })
 
-test_that("markov_msm_run() propagates probabilities without absorbing states", {
-  components <- list(
-    X_init = matrix(0, nrow = 2, ncol = 1, dimnames = list(NULL, "x")),
-    # One stacked design per later visit: the rows of both patients for
-    # previous state 1, then for previous state 2.
-    X_transition = list(
-      NULL,
-      matrix(0, nrow = 4, ncol = 1, dimnames = list(NULL, "x"))
+test_that("run_sop_plan_order1() propagates probabilities without absorbing states", {
+  plan <- structure(
+    list(
+      model_class = "orm",
+      link = "logit",
+      recursion_order = 1L,
+      times = 1:2,
+      y_levels = c("1", "2"),
+      absorb = character(),
+      components = list(
+        X_init = matrix(0, nrow = 2, ncol = 1, dimnames = list(NULL, "x")),
+        # One stacked design per later visit: the rows of both patients for
+        # previous state 1, then for previous state 2.
+        X_transition = list(
+          NULL,
+          matrix(0, nrow = 4, ncol = 1, dimnames = list(NULL, "x"))
+        ),
+        n_pat = 2L,
+        n_states = 2L,
+        M = 1L,
+        y_levels = c("1", "2"),
+        col_names = "x",
+        transition_layout = "stacked",
+        transition_origins = 1:2
+      )
     ),
-    n_pat = 2L,
-    n_states = 2L,
-    M = 1L,
-    y_levels = 1:2,
-    col_names = "x",
-    transition_layout = "stacked",
-    transition_origins = 1:2
+    class = "markov_sop_exec_plan"
   )
   gamma <- matrix(0, nrow = 1, ncol = 1)
   colnames(gamma) <- "x"
 
-  out <- mostr:::markov_msm_run(
-    components = components,
-    Gamma = gamma,
-    times = 1:2,
-    absorb = NULL
-  )
+  out <- mostr:::run_sop_plan_order1(plan = plan, Gamma = gamma)
 
   expect_equal(dim(out), c(2L, 2L, 2L))
-  expect_equal(out[, 1, 1], c(0.5, 0.5))
-  expect_equal(out[, 2, 1], c(0.5, 0.5))
+  expect_equal(unname(out[, 1, 1]), c(0.5, 0.5))
+  expect_equal(unname(out[, 2, 1]), c(0.5, 0.5))
 })
 
 test_that("time_in_state() sums occupancy over time for arrays and refuses a plain data frame", {

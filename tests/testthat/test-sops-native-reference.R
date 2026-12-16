@@ -725,7 +725,7 @@ test_that("compiled first-order SOPs match the reference recursion", {
 
   for (model in fits$models) {
     for (absorb in list(6, c(1, 6), c(3, 6))) {
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = fits$baseline,
         times = 1:5,
@@ -734,7 +734,7 @@ test_that("compiled first-order SOPs match the reference recursion", {
           absorb = absorb
         )
       )
-      actual <- run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
+      actual <- run_sop_plan(plan, mostr:::model_gamma_matrix(model))
       expected <- reference_first_order_plan_sops(
         plan,
         reference_backend_gamma(model, plan$components$col_names)
@@ -796,7 +796,7 @@ test_that("compiled second-order SOPs match the reference recursion", {
   for (model in models) {
     for (absorb in list(NULL, 3, 1)) {
       valid <- !baseline$yprev %in% absorb & !baseline$ypprev %in% absorb
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model,
         baseline[valid, , drop = FALSE],
         times = 1:5,
@@ -806,7 +806,7 @@ test_that("compiled second-order SOPs match the reference recursion", {
           p2_var = "ypprev"
         )
       )
-      actual <- run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
+      actual <- run_sop_plan(plan, mostr:::model_gamma_matrix(model))
       expected <- reference_second_order_plan_sops(
         plan,
         reference_backend_gamma(model, plan$components$col_names)

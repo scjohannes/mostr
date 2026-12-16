@@ -489,22 +489,20 @@ inferences_internal <- function(
   return_draws = TRUE,
   use_coefstart = FALSE
 ) {
-  with_sop_fallback_notification_scope({
-    with_local_seed(seed, {
-      inferences_impl(
-        x = x,
-        method = method,
-        n_draws = n_draws,
-        vcov = vcov,
-        cluster = cluster,
-        workers = workers,
-        conf_level = conf_level,
-        conf_type = conf_type,
-        null = null,
-        return_draws = return_draws,
-        use_coefstart = use_coefstart
-      )
-    })
+  with_local_seed(seed, {
+    inferences_impl(
+      x = x,
+      method = method,
+      n_draws = n_draws,
+      vcov = vcov,
+      cluster = cluster,
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      null = null,
+      return_draws = return_draws,
+      use_coefstart = use_coefstart
+    )
   })
 }
 
@@ -892,100 +890,79 @@ inferences_simulation <- function(
   }
   object_keys <- sop_draw_cell_key(object, group_cols)
 
-  # --- 4. From one draw of the coefficients to its SOPs ---
-  # orm and vglm fits build their designs once and run them with each draw's
-  # coefficients. Other fits, and designs that cannot be built, predict with
-  # the model's coefficients replaced.
-  fit <- sops_model_fit(model)
-  execution_plan <- NULL
-  if (inherits(fit, c("vglm", "orm")) && !inherits(fit, "blrm")) {
-    execution_plan <- tryCatch(
-      compile_sop_execution_plan(
-        model = model,
-        newdata = newdata_pred,
-        times = times,
-        settings = settings
-      ),
-      error = function(e) {
-        notify_sop_r_engine_fallback(conditionMessage(e))
-        NULL
-      }
-    )
-  }
-  # Both versions of draw_coefs() and draw_sops() take arguments of the same
-  # name: R CMD check notes local functions defined twice with different
-  # arguments. `coefs_i` is the coefficients of draw i, as effective
-  # coefficients for the compiled plan or as a model with them set.
-  if (!is.null(execution_plan)) {
-    draw_coefs <- function(i) {
-      model_gamma_matrix(fit, beta = beta_draws[i, ])
-    }
-    draw_sops <- function(coefs_i) {
-      run_sop_execution_plan(execution_plan, coefs_i)
-    }
-    failed <- "markov_msm_run"
-  } else {
-    draw_coefs <- function(i) set_coef(model, beta_draws[i, ])
-    draw_sops <- function(coefs_i) {
-      predict_markov_sops(
-        model = coefs_i,
-        newdata = newdata_pred,
-        times = times,
-        settings = settings
-      )
-    }
-    failed <- "soprob_markov"
-  }
-
-  analysis_fn <- function(i) {
-    coefs_i <- draw_coefs(i)
-    sops_array <- tryCatch(
-      draw_sops(coefs_i),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning(failed, " failed in draw ", i, ": ", e$message)
-        return(NULL)
-      }
-    )
-    if (is.null(sops_array)) {
-      return(NULL)
-    }
-
-    result <- if (is_avg) {
-      marginalize_sops_array(
-        sops_array = sops_array,
-        grid = grid,
-        times = times,
-        y_levels = y_levels,
-        variables = variables,
-        n_cf = n_cf,
-        n_each = n_each,
-        by = by,
-        newdata = newdata_pred
+  # --- 4. Chunked Track 2 multi-draw SOP prediction & reduction ---
+  if (is_avg) {
+    group_cols_pred <- unique(c(names(variables), by))
+    group_setup <- if (is.null(by)) {
+      list(
+        rows = seq_len(nrow(newdata_pred)),
+        groups = rep(seq_len(n_cf), each = n_each),
+        n_groups = n_cf,
+        metadata = grid[, names(variables), drop = FALSE]
       )
     } else {
-      # One row per profile: the array as a data frame.
-      array_to_df_individual(sops_array, times, y_levels, newdata_pred)
+      posterior_group_setup(newdata_pred, group_cols_pred)
     }
-    pack_sop_draw_result(result, group_cols, object_keys)
+    prediction_data <- newdata_pred[group_setup$rows, , drop = FALSE]
+    cells <- posterior_group_cells(group_setup$metadata, times, y_levels)
+    cell_index <- match(object_keys, sop_draw_cell_key(cells, group_cols))
+    if (anyNA(cell_index)) {
+      mostr_abort("A simulation draw did not return every requested SOP cell.")
+    }
+    chunk_reducer <- function(arr, ids, pos) {
+      reduced <- reduce_sops_draw_array(
+        arr,
+        group_setup$groups,
+        group_setup$n_groups
+      )
+      reduced <- aperm(reduced, c(1L, 3L, 4L, 2L))
+      mat <- matrix(as.numeric(reduced), nrow = dim(arr)[1L])
+      mat[, cell_index, drop = FALSE]
+    }
+  } else {
+    prediction_data <- newdata_pred
+    n_pat_pred <- nrow(newdata_pred)
+    n_times_pred <- length(times)
+    n_states_pred <- length(y_levels)
+    rowids <- if ("rowid" %in% names(newdata_pred)) {
+      newdata_pred$rowid
+    } else {
+      seq_len(n_pat_pred)
+    }
+    cells <- data.frame(
+      rowid = rep(rowids, times = n_times_pred * n_states_pred),
+      time = rep(rep(times, each = n_pat_pred), times = n_states_pred),
+      state = rep(y_levels, each = n_pat_pred * n_times_pred),
+      stringsAsFactors = FALSE
+    )
+    cell_index <- match(object_keys, sop_draw_cell_key(cells, group_cols))
+    if (anyNA(cell_index)) {
+      mostr_abort("A simulation draw did not return every requested SOP cell.")
+    }
+    chunk_reducer <- function(arr, ids, pos) {
+      mat <- matrix(as.numeric(arr), nrow = dim(arr)[1L])
+      mat[, cell_index, drop = FALSE]
+    }
   }
 
-  # --- 5. Apply Across All Draws ---
-  sim_results <- apply_sop_simulation_draws(
-    n_draws = nrow(beta_draws),
-    analysis_fn = analysis_fn,
-    workers = workers
+  # --- 5. Apply Across All Draws via Unified Track 2 Engine ---
+  draw_res <- predict_markov_sops_draws(
+    model = model,
+    newdata = prediction_data,
+    times = times,
+    settings = settings,
+    beta_draws = beta_draws,
+    workers = workers,
+    chunk_reducer = chunk_reducer
   )
 
   # --- 6. Combine fixed-order draw cells ---
-  successful_ids <- which(!vapply(sim_results, is.null, logical(1)))
-  sim_results <- sim_results[successful_ids]
-
-  if (length(sim_results) == 0) {
+  successful_ids <- draw_res$draw_ids
+  if (length(successful_ids) == 0L) {
     mostr_abort("All simulation draws failed.")
   }
 
-  draw_values <- do.call(rbind, sim_results)
+  draw_values <- do.call(rbind, draw_res$chunks)
 
   # --- 7. Compute Confidence Intervals ---
   summary_stats <- summarize_sop_draw_matrix(
@@ -1002,7 +979,7 @@ inferences_simulation <- function(
   final_result$std.error <- summary_stats$std.error
 
   final_result <- restore_sops_attrs(final_result, object)
-  attr(final_result, "n_successful") <- length(sim_results)
+  attr(final_result, "n_successful") <- length(successful_ids)
 
   if (return_draws) {
     attr(final_result, "draws") <- sop_draw_matrix_to_df(
