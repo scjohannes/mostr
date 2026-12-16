@@ -122,43 +122,22 @@ terms_has_offset <- function(terms) {
   !is.null(offset_terms) && length(offset_terms) > 0
 }
 
-stop_unsupported_offset <- function() {
-  mostr_abort(
-    "Model offsets are not supported by mostr Markov SOP workflows. ",
-    "Please remove offset() terms or the offset argument before fitting the model."
-  )
-}
-
 # Uses names() because `$` would partial-match other fields of the fit.
 orm_has_random_effects <- function(model) {
   any(c("sigma", "sigma1", "sigma2", "gamma") %in% names(model))
 }
 
-stop_unsupported_orm_random_effects <- function() {
-  mostr_abort(
-    "Orm fits with random effects are not supported. State occupancy ",
-    "probabilities would describe only a patient whose random effect is 0, ",
-    "which is not the average over patients, and the patient-clustered ",
-    "standard errors would not account for the random effects. Refit without ",
-    "`cluster()` and `mix_re()` terms, or use `mostm(engine = \"blrm\")` with ",
-    "`cluster(id)` for a random intercept for each patient."
-  )
-}
-
 with_sop_fallback_notification_scope <- function(code) {
-  old <- getOption("mostr.sop_fallback_notification")
-  if (is.environment(old)) {
+  if (is.environment(mostr_state("sop_fallback_notification"))) {
     return(force(code))
   }
   state <- new.env(parent = emptyenv())
   state$shown <- FALSE
-  options(mostr.sop_fallback_notification = state)
-  on.exit(options(mostr.sop_fallback_notification = old), add = TRUE)
-  force(code)
+  with_mostr_state("sop_fallback_notification", state, force(code))
 }
 
 notify_sop_r_engine_fallback <- function(reason = NULL) {
-  state <- getOption("mostr.sop_fallback_notification")
+  state <- mostr_state("sop_fallback_notification")
   if (is.environment(state) && isTRUE(state$shown)) {
     return(invisible(FALSE))
   }

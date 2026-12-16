@@ -163,10 +163,46 @@ resolve_markov_settings <- function(
       # A wrong number of states is refused here too: the plots that pass
       # `y_levels` would otherwise fail later with an unrelated R error.
       if (!identical(as_state_labels(value), as_state_labels(fit$y_levels))) {
-        stop_y_levels_contradict_fit(value, fit$y_levels)
+        mostr_abort(
+          "`y_levels` must be the fitted model's states in fitted order (",
+          paste(as_state_labels(fit$y_levels), collapse = ", "),
+          "), but it is ",
+          paste(as_state_labels(value), collapse = ", "),
+          ". Leave `y_levels` out to use the fitted states."
+        )
       }
     } else if (!identical(value, fit[[arg]])) {
-      stop_setting_contradicts_fit(arg, value, fit[[arg]])
+      fitted <- fit[[arg]]
+      advice <- if (identical(arg, "p2_var") && is.null(fitted)) {
+        paste0(
+          "The model was fitted as a first-order model. For a second-order model, ",
+          "refit it with `mostm(..., p2_var = ",
+          format_setting_value(value),
+          ")`."
+        )
+      } else {
+        paste0(
+          "Leave `",
+          arg,
+          "` out to use the fit's value, or refit the model with `mostm(..., ",
+          arg,
+          " = ",
+          format_setting_value(value),
+          ")`."
+        )
+      }
+      mostr_abort(
+        "`",
+        arg,
+        " = ",
+        format_setting_value(value),
+        "` does not match the fitted model: `mostm()` fitted it with `",
+        arg,
+        " = ",
+        format_setting_value(fitted),
+        "`. ",
+        advice
+      )
     }
   }
   # `p2_var = NULL` means "as fitted"; on an object without stored settings it
@@ -195,58 +231,6 @@ format_setting_value <- function(value) {
     return("NULL")
   }
   paste0("\"", value, "\"")
-}
-
-stop_setting_contradicts_fit <- function(arg, value, fitted) {
-  advice <- if (identical(arg, "p2_var") && is.null(fitted)) {
-    paste0(
-      "The model was fitted as a first-order model. For a second-order model, ",
-      "refit it with `mostm(..., p2_var = ",
-      format_setting_value(value),
-      ")`."
-    )
-  } else {
-    paste0(
-      "Leave `",
-      arg,
-      "` out to use the fit's value, or refit the model with `mostm(..., ",
-      arg,
-      " = ",
-      format_setting_value(value),
-      ")`."
-    )
-  }
-  mostr_abort(
-    "`",
-    arg,
-    " = ",
-    format_setting_value(value),
-    "` does not match the fitted model: `mostm()` fitted it with `",
-    arg,
-    " = ",
-    format_setting_value(fitted),
-    "`. ",
-    advice
-  )
-}
-
-stop_y_levels_contradict_fit <- function(value, fitted) {
-  mostr_abort(
-    "`y_levels` must be the fitted model's states in fitted order (",
-    paste(as_state_labels(fitted), collapse = ", "),
-    "), but it is ",
-    paste(as_state_labels(value), collapse = ", "),
-    ". Leave `y_levels` out to use the fitted states."
-  )
-}
-
-# Every fit made by `mostm()` records its states; an object without them can't
-# label the state occupancy probabilities.
-stop_no_fitted_states <- function() {
-  mostr_abort(
-    "The fitted model does not record its states in fitted order. Refit it ",
-    "with `mostm()`."
-  )
 }
 
 # Refuses any unexpected arguments passed through `...` to public prediction

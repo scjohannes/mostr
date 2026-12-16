@@ -229,3 +229,135 @@ test_that("draw summaries preserve missing-value rules and group order", {
   expect_equal((wald$conf.low + wald$conf.high) / 2, expected_center)
   expect_identical(serialize(draws, NULL), before)
 })
+
+test_that("mostr_const() returns registered package constants", {
+  expect_identical(mostr:::mostr_const("crossed_threshold_tolerance"), 1e-10)
+  expect_identical(
+    mostr:::crossed_threshold_tolerance(),
+    mostr:::mostr_const("crossed_threshold_tolerance")
+  )
+  expect_identical(mostr:::mostr_const("prior_weight_column"), ".mostr_prior_weight")
+  expect_identical(mostr:::mostr_const("internal_column_prefix"), ".markov_")
+  expect_identical(mostr:::mostr_const("engines"), c("orm", "vglm", "blrm"))
+  expect_identical(mostr:::mostr_const("matrix_symmetry_tol"), 1e-8)
+  expect_identical(mostr:::mostr_const("cor_pd_rel_tol"), 1e-10)
+  expect_identical(mostr:::mostr_const("vglm_jacobian_asym_tol"), 1e-5)
+  expect_identical(mostr:::mostr_const("replay_abs_tol"), 1e-12)
+  expect_identical(mostr:::mostr_const("replay_rel_tol"), 1e-10)
+  expect_identical(mostr:::mostr_const("sim_prob_rounding_tol"), 1e-12)
+  expect_identical(mostr:::mostr_const("blrm_chunk_size_fallback"), 10L)
+  expect_identical(mostr:::mostr_const("blrm_avg_chunk_size_fallback"), 50L)
+})
+
+test_that("mostr_option() returns defaults and validates overrides", {
+  withr::local_options(list(
+    mostr.max_batched_design_rows = NULL,
+    mostr.second_order_working_bytes = NULL,
+    mostr.execution_plan_max_bytes = NULL,
+    mostr.delta_max_bytes = NULL,
+    mostr.posterior_working_bytes = NULL,
+    mostr.max_sops_draw_cells = NULL,
+    mostr.blrm_chunk_size = NULL,
+    mostr.blrm_avg_chunk_size = NULL
+  ))
+
+  expect_identical(mostr:::mostr_option("max_batched_design_rows"), 5e4)
+  expect_identical(mostr:::mostr_option("second_order_working_bytes"), 32 * 1024^2)
+  expect_identical(mostr:::mostr_option("execution_plan_max_bytes"), 256 * 1024^2)
+  expect_identical(mostr:::mostr_option("delta_max_bytes"), 256 * 1024^2)
+  expect_identical(mostr:::mostr_option("posterior_working_bytes"), 256 * 1024^2)
+  expect_identical(mostr:::mostr_option("max_sops_draw_cells"), 5e7)
+  expect_null(mostr:::mostr_option("blrm_chunk_size"))
+  expect_null(mostr:::mostr_option("blrm_avg_chunk_size"))
+
+  withr::local_options(list(
+    mostr.max_batched_design_rows = 0,
+    mostr.execution_plan_max_bytes = Inf,
+    mostr.max_sops_draw_cells = Inf,
+    mostr.blrm_chunk_size = 4,
+    mostr.blrm_avg_chunk_size = 12
+  ))
+  expect_identical(mostr:::mostr_option("max_batched_design_rows"), 0)
+  expect_identical(mostr:::mostr_option("execution_plan_max_bytes"), Inf)
+  expect_identical(mostr:::mostr_option("max_sops_draw_cells"), Inf)
+  expect_identical(mostr:::mostr_option("blrm_chunk_size"), 4L)
+  expect_identical(mostr:::mostr_option("blrm_avg_chunk_size"), 12L)
+
+  invalid_cases <- list(
+    list(key = "max_batched_design_rows", value = -1),
+    list(key = "max_batched_design_rows", value = "50"),
+    list(key = "max_batched_design_rows", value = NA_real_),
+    list(key = "second_order_working_bytes", value = 0),
+    list(key = "second_order_working_bytes", value = Inf),
+    list(key = "execution_plan_max_bytes", value = 0),
+    list(key = "execution_plan_max_bytes", value = c(1, 2)),
+    list(key = "delta_max_bytes", value = -10),
+    list(key = "delta_max_bytes", value = Inf),
+    list(key = "posterior_working_bytes", value = 0),
+    list(key = "posterior_working_bytes", value = Inf),
+    list(key = "max_sops_draw_cells", value = 0),
+    list(key = "blrm_chunk_size", value = 0),
+    list(key = "blrm_chunk_size", value = 1.5),
+    list(key = "blrm_chunk_size", value = Inf),
+    list(key = "blrm_chunk_size", value = "2"),
+    list(key = "blrm_avg_chunk_size", value = -2),
+    list(key = "blrm_avg_chunk_size", value = 2.5)
+  )
+
+  for (case in invalid_cases) {
+    withr::with_options(
+      stats::setNames(list(case$value), paste0("mostr.", case$key)),
+      expect_error(
+        mostr:::mostr_option(case$key),
+        paste0("mostr.", case$key),
+        fixed = TRUE,
+        class = "mostr_error",
+        info = paste(case$key, deparse1(case$value))
+      )
+    )
+  }
+})
+
+test_that("mostr_state() and with_mostr_state() scope internal state safely", {
+  expect_false(mostr:::mostr_state("refit_coefficients_only"))
+  expect_null(mostr:::mostr_state("sop_fallback_notification"))
+
+  out <- mostr:::with_mostr_state("refit_coefficients_only", TRUE, {
+    expect_true(mostr:::mostr_state("refit_coefficients_only"))
+    expect_true(mostr:::markov_refit_coefficients_only())
+    "ok"
+  })
+  expect_identical(out, "ok")
+  expect_false(mostr:::mostr_state("refit_coefficients_only"))
+
+  expect_error(
+    mostr:::with_mostr_state("refit_coefficients_only", TRUE, {
+      expect_true(mostr:::mostr_state("refit_coefficients_only"))
+      mostr:::mostr_abort("boom")
+    }),
+    "boom",
+    class = "mostr_error"
+  )
+  expect_false(mostr:::mostr_state("refit_coefficients_only"))
+
+  # Notification scope uses internal state without modifying global options().
+  expect_null(getOption("mostr.sop_fallback_notification"))
+  messages <- character()
+  withCallingHandlers(
+    mostr:::with_sop_fallback_notification_scope({
+      expect_null(getOption("mostr.sop_fallback_notification"))
+      expect_true(is.environment(mostr:::mostr_state("sop_fallback_notification")))
+      expect_true(mostr:::notify_sop_r_engine_fallback("first"))
+      mostr:::with_sop_fallback_notification_scope({
+        expect_false(mostr:::notify_sop_r_engine_fallback("second"))
+      })
+    }),
+    message = function(m) {
+      messages <<- c(messages, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    }
+  )
+  expect_length(messages, 1L)
+  expect_match(messages[[1L]], "first", fixed = TRUE)
+  expect_null(mostr:::mostr_state("sop_fallback_notification"))
+})

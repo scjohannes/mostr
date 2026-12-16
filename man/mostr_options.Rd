@@ -8,15 +8,17 @@
 \alias{mostr.delta_max_bytes}
 \alias{mostr.posterior_working_bytes}
 \alias{mostr.max_sops_draw_cells}
+\alias{mostr.blrm_chunk_size}
+\alias{mostr.blrm_avg_chunk_size}
 \title{Options that limit memory use}
 \description{
 mostr splits large calculations into pieces so that memory stays bounded.
 These options set the size of the pieces and the limits at which mostr
 changes method or stops. The defaults suit most analyses; change them only
-when a calculation is too slow or runs out of memory. The first two options
-change only how the work is split, never the results. The others stop a
-calculation, or move it to a slower method, when it would need more memory
-than the limit.
+when a calculation is too slow or runs out of memory. The options in the
+first section change only how the work is split, never the results. The
+others stop a calculation, or move it to a slower method, when it would need
+more memory than the limit.
 }
 \details{
 Set an option with \code{\link[=options]{options()}} before the call and restore it afterwards,
@@ -37,6 +39,17 @@ The working memory per piece in the R engine's second-order recursion,
 which works through the pairs of states at the last two visits a few at
 a time. Peak memory is about six times this value. Larger values give
 no measurable speed-up. The results are identical for any value.}
+\item{\code{mostr.blrm_chunk_size}}{Default \code{NULL} (automatic). For
+\code{rmsb::blrm()} fits, the number of posterior draws processed together in
+\code{\link[=sops]{sops()}} and other individual-profile calculations. When \code{NULL}, the
+group size is chosen from \code{mostr.posterior_working_bytes}. Setting a
+positive whole number overrides that size without changing the results.}
+\item{\code{mostr.blrm_avg_chunk_size}}{Default \code{NULL} (automatic). For
+\code{rmsb::blrm()} fits, the number of posterior draws processed together in
+\code{\link[=avg_sops]{avg_sops()}} and other averaged calculations. When \code{NULL}, the group
+size is chosen from \code{mostr.posterior_working_bytes} (or defaults to \code{50}
+in diagnostic calculations). Setting a positive whole number overrides
+that size without changing the results.}
 }
 }
 

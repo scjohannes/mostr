@@ -915,21 +915,15 @@ bootstrap_model_call <- function(model) {
   model$call
 }
 
-# State of a bootstrap refit in progress. While `coefficients_only` is TRUE,
-# `mostm()` fits only the coefficients: it skips the patient-clustered
-# covariance, the starting profiles, and the duplicate-visit warning.
-markov_refit_state <- new.env(parent = emptyenv())
-markov_refit_state$coefficients_only <- FALSE
-
+# While `refit_coefficients_only` is TRUE, `mostm()` fits only the
+# coefficients: it skips the patient-clustered covariance, the starting
+# profiles, and the duplicate-visit warning.
 markov_refit_coefficients_only <- function() {
-  isTRUE(markov_refit_state$coefficients_only)
+  isTRUE(mostr_state("refit_coefficients_only"))
 }
 
 markov_with_coefficients_only_refit <- function(expr) {
-  previous <- markov_refit_state$coefficients_only
-  markov_refit_state$coefficients_only <- TRUE
-  on.exit(markov_refit_state$coefficients_only <- previous, add = TRUE)
-  expr
+  with_mostr_state("refit_coefficients_only", TRUE, expr)
 }
 
 # A refit of an orm model runs `rms::orm()` again, so it hides the same

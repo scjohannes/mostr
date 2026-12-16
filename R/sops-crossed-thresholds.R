@@ -14,7 +14,7 @@
 # by the analytical (delta-method) recursion in src/sops.cpp, and by the
 # compiled kernels (`kCrossedTolerance`), which must stay equal to it.
 crossed_threshold_tolerance <- function() {
-  1e-10
+  mostr_const("crossed_threshold_tolerance")
 }
 
 # Stop when `probs` holds a probability below the tolerance.
@@ -38,7 +38,7 @@ check_crossed_thresholds <- function(
   n_draws = NULL,
   partial = FALSE
 ) {
-  tolerance <- crossed_threshold_tolerance()
+  tolerance <- mostr_const("crossed_threshold_tolerance")
   crossed_cells <- !is.na(probs) & probs < -tolerance
   if (!any(crossed_cells)) {
     return(invisible(NULL))
@@ -85,65 +85,6 @@ check_native_crossed_thresholds <- function(out, n_profiles, time) {
   )
 }
 
-stop_crossed_thresholds <- function(
-  profiles,
-  n_profiles,
-  time,
-  minimum,
-  draws = NULL,
-  n_draws = NULL,
-  draws_lower_bound = FALSE
-) {
-  where <- paste0(
-    profiles,
-    " of the ",
-    n_profiles,
-    if (n_profiles == 1) " profile" else " profiles",
-    " at time ",
-    as.character(time)
-  )
-  if (!is.null(draws)) {
-    where <- paste0(
-      where,
-      if (draws_lower_bound) " in at least " else " in ",
-      draws,
-      " of the ",
-      n_draws,
-      " posterior draws"
-    )
-  }
-  message <- paste0(
-    "The fitted cut-points (thresholds) of the partial proportional-odds ",
-    "model cross for ",
-    where,
-    ", so the model gives a negative probability for a state (as low as ",
-    format(minimum, digits = 3),
-    "). State occupancy probabilities aren't defined there. ",
-    crossed_threshold_advice()
-  )
-  mostr_abort(
-    message,
-    class = "mostr_crossed_thresholds",
-    data = list(
-      profiles = profiles,
-      n_profiles = n_profiles,
-      time = time,
-      minimum_probability = minimum,
-      draws = draws,
-      n_draws = n_draws,
-      draws_lower_bound = if (!is.null(draws)) draws_lower_bound
-    )
-  )
-}
-
-crossed_threshold_advice <- function() {
-  paste0(
-    "Check the covariate values of those profiles, which are often outside ",
-    "the range of the data, or simplify the model's non-proportional ",
-    "(partial proportional-odds) terms."
-  )
-}
-
 # Simulation and bootstrap loops turn a failed draw into a warning and drop it.
 # Crossed cut-points must not be dropped silently: call this first in such an
 # error handler so the error reaches the loop driver, which counts the draws.
@@ -162,55 +103,5 @@ run_draw_recording_crossings <- function(fn, ...) {
     mostr_crossed_thresholds = function(e) {
       structure(list(condition = e), class = "mostr_crossed_threshold_draw")
     }
-  )
-}
-
-# Stop when any draw of a simulation or bootstrap loop had crossed cut-points.
-# `unit` names the draws in the plural, for example "simulation draws".
-stop_crossed_threshold_draws <- function(results, unit, unit_one) {
-  crossed <- which(vapply(
-    results,
-    inherits,
-    logical(1),
-    what = "mostr_crossed_threshold_draw"
-  ))
-  if (length(crossed) == 0L) {
-    return(invisible(results))
-  }
-  first <- results[[crossed[1L]]]$condition
-  message <- paste0(
-    "The fitted cut-points (thresholds) of the partial proportional-odds ",
-    "model cross in ",
-    length(crossed),
-    " of the ",
-    length(results),
-    " ",
-    unit,
-    ", so those ",
-    unit,
-    " give a negative probability for a state. State occupancy ",
-    "probabilities aren't defined there, so no confidence intervals were ",
-    "computed. In the first such ",
-    unit_one,
-    " (number ",
-    crossed[1L],
-    "), the cut-points cross for ",
-    first$profiles,
-    " of the ",
-    first$n_profiles,
-    if (first$n_profiles == 1) " profile" else " profiles",
-    " at time ",
-    as.character(first$time),
-    ". ",
-    crossed_threshold_advice()
-  )
-  mostr_abort(
-    message,
-    class = "mostr_crossed_thresholds",
-    data = list(
-      draws = length(crossed),
-      n_draws = length(results),
-      first = first
-    )
   )
 }
