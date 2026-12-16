@@ -16,6 +16,10 @@ model_design_matrix_dispatch <- function(model, newdata, ...) {
   UseMethod("model_design_matrix")
 }
 
+model_design_matrix.mostm <- function(model, newdata, ...) {
+  model_design_matrix(model$fit, newdata, ...)
+}
+
 model_design_matrix.default <- function(model, newdata, ...) {
   mostr_abort(
     "model_design_matrix() does not support objects of class '",
@@ -32,8 +36,14 @@ model_gamma_matrix_dispatch <- function(model, beta = NULL) {
   UseMethod("model_gamma_matrix")
 }
 
+model_gamma_matrix.mostm <- function(model, beta = NULL) {
+  model_gamma_matrix(model$fit, beta = beta)
+}
+
 model_gamma_matrix.default <- function(model, beta = NULL) {
-  mostr_abort("get_effective_coefs only supports vglm and orm objects.")
+  mostr_abort(
+    "model_gamma_matrix() only supports `mostm` (orm/vglm), `vglm`, and `orm` objects."
+  )
 }
 
 model_predict_response <- function(model, newdata, ...) {
@@ -42,6 +52,26 @@ model_predict_response <- function(model, newdata, ...) {
 
 model_predict_response_dispatch <- function(model, newdata, ...) {
   UseMethod("model_predict_response")
+}
+
+model_predict_response.mostm <- function(model, newdata, ...) {
+  if (identical(model$engine, "blrm")) {
+    dots <- list(...)
+    if (is.null(dots$id_var)) {
+      dots$id_var <- model$settings$id_var
+    }
+    if (
+      is.null(dots$cppo_env) &&
+        "cppo_env" %in% names(formals(predict_blrm_response_markov))
+    ) {
+      dots$cppo_env <- parent.frame(2L)
+    }
+    return(do.call(
+      predict_blrm_response_markov,
+      c(list(object = model$fit, newdata = newdata), dots)
+    ))
+  }
+  model_predict_response(model$fit, newdata, ...)
 }
 
 model_predict_response.default <- function(model, newdata, ...) {
@@ -60,6 +90,10 @@ model_factor_levels_dispatch <- function(model, varname) {
   UseMethod("model_factor_levels")
 }
 
+model_factor_levels.mostm <- function(model, varname) {
+  model_factor_levels(model$fit, varname)
+}
+
 model_factor_levels.default <- function(model, varname) {
   NULL
 }
@@ -72,6 +106,10 @@ model_ylevels_dispatch <- function(model) {
   UseMethod("model_ylevels")
 }
 
+model_ylevels.mostm <- function(model) {
+  model$settings$y_levels %||% model_ylevels(model$fit)
+}
+
 model_ylevels.default <- function(model) {
   NULL
 }
@@ -82,6 +120,10 @@ model_threshold_count <- function(model) {
 
 model_threshold_count_dispatch <- function(model) {
   UseMethod("model_threshold_count")
+}
+
+model_threshold_count.mostm <- function(model) {
+  model_threshold_count(model$fit)
 }
 
 model_threshold_count.default <- function(model) {
@@ -115,7 +157,7 @@ engine_robcov <- function(engine, fit, cluster, type, cadjust) {
       type = type,
       cadjust = cadjust
     ),
-    blrm = fit,
+    blrm = list(robust = NULL, model = NULL, info = NULL),
     mostr_abort("Unsupported Markov model engine: `", engine, "`.")
   )
 }
@@ -125,52 +167,22 @@ engine_robcov <- function(engine, fit, cluster, type, cadjust) {
 #' Validate Model for Markov Simulation
 #'
 #' Internal helper that checks whether a model is compatible with Markov
-#' simulation. For vglm models, verifies that the family is cumulative with
-#' reverse = TRUE.
+#' simulation. Validates the `mostm` wrapper and engine-specific constraints
+#' (such as cumulative reverse = TRUE for vglm and logistic link for orm).
 #'
-#' @param object A fitted model object
+#' @param object A fitted `mostm` object
 #' @return NULL (invisibly) if valid, otherwise throws an error
 #' @keywords internal
 validate_markov_model <- function(object) {
-  # Unwrap robcov_vglm if needed
-  model_chk <- if (inherits(object, "robcov_vglm")) {
-    object$vglm_fit
-  } else {
-    object
-  }
+  validate_mostm(object)
 
-  expected_engine <- if (inherits(model_chk, "blrm")) {
-    "blrm"
-  } else if (inherits(model_chk, "vglm")) {
-    "vglm"
-  } else if (inherits(model_chk, "orm")) {
-    "orm"
-  } else {
-    NULL
-  }
-  if (
-    !is.null(expected_engine) &&
-      !identical(markov_model_engine(object), expected_engine)
-  ) {
-    mostr_abort(
-      "Model-based Markov workflows require fits created by `mostm()`. ",
-      "Refit this model with `mostm(engine = \"",
-      expected_engine,
-      "\")`."
-    )
-  }
-
-  if (inherits(model_chk, "blrm")) {
-    return(validate_markov_model_blrm(model_chk))
-  }
-  if (inherits(model_chk, "vglm")) {
-    return(validate_markov_model_vglm(model_chk))
-  }
-  if (inherits(model_chk, "orm")) {
-    return(validate_markov_model_orm(model_chk))
-  }
-
-  invisible(NULL)
+  switch(
+    object$engine,
+    blrm = validate_markov_model_blrm(object$fit),
+    vglm = validate_markov_model_vglm(object$fit),
+    orm = validate_markov_model_orm(object$fit),
+    mostr_abort("Unsupported Markov model engine: `", object$engine, "`.")
+  )
 }
 
 # Each column of `newdata` named in `fitted_levels` (a list of level vectors)
@@ -240,55 +252,4 @@ add_rms_formula_helpers <- function(formula) {
 
   environment(formula) <- helper_env
   formula
-}
-
-# --- Phase 2 -> 3 Compatibility Seam -----------------------------------------
-
-#' Calculate Effective Coefficients for Fast Prediction
-#'
-#' Computes the "effective coefficients" matrix for a fitted ordinal model.
-#' For `vglm` objects, this matrix combines the raw coefficients with the
-#' constraint matrices. For `orm` objects, threshold coefficients are stored in
-#' the intercept column and slope coefficients are replicated across
-#' thresholds. In both cases this allows fast linear predictor calculation via
-#' simple matrix multiplication with the "small" design matrix.
-#'
-#' @param model A fitted `vglm` or `orm` object, or the `robcov_vglm` object
-#'   that `mostm(engine = "vglm")` returns.
-#' @param beta Optional coefficient vector to use instead of `coef(model)`.
-#'   This is used internally for simulation draws.
-#'
-#' @return A matrix \eqn{\Gamma} with dimensions \eqn{L \times q}, where
-#'   \eqn{L} is the number of linear predictors (\eqn{K - 1} for an ordinal
-#'   model with \eqn{K} states) and \eqn{q} is the number of columns in the
-#'   small design matrix, including its intercept column.
-#'
-#' @details
-#' Let \eqn{\beta} contain all model coefficients. For small-design column
-#' \eqn{j = 1,\ldots,q}, let \eqn{C_j} be its \eqn{L \times p_j} constraint
-#' matrix and \eqn{\beta_j} its block of \eqn{p_j} coefficients from \eqn{\beta}.
-#' The complete coefficient count is \eqn{p = \sum_{j=1}^q p_j}.
-#' The contribution to the column vector of linear predictors \eqn{\eta}
-#' is \eqn{x_j C_j \beta_j}, where \eqn{x_j} is that design-column value.
-#' This function calculates \eqn{\Gamma_j = C_j \beta_j} and places this
-#' length-\eqn{L} vector in column \eqn{j} of \eqn{\Gamma}.
-#' For `orm` models, only full
-#' proportional odds models are supported, so each slope coefficient contributes
-#' equally to every threshold-specific linear predictor.
-#'
-#' For a new observation with length-\eqn{q} design row \eqn{\mathbf{x}},
-#' prediction is \eqn{\eta = \Gamma \mathbf{x}^\top}, where \eqn{\top}
-#' denotes transpose. The dimensions are \eqn{(L \times q)(q \times 1)}.
-#'
-#' @examplesIf rlang::is_installed("rms")
-#' trial <- sim_markov("actt2", n_patients = 40, times = 1:6, seed = 1)
-#' markov_data <- prepare_markov_data(trial, absorb = 8)
-#' fit <- rms::orm(y ~ time + tx + yprev, data = markov_data, x = TRUE, y = TRUE)
-#'
-#' effective <- get_effective_coefs(fit)
-#' dim(effective)
-#'
-#' @export
-get_effective_coefs <- function(model, beta = NULL) {
-  model_gamma_matrix(model, beta = beta)
 }

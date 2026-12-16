@@ -103,20 +103,22 @@ markov_set_settings <- function(model, settings) {
   if (!inherits(settings, "markov_settings")) {
     mostr_abort("Internal Markov model settings are invalid.")
   }
+  if (inherits(model, "mostm")) {
+    model$settings <- settings
+    return(model)
+  }
   attr(model, "markov_settings") <- settings
   model
 }
 
-# The settings recorded on a fit. Fits made by `mostm()` store them, and so do
-# the hand-made fits of the package tests (`with_fit_settings()` in
-# `tests/testthat/helper-mocks.R`). Other objects get settings built from the
-# patient ID they record and the default column names, with nothing fixed.
+# The settings recorded on a `mostm` fit (`model$settings`).
 markov_model_settings <- function(model) {
-  settings <- markov_model_metadata_attr(model, "markov_settings")
-  if (inherits(settings, "markov_settings")) {
-    return(settings)
+  if (inherits(model, "mostm") && inherits(model$settings, "markov_settings")) {
+    return(model$settings)
   }
-  markov_settings(id_var = markov_model_id_var(model))
+  mostr_abort(
+    "Expected a `mostm` object with stored Markov model settings."
+  )
 }
 
 # The settings of a SOP, comparison or time result.

@@ -103,7 +103,7 @@ plot_model_trace_summaries <- function(
 ) {
   plot_validate_facets(setup$data, facet_var)
 
-  if (!inherits(model, "blrm")) {
+  if (!inherits(model, c("mostm_blrm", "blrm"))) {
     trace <- markov_transition_trace(
       object = model,
       data = setup$data,

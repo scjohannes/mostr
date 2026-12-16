@@ -292,11 +292,30 @@ mostm_fit_vglm <- function(
 }
 
 engine_robcov_vglm <- function(fit, cluster, type, cadjust) {
-  robcov_vglm(
+  rob <- robcov_vglm(
     fit,
     cluster = cluster,
     type = type,
     cadjust = cadjust
+  )
+  list(
+    robust = rob$var,
+    model = rob$original_vcov,
+    info = list(
+      type = rob$type,
+      cadjust = rob$cadjust,
+      adjustment_factor = rob$adjustment_factor,
+      bread = rob$bread,
+      bread_type = rob$bread_type,
+      scores = rob$scores,
+      influence_beta_obs = rob$influence_beta_obs,
+      meat = rob$meat,
+      cluster = rob$cluster,
+      n = rob$n,
+      n_clusters = rob$n_clusters,
+      bread_diagnostics = rob$bread_diagnostics,
+      convergence = rob$convergence
+    )
   )
 }
 
@@ -449,6 +468,9 @@ vglm_categorical_control <- function() {
 # column is named, so its column `tx` stays as given and is converted by the
 # formula.
 coerce_vglm_factors <- function(model, newdata) {
+  if (inherits(model, "mostm_vglm")) {
+    model <- model$fit
+  }
   fitted_levels <- tryCatch(model@xlevels, error = function(e) NULL)
   factors_with_fitted_levels(newdata, fitted_levels, "vglm")
 }
@@ -567,6 +589,9 @@ model_predict_response.robcov_vglm <- function(model, newdata, ...) {
 }
 
 predict_vglm_response_markov <- function(object, newdata) {
+  if (inherits(object, "mostm_vglm")) {
+    object <- object$fit
+  }
   X <- model_design_matrix(object, newdata)
   attr(X, "assign") <- object@assign
 

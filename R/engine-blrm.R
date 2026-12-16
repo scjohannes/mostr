@@ -26,6 +26,10 @@ mostm_fit_blrm <- function(setup, ...) {
   list(fit = fit, fit_data = markov_align_model_data(data, fit_frame))
 }
 
+unwrap_blrm_fit <- function(model) {
+  if (inherits(model, "mostm_blrm")) model$fit else model
+}
+
 validate_markov_model_blrm <- function(model) {
   invisible(NULL)
 }
@@ -35,6 +39,7 @@ model_design_matrix.blrm <- function(model, newdata, second = FALSE, ...) {
 }
 
 blrm_design_matrix <- function(model, newdata, second = FALSE) {
+  model <- unwrap_blrm_fit(model)
   if (!requireNamespace("rms", quietly = TRUE)) {
     mostr_abort("Package 'rms' is required for `blrm` prediction.")
   }
@@ -64,6 +69,7 @@ normalize_blrm_design_names <- function(model, X, second = FALSE) {
 }
 
 select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
+  model <- unwrap_blrm_fit(model)
   n_available <- nrow(model$draws)
   if (is.null(n_available) || n_available < 1) {
     mostr_abort("`blrm` model does not contain posterior draws.")
@@ -121,6 +127,7 @@ select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
 # (`name_blrm_gamma_draws()`). `model$gamma_draws` stands in for the Stan fit
 # in tests.
 get_blrm_gamma_draws <- function(model, draw_indices) {
+  model <- unwrap_blrm_fit(model)
   if (!is.null(model$gamma_draws)) {
     gamma <- name_blrm_gamma_draws(model$gamma_draws, model)
     return(gamma[draw_indices, , drop = FALSE])
@@ -170,6 +177,7 @@ get_blrm_gamma_draws <- function(model, draw_indices) {
 # is smaller than the number of levels when the cluster variable is a factor
 # whose last levels do not occur in the fitted data.
 blrm_cluster_numbering <- function(model) {
+  model <- unwrap_blrm_fit(model)
   cluster <- model$clusterInfo$cluster
   if (is.null(cluster) || length(cluster) == 0) {
     mostr_abort(
@@ -267,6 +275,7 @@ subset_cached_draw_matrix <- function(x, all_draw_indices, draw_indices) {
 # by patient ID would give wrong intercepts or none. `id_var` is used only
 # when the fit does not record the name.
 blrm_cluster_var <- function(model, id_var = NULL) {
+  model <- unwrap_blrm_fit(model)
   cluster_var <- model$clusterInfo$name
   if (
     is.character(cluster_var) &&
@@ -290,6 +299,7 @@ blrm_random_effect_matrix <- function(
   draw_indices,
   gamma_draws = NULL
 ) {
+  model <- unwrap_blrm_fit(model)
   cluster <- model$clusterInfo$cluster
   if (is.null(cluster) || length(cluster) == 0) {
     mostr_abort(
@@ -429,6 +439,8 @@ predict_blrm_response_markov <- function(
   prediction_cache = NULL,
   cppo_env = parent.frame()
 ) {
+  id_var_resolved <- id_var %||% markov_model_id_var(object)
+  object <- unwrap_blrm_fit(object)
   if (is.null(draw_indices)) {
     draw_indices <- seq_len(nrow(object$draws))
   }
@@ -501,7 +513,7 @@ predict_blrm_response_markov <- function(
 
   u_draws <- matrix(0, nrow = ndraws, ncol = nrow(newdata))
   if (include_re) {
-    id_var <- markov_require_id_var(object, id_var)
+    id_var <- markov_require_id_var(object, id_var_resolved)
     u_draws <- blrm_random_effect_matrix(
       object,
       newdata,

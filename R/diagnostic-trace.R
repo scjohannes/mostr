@@ -22,7 +22,9 @@ markov_transition_trace <- function(
   # draws, which the crossed cut-point error reports.
   n_draws_total <- dots$.n_draws_total
 
-  cl <- if (inherits(object, "blrm")) {
+  cl <- if (inherits(object, "mostm")) {
+    object$engine
+  } else if (inherits(object, "blrm")) {
     "blrm"
   } else if (inherits(object, "robcov_vglm")) {
     "robcov_vglm"
@@ -93,7 +95,8 @@ markov_transition_trace <- function(
   absorb_names <- state_partition$absorb_labels
   n_states <- length(ylevel_names)
   absorb_idx <- state_partition$absorb_idx
-  nd <- if (ftype == "rmsb" && length(object$draws)) {
+  raw_object <- if (inherits(object, "mostm")) object$fit else object
+  nd <- if (ftype == "rmsb" && length(raw_object$draws)) {
     length(draw_indices)
   } else {
     0L

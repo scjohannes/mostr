@@ -75,8 +75,7 @@ coerce_previous_state_values <- function(values, prototype, p_var) {
 # states turned every other state into NA: orm then stopped with an error
 # about missing transition probabilities, vglm with a dimension error from
 # src/sops.cpp. A column the model reads as a factor gets its fitted levels in
-# fitted order; one it reads as a number gets numbers; with neither recorded
-# (a fit without its metadata) a factor gets the fitted states as levels.
+# fitted order; one it reads as a number gets numbers.
 # Values that are not fitted states are refused, naming the column, because
 # vglm would otherwise stop in stats::model.frame() ("factor yprev has new
 # levels 9") and blrm would predict from a state the model never saw.
@@ -113,14 +112,11 @@ fitted_state_values <- function(model, values, column, states) {
     return(factor(
       labels,
       levels = levels,
-      ordered = is.ordered(if (is.null(fitted)) values else fitted)
+      ordered = is.ordered(fitted)
     ))
   }
   if (is.numeric(fitted) && !is.numeric(values)) {
     return(if (is.integer(fitted)) as.integer(labels) else as.numeric(labels))
-  }
-  if (is.null(fitted) && is.factor(values)) {
-    return(factor(labels, levels = allowed, ordered = is.ordered(values)))
   }
   values
 }

@@ -77,7 +77,9 @@
 #' # control and then all under treatment
 #' days <- inferences(
 #'   avg_state_time(fit, variables = list(tx = c(0, 1)), times = 1:14),
-#'   method = "delta"
+#'   method = "mvn",
+#'   n_draws = 50,
+#'   seed = 1
 #' )
 #'
 #' # How the 14 days are divided between the states in each arm

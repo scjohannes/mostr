@@ -591,7 +591,7 @@ bootstrap_analysis_wrapper <- function(
   # starting values. Other refits with starting values are retried once
   # without them if they fail, e.g. when a covariate level is absent.
   coefstart <- NULL
-  if (use_coefstart && inherits(fit_model, "vglm")) {
+  if (use_coefstart && inherits(fit_model, c("mostm_vglm", "vglm"))) {
     coefstart <- stats::coef(fit_model)
   }
   uses_coefstart <- length(missing_states) == 0 &&
@@ -653,7 +653,7 @@ check_use_coefstart <- function(use_coefstart, model, method = NULL) {
       "\"` does not refit it. Use `use_coefstart = FALSE`, the default."
     )
   }
-  if (!is.null(model) && !inherits(model, c("vglm", "robcov_vglm"))) {
+  if (!is.null(model) && !inherits(model, c("mostm_vglm", "vglm", "robcov_vglm"))) {
     engine <- markov_model_engine(model) %||% class(model)[1L]
     mostr_abort(
       "`use_coefstart` can be `TRUE` only for models fitted with ",
@@ -667,6 +667,9 @@ check_use_coefstart <- function(use_coefstart, model, method = NULL) {
 }
 
 bootstrap_refit_model <- function(model) {
+  if (inherits(model, "mostm")) {
+    return(model)
+  }
   if (inherits(model, "robcov_vglm")) {
     if (is.null(model$vglm_fit)) {
       mostr_abort(
@@ -686,7 +689,13 @@ bootstrap_refit_model <- function(model) {
 # Every `mostm()` fit has a readable formula; `"y"` is used only for objects
 # without one, such as the stand-in models of the package tests.
 bootstrap_response_column <- function(model) {
-  model_chk <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
+  model_chk <- if (inherits(model, "mostm")) {
+    model$fit
+  } else if (inherits(model, "robcov_vglm")) {
+    model$vglm_fit
+  } else {
+    model
+  }
   formula <- tryCatch(
     if (isS4(model_chk)) {
       stats::formula(model_chk)
@@ -909,6 +918,9 @@ update_bootstrap_model <- function(
 }
 
 bootstrap_model_call <- function(model) {
+  if (inherits(model, "mostm")) {
+    return(model$call)
+  }
   if (isS4(model)) {
     return(tryCatch(methods::slot(model, "call"), error = function(e) NULL))
   }
@@ -929,7 +941,7 @@ markov_with_coefficients_only_refit <- function(expr) {
 # A refit of an orm model runs `rms::orm()` again, so it hides the same
 # warning as the original fit in `mostm()`.
 suppress_expected_refit_warnings <- function(model, expr) {
-  if (!inherits(model, "orm")) {
+  if (!inherits(model, c("mostm_orm", "orm"))) {
     return(expr)
   }
   suppress_orm_weights_warning(expr)

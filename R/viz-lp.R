@@ -17,8 +17,7 @@
 #' fitted model: the `time_var` and `p_var` given to [mostm()], and the states
 #' of the response in fitted order.
 #'
-#' @param model A fitted `orm`, `blrm`, `vglm`, or `robcov_vglm` Markov
-#'   model.
+#' @param model A fitted Markov model returned by [mostm()].
 #' @param newdata One-row data frame containing the covariate profile.
 #' @param variables Named list with one variable and at least two values. The
 #'   first value is the reference. The variable cannot be the model's time
@@ -69,11 +68,8 @@ plot_lp_difference <- function(
   previous_states = NULL,
   line_width = 0.7
 ) {
-  if (!inherits(model, c("orm", "blrm", "vglm", "robcov_vglm"))) {
-    mostr_abort(
-      "`model` must be an `orm`, `blrm`, `vglm`, or ",
-      "`robcov_vglm` object."
-    )
+  if (!markov_supported_model(model)) {
+    mostr_abort("`model` must be a fitted model created by `mostm()`.")
   }
   validate_markov_model(model)
   if (!is.data.frame(newdata) || nrow(newdata) != 1L) {
@@ -174,9 +170,7 @@ plot_lp_difference <- function(
 # predictor: with a factor previous-state column its grid rows get a missing
 # previous state, which `vglm` drops from the model matrix (so the predictors
 # no longer line up with the grid) and `orm` turns into missing lines. Such
-# states are left out of the default and refused when requested. Fits that do
-# not carry their data fall back to all states except the absorbing states
-# recorded in the fit's settings.
+# states are left out of the default and refused when requested.
 plot_lp_previous_states <- function(
   model,
   previous_states,
@@ -188,26 +182,21 @@ plot_lp_previous_states <- function(
   fitted <- markov_fitted_previous_states(model, p_var)
   if (is.null(previous_states)) {
     out <- setdiff(ylevel_names, as_state_labels(settings$absorb))
-    if (!is.null(fitted)) {
-      out <- intersect(out, fitted)
-    }
-    return(out)
+    return(intersect(out, fitted))
   }
-  if (!is.null(fitted)) {
-    unfitted <- setdiff(as_state_labels(previous_states), fitted)
-    if (length(unfitted) > 0L) {
-      mostr_abort(
-        "`previous_states` includes state(s) that never occur in `",
-        p_var,
-        "` in the data the model was fitted to: ",
-        paste(unfitted, collapse = ", "),
-        ". The model has no linear predictor for a previous state it was ",
-        "not fitted on; an absorbing state, which a patient never leaves, is ",
-        "never a previous state. Use only: ",
-        paste(intersect(ylevel_names, fitted), collapse = ", "),
-        "."
-      )
-    }
+  unfitted <- setdiff(as_state_labels(previous_states), fitted)
+  if (length(unfitted) > 0L) {
+    mostr_abort(
+      "`previous_states` includes state(s) that never occur in `",
+      p_var,
+      "` in the data the model was fitted to: ",
+      paste(unfitted, collapse = ", "),
+      ". The model has no linear predictor for a previous state it was ",
+      "not fitted on; an absorbing state, which a patient never leaves, is ",
+      "never a previous state. Use only: ",
+      paste(intersect(ylevel_names, fitted), collapse = ", "),
+      "."
+    )
   }
   previous_states
 }
@@ -295,24 +284,28 @@ plot_lp_previous_state <- function(value, model, profile, p_var, states) {
 }
 
 markov_linear_predictor_matrix <- function(model, newdata) {
-  if (inherits(model, "robcov_vglm")) {
+  fit <- if (inherits(model, "mostm")) {
+    model$fit
+  } else if (inherits(model, "robcov_vglm")) {
     if (is.null(model$vglm_fit)) {
       mostr_abort(
         "robcov_vglm object does not contain the original vglm fit. ",
         "Please re-run robcov_vglm() with the latest version of the package."
       )
     }
-    return(markov_vglm_link_matrix(model$vglm_fit, newdata))
+    model$vglm_fit
+  } else {
+    model
   }
-  if (inherits(model, "vglm")) {
-    return(markov_vglm_link_matrix(model, newdata))
+  if (inherits(fit, "vglm")) {
+    return(markov_vglm_link_matrix(fit, newdata))
   }
-  if (inherits(model, "blrm")) {
-    return(plot_blrm_lp_median_matrix(model, newdata))
+  if (inherits(fit, "blrm")) {
+    return(plot_blrm_lp_median_matrix(fit, newdata))
   }
-  if (inherits(model, "orm")) {
-    gamma <- model_gamma_matrix(model)
-    x <- model_design_matrix(model, newdata, include_intercept = TRUE)
+  if (inherits(fit, "orm")) {
+    gamma <- model_gamma_matrix(fit)
+    x <- model_design_matrix(fit, newdata, include_intercept = TRUE)
     x <- x[, colnames(gamma), drop = FALSE]
     out <- tcrossprod(x, gamma)
     colnames(out) <- rownames(gamma) %||% paste0("eta", seq_len(ncol(out)))
@@ -324,6 +317,7 @@ markov_linear_predictor_matrix <- function(model, newdata) {
 
 plot_blrm_lp_median_matrix <- function(model, newdata) {
   y_levels <- markov_model_ylevels(model)
+  fit <- if (inherits(model, "mostm_blrm")) model$fit else model
   n_thresholds <- length(y_levels) - 1L
   if (n_thresholds < 1L) {
     mostr_abort(
@@ -335,7 +329,7 @@ plot_blrm_lp_median_matrix <- function(model, newdata) {
     seq_len(n_thresholds),
     function(kint) {
       as.numeric(plot_blrm_predict(
-        model,
+        fit,
         newdata = newdata,
         type = "lp",
         kint = kint,

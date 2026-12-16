@@ -1,24 +1,24 @@
 # Markov model data metadata helpers.
 #
-# `mostm()` attaches three data frames to a fitted model (all three keep every
-# column of the post-`subset` input data and only patients with at least one
-# fitted row):
+# `mostm()` stores three data frames in `$data` on a `mostm` object (all three
+# keep every column of the post-`subset` input data and only patients with at
+# least one fitted row):
 #
-# - `markov_data` (`markov_model_data()`): only the rows that entered the
+# - `$data$fit` (`markov_model_data()`): only the rows that entered the
 #   likelihood (after `subset` and `na.omit`), in fitted order. Kept strictly
 #   1-to-1 with the model's score matrix so patient-clustered sandwich and
 #   unconditional variance calculations align row-for-row.
-# - `markov_refit_data` (`markov_model_refit_data()`): all post-`subset` rows
+# - `$data$refit` (`markov_model_refit_data()`): all post-`subset` rows
 #   of the fitted patients, including rows dropped by `na.omit` during fitting
 #   (for example, a patient with `y = NA` on day 1 whose `yprev` and baseline
 #   covariates on day 1 are observed and whose later days were fitted). Needed
-#   so `markov_starting_profile_data` and bootstrap/FWB draws can both refit
+#   so starting profiles and bootstrap/FWB draws can both refit
 #   the model (dropping the `y = NA` row again) and still extract that
 #   patient's day-1 starting profile for standardization. Without it, such a
 #   patient would vanish from bootstrap standardization cohorts even though
 #   they were in the point estimate.
-# - `markov_starting_profile_data`: one row per fitted patient taken from
-#   `markov_refit_data` at `first_followup_time` (without
+# - `$data$starting_profiles`: one row per fitted patient taken from
+#   `$data$refit` at `first_followup_time` (without
 #   `.mostr_prior_weight`), used as default `newdata`.
 
 # Rebuild the rows used by an rms fit. `subset` is the already evaluated row
@@ -126,69 +126,17 @@ markov_eval_prior_weights <- function(expr, data, eval_env) {
   weights
 }
 
-markov_attach_model_data <- function(
-  model,
-  data,
-  id_var = NULL,
-  refit_data = NULL,
-  starting_profile_data = NULL,
-  starting_profile_metadata = NULL,
-  refit_args = NULL,
-  prior_weight_column = NULL
-) {
-  if (!is.null(refit_args)) {
-    attr(model, "markov_refit_args") <- refit_args
-  }
-  if (!is.null(prior_weight_column)) {
-    attr(model, "markov_prior_weight_column") <- prior_weight_column
-  }
-  if (!is.null(data)) {
-    attr(model, "markov_data") <- data
-  }
-  if (!is.null(id_var)) {
-    attr(model, "markov_id_var") <- id_var
-  }
-  if (!is.null(refit_data)) {
-    attr(model, "markov_refit_data") <- refit_data
-  }
-  if (!is.null(starting_profile_data)) {
-    attr(model, "markov_starting_profile_data") <- starting_profile_data
-  }
-  if (!is.null(starting_profile_metadata)) {
-    attr(model, "markov_starting_profile_metadata") <-
-      starting_profile_metadata
-  }
-  model
-}
-
 # Provenance: `mostm()` records the engine that fitted a model. The SOP and
 # inference workflows accept only models with this record.
 markov_engines <- function() {
   mostr_const("engines")
 }
 
-markov_set_engine <- function(model, engine) {
-  if (
-    !is.character(engine) ||
-      length(engine) != 1L ||
-      is.na(engine) ||
-      !engine %in% markov_engines()
-  ) {
-    mostr_abort("Internal Markov model engine provenance is invalid.")
-  }
-  attr(model, "markov_engine") <- engine
-  model
-}
-
 markov_model_engine <- function(model) {
-  engine <- attr(model, "markov_engine", exact = TRUE)
-  if (inherits(model, "robcov_vglm") && !is.null(model$vglm_fit)) {
-    inner <- attr(model$vglm_fit, "markov_engine", exact = TRUE)
-    if (!is.null(engine) && !is.null(inner) && !identical(engine, inner)) {
-      return(NULL)
-    }
-    engine <- engine %||% inner
+  if (!inherits(model, "mostm")) {
+    return(NULL)
   }
+  engine <- model$engine
   if (
     !is.character(engine) ||
       length(engine) != 1L ||
@@ -207,7 +155,13 @@ markov_model_engine <- function(model) {
 # coefficients. `NULL` when the variables cannot be read from the object, for
 # example a formula with `.`, so that callers can leave such models alone.
 markov_model_variables <- function(model) {
-  model_chk <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
+  model_chk <- if (inherits(model, "mostm")) {
+    model$fit
+  } else if (inherits(model, "robcov_vglm")) {
+    model$vglm_fit
+  } else {
+    model
+  }
   formulas <- tryCatch(
     if (isS4(model_chk)) {
       list(stats::formula(model_chk))
@@ -245,30 +199,15 @@ markov_model_variables <- function(model) {
   unique(c(variables, if (is.character(cluster)) cluster))
 }
 
-# A model derived from `source`, such as a refit or the inner vglm fit, keeps
-# its engine record and, when the derived model has none of its own, its
-# settings.
-markov_inherit_engine <- function(model, source) {
-  engine <- markov_model_engine(source)
-  if (is.null(engine)) {
-    return(model)
-  }
-  settings <- markov_model_metadata_attr(source, "markov_settings")
-  if (
-    inherits(settings, "markov_settings") &&
-      is.null(attr(model, "markov_settings", exact = TRUE))
-  ) {
-    model <- markov_set_settings(model, settings)
-  }
-  markov_set_engine(model, engine)
-}
-
 markov_model_data <- function(model) {
-  markov_model_metadata_attr(model, "markov_data")
+  if (inherits(model, "mostm")) {
+    return(model$data$fit)
+  }
+  NULL
 }
 
 markov_model_id_var <- function(model, id_var = NULL) {
-  id_var %||% markov_model_metadata_attr(model, "markov_id_var")
+  id_var %||% (if (inherits(model, "mostm")) model$settings$id_var else NULL)
 }
 
 # The patient-ID column: `id_var` when given, otherwise the column named in the
@@ -285,40 +224,63 @@ markov_require_id_var <- function(model, id_var = NULL) {
   id_var
 }
 
-# What `mostm()` recorded on the fit under `name`. A `robcov_vglm` fit may
-# carry the record on the vglm fit inside it, so every reader of fit metadata
-# goes through here.
+# Direct field lookup for `mostm` objects; maps legacy attribute names for any
+# remaining internal callers.
 markov_model_metadata_attr <- function(model, name) {
-  value <- attr(model, name, exact = TRUE)
-  if (!is.null(value)) {
-    return(value)
+  if (inherits(model, "mostm")) {
+    return(switch(
+      name,
+      markov_data = model$data$fit,
+      markov_refit_data = model$data$refit,
+      markov_starting_profile_data = model$data$starting_profiles,
+      markov_starting_profile_metadata = model$data$starting_profile_metadata,
+      markov_refit_args = model$data$refit_args,
+      markov_prior_weight_column = model$data$prior_weight_column,
+      markov_id_var = model$settings$id_var,
+      markov_settings = model$settings,
+      markov_engine = model$engine,
+      NULL
+    ))
   }
-
-  if (inherits(model, "robcov_vglm") && !is.null(model$vglm_fit)) {
-    return(attr(model$vglm_fit, name, exact = TRUE))
-  }
-
-  NULL
+  attr(model, name, exact = TRUE)
 }
 
 markov_model_refit_args <- function(model) {
-  markov_model_metadata_attr(model, "markov_refit_args")
+  if (inherits(model, "mostm")) {
+    return(model$data$refit_args)
+  }
+  NULL
 }
 
 markov_model_prior_weight_column <- function(model) {
-  markov_model_metadata_attr(model, "markov_prior_weight_column")
+  if (inherits(model, "mostm")) {
+    return(model$data$prior_weight_column)
+  }
+  NULL
 }
 
-# Returns `markov_refit_data` (all post-`subset` rows of fitted patients,
+# Returns `$data$refit` (all post-`subset` rows of fitted patients,
 # including unfitted `na.omit` rows such as a day-1 `y = NA` row needed for
-# bootstrap starting profiles), falling back to `markov_data`. See file header.
+# bootstrap starting profiles), falling back to `$data$fit`. See file header.
 markov_model_refit_data <- function(model) {
-  markov_model_metadata_attr(model, "markov_refit_data") %||%
-    markov_model_data(model)
+  if (inherits(model, "mostm")) {
+    return(model$data$refit %||% model$data$fit)
+  }
+  NULL
+}
+
+markov_model_starting_profile_data <- function(model) {
+  if (inherits(model, "mostm")) {
+    return(model$data$starting_profiles)
+  }
+  NULL
 }
 
 markov_model_starting_profile_metadata <- function(model) {
-  markov_model_metadata_attr(model, "markov_starting_profile_metadata")
+  if (inherits(model, "mostm")) {
+    return(model$data$starting_profile_metadata)
+  }
+  NULL
 }
 
 markov_format_patient_ids <- function(ids, limit = 5L) {
@@ -333,7 +295,7 @@ markov_validate_starting_profiles <- function(
   model,
   required_variables = NULL
 ) {
-  profiles <- markov_model_metadata_attr(model, "markov_starting_profile_data")
+  profiles <- markov_model_starting_profile_data(model)
   metadata <- markov_model_starting_profile_metadata(model)
   if (is.null(profiles) || is.null(metadata)) {
     mostr_abort(

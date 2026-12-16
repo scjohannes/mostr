@@ -38,11 +38,33 @@ mostm_fit_orm <- function(setup, ...) {
 }
 
 engine_robcov_orm <- function(fit, cluster, type, cadjust) {
-  robcov_orm(
+  comp <- robcov_orm_components(
     fit,
     cluster = cluster,
     type = type,
     cadjust = cadjust
+  )
+  list(
+    robust = comp$covariance,
+    model = comp$model_vcov,
+    info = list(
+      type = comp$type,
+      cadjust = comp$cadjust,
+      adjustment_factor = comp$adjustment_factor,
+      bread = comp$bread,
+      bread_type = comp$bread_source,
+      scores = comp$scores,
+      influence_beta_obs = comp$influence_beta_obs,
+      meat = comp$meat,
+      cluster = comp$cluster,
+      n = comp$n_represented,
+      n_rows = comp$n_rows,
+      n_clusters = comp$n_clusters,
+      weighted = comp$weighted,
+      penalty_gradient_removed = comp$penalty_gradient_removed,
+      bread_diagnostics = NULL,
+      convergence = NULL
+    )
   )
 }
 
@@ -62,6 +84,9 @@ validate_markov_model_orm <- function(model) {
 }
 
 coerce_orm_factors <- function(model, newdata) {
+  if (inherits(model, "mostm_orm")) {
+    model <- model$fit
+  }
   design <- model$Design
   categorical <- design$name[design$assume.code %in% c(5L, 8L)]
   fitted_levels <- lapply(
@@ -188,6 +213,9 @@ model_predict_response.orm <- function(model, newdata, ...) {
 }
 
 predict_orm_response_markov <- function(object, newdata) {
+  if (inherits(object, "mostm_orm")) {
+    object <- object$fit
+  }
   Gamma <- model_gamma_matrix(object)
   X <- model_design_matrix(object, newdata, include_intercept = TRUE)
   X <- X[, colnames(Gamma), drop = FALSE]

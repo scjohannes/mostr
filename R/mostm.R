@@ -260,11 +260,11 @@
 #' the transitions of one patient are correlated. It comes from a sandwich
 #' estimator that adds up the contributions of each patient, as identified by
 #' `id_var` (cluster-robust standard errors); `type` and `cadjust` set its
-#' small-sample corrections. These standard errors are used by
-#' `inferences(method = "delta")` with conditional variance and by
-#' `inferences(method = "mvn")`. Unconditional variance also accounts for which
-#' patients were sampled; see [inferences()]. For the `"blrm"` engine,
-#' uncertainty comes from the posterior draws.
+#' small-sample corrections. Use `vcov(fit)` (the default `type = "robust"`)
+#' for this cluster-robust covariance, or `vcov(fit, type = "model")` for the
+#' model-based covariance. The cluster-robust covariance is used by
+#' `inferences(method = "mvn")`. For the `"blrm"` engine, uncertainty comes
+#' from the posterior draws.
 #'
 #' `mostm()` stops when this covariance cannot be computed, for example when
 #' the fitting algorithm has not converged or some coefficients grow without
@@ -304,27 +304,33 @@
 #' ## Refits
 #'
 #' Bootstrap inference (`inferences(method = "bootstrap")` and
-#' `method = "fwb"`) and [bootstrap_model_coefs()] refit the model to
-#' resampled patients by calling `mostm()` again with the same engine and
-#' arguments. The refits use the argument values from the original fit, so
-#' changing a variable after fitting does not change the refits.
+#' `method = "fwb"`) refits the model to resampled patients by calling `mostm()`
+#' again with the same engine and arguments. The refits use the argument values
+#' from the original fit, so changing a variable after fitting does not change
+#' the refits.
 #'
 #' The state occupancy, inference, and diagnostic functions accept only fits
 #' made by `mostm()`; a model fitted directly with [rms::orm()],
 #' [VGAM::vglm()], or [rmsb::blrm()] lacks the stored data they need.
 #'
-#' @return The fitted model, with the data needed by the state occupancy and
-#'   inference functions attached. The returned object's `call` is the
-#'   `mostm()` call. Its class depends on `engine`:
-#'   * `"orm"`: an `orm` object whose covariance matrix (`vcov(fit)`) holds
-#'     the patient-clustered variance. For a fit with `penalty`, this is the
-#'     sampling variance of the penalized estimates around the values they
-#'     estimate; it does not include the bias that the penalty introduces by
-#'     shrinking the coefficients.
-#'   * `"vglm"`: a `robcov_vglm` object that holds the patient-clustered
-#'     variance and the fitted `vglm` object in `$vglm_fit` (see
-#'     [robcov_vglm()]).
-#'   * `"blrm"`: a `blrm` object with the posterior draws.
+#' @return An object of class `c("mostm_<engine>", "mostm")` (for example
+#'   `c("mostm_orm", "mostm")`), with components:
+#'   * `fit`: the underlying fitted engine object (`orm`, `vglm`, or `blrm`).
+#'   * `engine`: the engine name (`"orm"`, `"vglm"`, or `"blrm"`).
+#'   * `settings`: a `markov_settings` object holding column names, Markov
+#'     order, state labels, absorbing states, and gap column.
+#'   * `call`: the matched `mostm()` call.
+#'   * `vcov`: a list with `robust` (the patient-clustered sandwich covariance
+#'     matrix), `model` (the model-based covariance matrix), and `info`
+#'     (sandwich metadata); all three are `NULL` for `"blrm"` fits. For a
+#'     penalized `"orm"` fit, `robust` is the sampling variance of the
+#'     penalized estimates around the values they estimate and does not include
+#'     shrinkage bias.
+#'   * `data`: a list holding the fitted data, refit data, starting profiles,
+#'     and refit metadata.
+#'
+#'   Standard methods [coef()], [vcov()], [print()], [summary()], [logLik()],
+#'   and [formula()] work directly on `mostm` objects.
 #'
 #' @examples
 #' # Daily states of 100 simulated patients over 10 days: 1 is the best state
@@ -354,7 +360,7 @@
 #'   engine = "vglm"
 #' )
 #' # Both engines reach the same maximum of the log-likelihood
-#' c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm$vglm_fit))
+#' c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm))
 #'
 #' # Probability of each state on day 10 with and without treatment. SOPs are
 #' # calculated one day at a time, so request every day up to day 10.
@@ -547,6 +553,18 @@ mostm <- function(
   subset_rows <- if (!is.null(model_call$subset)) {
     eval(model_call$subset, data, eval_env)
   }
+  if (!coefficients_only && !is.null(subset_rows) && anyNA(subset_rows)) {
+    n_na <- sum(is.na(subset_rows))
+    rlang::warn(
+      paste0(
+        "`subset` evaluated to `NA` for ",
+        n_na,
+        if (n_na == 1L) " row; this row is" else " rows; these rows are",
+        " excluded from the fit."
+      ),
+      class = "mostr_warning_subset_na"
+    )
+  }
   # VGAM::vglm() replaces a zero weight by a tiny positive one and then fails
   # in its log-likelihood; rms::orm() fits zero weights as dropped rows.
   if (engine == "vglm" && !is.null(prior_weight_column)) {
@@ -624,39 +642,501 @@ mostm <- function(
       if (is.null(y_levels)) "y_levels"
     )
   )
-  attach_data <- function(model) {
-    model <- markov_attach_model_data(
-      model,
-      data = fit_data,
-      id_var = id_var,
-      refit_data = stored$refit_data,
-      starting_profile_data = stored$starting_profile_data,
+  raw_fit <- fitted$fit
+  vcov_info <- list(robust = NULL, model = NULL, info = NULL)
+  if (!coefficients_only && engine != "blrm") {
+    # The patient-clustered covariance of orm fits needs the logit link, which
+    # every state occupancy function also requires.
+    if (engine == "orm" && !identical(raw_fit$family, "logistic")) {
+      stop_unsupported_markov_link(raw_fit$family)
+    }
+    vcov_info <- engine_robcov(
+      engine = engine,
+      fit = raw_fit,
+      cluster = fit_data[[id_var]],
+      type = type,
+      cadjust = cadjust
+    )
+  }
+
+  model <- new_mostm(
+    fit = raw_fit,
+    engine = engine,
+    settings = settings,
+    call = model_call,
+    vcov = vcov_info,
+    data = list(
+      fit = fit_data,
+      refit = stored$refit_data,
+      starting_profiles = stored$starting_profile_data,
       starting_profile_metadata = stored$starting_profile_metadata,
       refit_args = refit_args,
       prior_weight_column = prior_weight_column
     )
-    model <- markov_set_settings(model, settings)
-    markov_set_engine(model, engine)
-  }
-
-  fit <- attach_data(markov_set_model_call(fitted$fit, model_call))
-  if (coefficients_only || engine == "blrm") {
-    return(fit)
-  }
-  # The patient-clustered covariance of orm fits needs the logit link, which
-  # every state occupancy function also requires.
-  if (engine == "orm" && !identical(fit$family, "logistic")) {
-    stop_unsupported_markov_link(fit$family)
-  }
-
-  robust <- engine_robcov(
-    engine = engine,
-    fit = fit,
-    cluster = fit_data[[id_var]],
-    type = type,
-    cadjust = cadjust
   )
-  attach_data(robust)
+  validate_mostm(model)
+  model
+}
+
+# Construct a `mostm` S3 object (Option A1 contract).
+new_mostm <- function(
+  fit,
+  engine,
+  settings,
+  call,
+  vcov = list(robust = NULL, model = NULL, info = NULL),
+  data = list(
+    fit = NULL,
+    refit = NULL,
+    starting_profiles = NULL,
+    starting_profile_metadata = NULL,
+    refit_args = NULL,
+    prior_weight_column = NULL
+  )
+) {
+  structure(
+    list(
+      fit = fit,
+      engine = engine,
+      settings = settings,
+      call = call,
+      vcov = vcov,
+      data = data
+    ),
+    class = c(paste0("mostm_", engine), "mostm")
+  )
+}
+
+# Single structural validator for `mostm` objects.
+validate_mostm <- function(x) {
+  if (!inherits(x, "mostm") || !is.list(x)) {
+    expected_engine <- if (inherits(x, "blrm")) {
+      "blrm"
+    } else if (inherits(x, c("vglm", "robcov_vglm"))) {
+      "vglm"
+    } else if (inherits(x, "orm")) {
+      "orm"
+    } else {
+      NULL
+    }
+    if (!is.null(expected_engine)) {
+      mostr_abort(
+        "Model-based Markov workflows require fits created by `mostm()`. ",
+        "Refit this model with `mostm(engine = \"",
+        expected_engine,
+        "\")`."
+      )
+    }
+    mostr_abort(
+      "Expected a `mostm` object created by `mostm()`, got an object of ",
+      "class `",
+      paste(class(x), collapse = "/"),
+      "`."
+    )
+  }
+
+  engine <- x$engine
+  if (
+    !is.character(engine) ||
+      length(engine) != 1L ||
+      is.na(engine) ||
+      !engine %in% markov_engines()
+  ) {
+    mostr_abort("`mostm` object has an invalid `engine` field.")
+  }
+
+  expected_subclass <- paste0("mostm_", engine)
+  if (!inherits(x, expected_subclass)) {
+    mostr_abort(
+      "`mostm` object with `engine = \"",
+      engine,
+      "\"` must inherit from `",
+      expected_subclass,
+      "`."
+    )
+  }
+
+  if (is.null(x$fit) || !inherits(x$fit, engine)) {
+    mostr_abort(
+      "`mostm` object with `engine = \"",
+      engine,
+      "\"` must store a fitted `",
+      engine,
+      "` object in `$fit`."
+    )
+  }
+
+  if (!inherits(x$settings, "markov_settings")) {
+    mostr_abort(
+      "`mostm` object must store a `markov_settings` object in `$settings`."
+    )
+  }
+
+  if (
+    !is.list(x$vcov) ||
+      !all(c("robust", "model", "info") %in% names(x$vcov))
+  ) {
+    mostr_abort(
+      "`mostm` object must store `robust`, `model`, and `info` entries in ",
+      "`$vcov`."
+    )
+  }
+
+  if (!is.list(x$data)) {
+    mostr_abort("`mostm` object must store a list in `$data`.")
+  }
+
+  invisible(x)
+}
+
+#' Methods for `mostm` objects
+#'
+#' Standard S3 methods for Markov ordinal state transition models fitted by
+#' [mostm()].
+#'
+#' @param object,x A `mostm` object returned by [mostm()].
+#' @param type Character string for `vcov()`: `"robust"` (the default) returns
+#'   the patient-clustered sandwich covariance matrix, and `"model"` returns
+#'   the model-based covariance matrix. Not available for `engine = "blrm"`,
+#'   which represents uncertainty with posterior draws.
+#' @param digits Minimum number of significant digits to print in
+#'   `print.summary.mostm()`.
+#' @param ... Additional arguments passed to the underlying engine method where
+#'   supported.
+#'
+#' @return
+#' * `coef()`: a named numeric vector of model coefficients.
+#' * `vcov()`: a variance-covariance matrix of the model coefficients.
+#' * `logLik()`: the log-likelihood of the fitted `"orm"` or `"vglm"` model.
+#' * `formula()`: the model formula.
+#' * `print()`: `x`, invisibly.
+#' * `summary()`: an object of class `"summary.mostm"`.
+#' * `print.summary.mostm()`: `x`, invisibly.
+#'
+#' @name mostm-methods
+#' @rdname mostm-methods
+#' @importFrom stats coef vcov logLik formula
+#' @export
+coef.mostm <- function(object, ...) {
+  validate_mostm(object)
+  stats::coef(object$fit, ...)
+}
+
+#' @rdname mostm-methods
+#' @export
+vcov.mostm <- function(object, type = c("robust", "model"), ...) {
+  validate_mostm(object)
+  type <- match.arg(type)
+  if (identical(object$engine, "blrm")) {
+    mostr_abort(
+      "`vcov()` is not available for `engine = \"blrm\"` fits: Bayesian ",
+      "models represent uncertainty with posterior draws rather than a ",
+      "frequentist covariance matrix."
+    )
+  }
+  out <- if (identical(type, "robust")) {
+    object$vcov$robust
+  } else {
+    object$vcov$model
+  }
+  if (is.null(out)) {
+    mostr_abort(
+      "This `mostm` object does not store a ",
+      type,
+      " variance-covariance matrix."
+    )
+  }
+  out
+}
+
+#' @rdname mostm-methods
+#' @export
+logLik.mostm <- function(object, ...) {
+  validate_mostm(object)
+  if (identical(object$engine, "blrm")) {
+    mostr_abort(
+      "`logLik()` is not available for `engine = \"blrm\"` fits."
+    )
+  }
+  stats::logLik(object$fit, ...)
+}
+
+#' @rdname mostm-methods
+#' @export
+formula.mostm <- function(x, ...) {
+  validate_mostm(x)
+  stats::formula(x$fit, ...)
+}
+
+mostm_engine_label <- function(engine) {
+  switch(
+    engine,
+    orm = "orm (rms::orm)",
+    vglm = "vglm (VGAM::vglm)",
+    blrm = "blrm (rmsb::blrm)",
+    engine
+  )
+}
+
+mostm_cluster_count <- function(object) {
+  if (!is.null(object$vcov$info$n_clusters)) {
+    return(object$vcov$info$n_clusters)
+  }
+  fit_data <- object$data$fit
+  id_var <- object$settings$id_var
+  if (
+    is.data.frame(fit_data) &&
+      !is.null(id_var) &&
+      id_var %in% names(fit_data)
+  ) {
+    return(length(unique(fit_data[[id_var]])))
+  }
+  NA_integer_
+}
+
+mostm_obs_count <- function(object) {
+  if (!is.null(object$vcov$info$n)) {
+    return(object$vcov$info$n)
+  }
+  if (is.data.frame(object$data$fit)) {
+    return(nrow(object$data$fit))
+  }
+  NA_integer_
+}
+
+#' @rdname mostm-methods
+#' @export
+print.mostm <- function(x, ...) {
+  validate_mostm(x)
+  cat("Markov ordinal state transition model (mostm)\n")
+  if (!is.null(x$call)) {
+    cat("Call:\n")
+    print(x$call)
+    cat("\n")
+  }
+
+  cat("Engine: ", mostm_engine_label(x$engine), "\n", sep = "")
+  order_label <- if (identical(x$settings$order, 2L)) {
+    "2 (second-order)"
+  } else {
+    "1 (first-order)"
+  }
+  cat("Order:  ", order_label, "\n", sep = "")
+  if (!is.null(x$settings$y_levels)) {
+    cat(
+      "States: ",
+      paste(as_state_labels(x$settings$y_levels), collapse = ", "),
+      "\n",
+      sep = ""
+    )
+  }
+  absorb_label <- if (length(x$settings$absorb)) {
+    paste(as_state_labels(x$settings$absorb), collapse = ", ")
+  } else {
+    "none"
+  }
+  cat("Absorbing: ", absorb_label, "\n", sep = "")
+
+  n_obs <- mostm_obs_count(x)
+  n_clusters <- mostm_cluster_count(x)
+  if (!is.na(n_obs)) {
+    cluster_text <- if (!is.na(n_clusters)) {
+      paste0(" (", n_clusters, " clusters by `", x$settings$id_var, "`)")
+    } else {
+      ""
+    }
+    cat("Observations: ", n_obs, cluster_text, "\n", sep = "")
+  }
+  if (identical(x$engine, "blrm") && is.matrix(x$fit$draws)) {
+    cat("Posterior draws: ", nrow(x$fit$draws), "\n", sep = "")
+  } else if (!is.null(x$vcov$info)) {
+    cat(
+      "Variance: cluster-robust (",
+      x$vcov$info$type,
+      if (isTRUE(x$vcov$info$cadjust)) ", cadjust = TRUE" else ", cadjust = FALSE",
+      ")\n",
+      sep = ""
+    )
+  }
+
+  coefs <- tryCatch(stats::coef(x), error = function(e) NULL)
+  if (is.numeric(coefs) && length(coefs) > 0L) {
+    cat("\nCoefficients:\n")
+    if (!is.null(x$vcov$robust)) {
+      se <- sqrt(pmax(diag(x$vcov$robust), 0))
+      coef_display <- rbind(Estimate = coefs, `Robust SE` = se)
+      print(coef_display, digits = 4)
+    } else {
+      print(coefs, digits = 4)
+    }
+  }
+
+  cat(
+    "\n(Use summary() for a full table, vcov() for covariance, or $fit for ",
+    "the underlying engine object.)\n",
+    sep = ""
+  )
+  invisible(x)
+}
+
+#' @rdname mostm-methods
+#' @export
+summary.mostm <- function(object, ...) {
+  validate_mostm(object)
+  coefs <- tryCatch(stats::coef(object), error = function(e) NULL)
+
+  coef_table <- NULL
+  if (identical(object$engine, "blrm")) {
+    draws <- object$fit$draws
+    if (is.matrix(draws) && ncol(draws) > 0L) {
+      coef_table <- cbind(
+        Mean = colMeans(draws),
+        Median = apply(draws, 2L, stats::median),
+        SD = apply(draws, 2L, stats::sd),
+        `2.5%` = apply(draws, 2L, stats::quantile, probs = 0.025, names = FALSE),
+        `97.5%` = apply(draws, 2L, stats::quantile, probs = 0.975, names = FALSE)
+      )
+    } else if (is.numeric(coefs) && length(coefs) > 0L) {
+      coef_table <- cbind(Estimate = coefs)
+    }
+  } else if (is.numeric(coefs) && length(coefs) > 0L) {
+    if (!is.null(object$vcov$robust)) {
+      se <- sqrt(pmax(diag(object$vcov$robust), 0))
+      z <- coefs / se
+      pvals <- 2 * stats::pnorm(-abs(z))
+      coef_table <- cbind(
+        Estimate = coefs,
+        `Std. Error` = se,
+        `z value` = z,
+        `Pr(>|z|)` = pvals
+      )
+    } else {
+      coef_table <- cbind(Estimate = coefs)
+    }
+  }
+
+  vcov_summary <- if (!is.null(object$vcov$info)) {
+    list(
+      type = object$vcov$info$type,
+      cadjust = object$vcov$info$cadjust,
+      adjustment_factor = object$vcov$info$adjustment_factor,
+      bread_type = object$vcov$info$bread_type
+    )
+  } else {
+    NULL
+  }
+
+  ll <- if (!identical(object$engine, "blrm")) {
+    tryCatch(stats::logLik(object), error = function(e) NULL)
+  } else {
+    NULL
+  }
+
+  structure(
+    list(
+      call = object$call,
+      engine = object$engine,
+      settings = object$settings,
+      n = mostm_obs_count(object),
+      n_clusters = mostm_cluster_count(object),
+      vcov_info = vcov_summary,
+      coefficients = coef_table,
+      logLik = ll,
+      n_draws = if (identical(object$engine, "blrm") && is.matrix(object$fit$draws)) {
+        nrow(object$fit$draws)
+      } else {
+        NULL
+      }
+    ),
+    class = "summary.mostm"
+  )
+}
+
+#' @rdname mostm-methods
+#' @export
+print.summary.mostm <- function(
+  x,
+  digits = max(3L, getOption("digits") - 3L),
+  ...
+) {
+  cat("Markov ordinal state transition model (mostm)\n")
+  if (!is.null(x$call)) {
+    cat("Call:\n")
+    print(x$call)
+    cat("\n")
+  }
+
+  cat("Engine: ", mostm_engine_label(x$engine), "\n", sep = "")
+  order_label <- if (identical(x$settings$order, 2L)) {
+    "2 (second-order)"
+  } else {
+    "1 (first-order)"
+  }
+  cat("Order:  ", order_label, "\n", sep = "")
+  if (!is.null(x$settings$y_levels)) {
+    cat(
+      "States: ",
+      paste(as_state_labels(x$settings$y_levels), collapse = ", "),
+      "\n",
+      sep = ""
+    )
+  }
+  absorb_label <- if (length(x$settings$absorb)) {
+    paste(as_state_labels(x$settings$absorb), collapse = ", ")
+  } else {
+    "none"
+  }
+  cat("Absorbing: ", absorb_label, "\n", sep = "")
+  if (!is.na(x$n)) {
+    cluster_text <- if (!is.na(x$n_clusters)) {
+      paste0(" (", x$n_clusters, " clusters by `", x$settings$id_var, "`)")
+    } else {
+      ""
+    }
+    cat("Observations: ", x$n, cluster_text, "\n", sep = "")
+  }
+  if (!is.null(x$n_draws)) {
+    cat("Posterior draws: ", x$n_draws, "\n", sep = "")
+  }
+  if (!is.null(x$vcov_info)) {
+    cat(
+      "Variance: cluster-robust (HC type = ",
+      x$vcov_info$type,
+      ", cadjust = ",
+      x$vcov_info$cadjust,
+      if (!is.null(x$vcov_info$bread_type)) {
+        paste0(", bread = ", x$vcov_info$bread_type)
+      } else {
+        ""
+      },
+      ")\n",
+      sep = ""
+    )
+  }
+  if (!is.null(x$logLik)) {
+    cat("Log-likelihood: ", format(as.numeric(x$logLik), digits = digits + 2L), "\n", sep = "")
+  }
+
+  if (!is.null(x$coefficients)) {
+    cat("\n")
+    if (identical(x$engine, "blrm")) {
+      cat("Posterior coefficient summary:\n")
+      print(x$coefficients, digits = digits)
+    } else if ("Pr(>|z|)" %in% colnames(x$coefficients)) {
+      cat("Coefficients (cluster-robust SE):\n")
+      stats::printCoefmat(
+        x$coefficients,
+        digits = digits,
+        P.values = TRUE,
+        has.Pvalue = TRUE
+      )
+    } else {
+      cat("Coefficients:\n")
+      print(x$coefficients, digits = digits)
+    }
+  }
+
+  invisible(x)
 }
 
 # Patients with no row left in the fit are silently absent from every result
@@ -1156,13 +1636,4 @@ formula_rhs_calls <- function(formula, functions) {
     return(list())
   }
   find_calls(rhs)
-}
-
-markov_set_model_call <- function(model, call) {
-  if (isS4(model)) {
-    methods::slot(model, "call") <- call
-  } else {
-    model$call <- call
-  }
-  model
 }

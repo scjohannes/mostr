@@ -1,7 +1,7 @@
 # Internal fitted-model plotting helpers.
 
 markov_supported_model <- function(object) {
-  inherits(object, c("orm", "blrm", "vglm", "robcov_vglm"))
+  inherits(object, c("mostm", "orm", "blrm", "vglm", "robcov_vglm"))
 }
 
 # The settings of one diagnostic plot call. For a fitted model, the call's

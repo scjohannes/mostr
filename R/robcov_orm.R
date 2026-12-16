@@ -143,6 +143,9 @@ markov_correlation_positive_definite <- function(x) {
 }
 
 validate_orm_case_weights <- function(model, n) {
+  if (inherits(model, "mostm_orm")) {
+    model <- model$fit
+  }
   weights <- model$weights
   if (is.null(weights) || length(weights) == 0L) {
     return(rep(1, n))
@@ -239,6 +242,9 @@ orm_penalty_gradient <- function(fit, coefficients) {
 }
 
 orm_model_bread <- function(fit) {
+  if (inherits(fit, "mostm_orm")) {
+    fit <- fit$fit
+  }
   coefficients <- stats::coef(fit)
   penalized <- orm_fit_is_penalized(fit)
   requested_penalty_variance <- fit$call$var.penalty
@@ -323,10 +329,22 @@ orm_model_bread <- function(fit) {
 }
 
 orm_robust_metadata <- function(model) {
+  if (inherits(model, "mostm_orm")) {
+    return(model$vcov$info)
+  }
   attr(model, "markov_robust_covariance", exact = TRUE)
 }
 
 orm_stored_covariance_valid <- function(model, cluster = NULL) {
+  if (inherits(model, "mostm_orm")) {
+    if (is.null(model$vcov$robust) || is.null(model$vcov$info)) {
+      return(FALSE)
+    }
+    if (!is.null(cluster) && !identical(cluster, model$vcov$info$cluster)) {
+      return(FALSE)
+    }
+    return(TRUE)
+  }
   metadata <- orm_robust_metadata(model)
   if (
     !inherits(model, "orm") ||
@@ -344,12 +362,15 @@ orm_stored_covariance_valid <- function(model, cluster = NULL) {
   TRUE
 }
 
-robcov_orm <- function(
+robcov_orm_components <- function(
   fit,
   cluster = NULL,
   type = c("HC0", "HC1"),
   cadjust = NULL
 ) {
+  if (inherits(fit, "mostm_orm")) {
+    fit <- fit$fit
+  }
   coefficients <- validate_robcov_orm_fit(fit)
   type <- match.arg(type)
   n <- nrow(fit$x)
@@ -437,6 +458,27 @@ robcov_orm <- function(
   }
 
   bread_result <- orm_model_bread(fit)
+  model_vcov <- if (identical(bread_result$source, "var.from.info.matrix")) {
+    raw_model_vcov <- tryCatch(
+      stats::vcov(fit, intercepts = "all"),
+      error = function(e) NULL
+    )
+    if (!is.null(raw_model_vcov)) {
+      delta_normalize_orm_backend_matrix(
+        raw_model_vcov,
+        fit,
+        names(coefficients)
+      )
+    } else {
+      bread_result$bread
+    }
+  } else {
+    bread_result$bread
+  }
+
+  influence_beta_obs <- scores %*% bread_result$bread
+  dimnames(influence_beta_obs) <- list(rownames(scores), names(coefficients))
+
   assembled <- markov_assemble_sandwich(
     sandwich_scores = sandwich_scores,
     bread = bread_result$bread,
@@ -452,33 +494,72 @@ robcov_orm <- function(
     names(coefficients)
   )
 
-  result <- fit
-  result$orig.var <- bread_result$bread
-  result$var <- assembled$covariance
-  result$clusterInfo <- list(
-    name = if (is.null(cluster)) NULL else "cluster",
-    n = n_clusters %||% n_represented
-  )
-  attr(result, "markov_robust_covariance") <- list(
-    implementation = "mostr::robcov_orm",
-    backend = "orm",
+  list(
+    fit = fit,
+    coefficients = coefficients,
+    covariance = assembled$covariance,
+    model_vcov = model_vcov,
+    bread = bread_result$bread,
+    bread_source = bread_result$source,
+    scores = scores,
+    influence_beta_obs = influence_beta_obs,
+    meat = assembled$meat,
     cluster = cluster,
     type = type,
     cadjust = cadjust,
     adjustment_factor = assembled$adjustment_factor,
     n_rows = n,
-    n_represented_rows = n_represented,
+    n_represented = n_represented,
     n_parameters = p,
     n_clusters = n_clusters,
-    bread_convention = bread_result$source,
     weighted = weighted,
-    penalty_gradient_removed = !is.null(penalty_gradient),
-    covariance_identity = assembled$covariance
+    penalty_gradient_removed = !is.null(penalty_gradient)
+  )
+}
+
+robcov_orm <- function(
+  fit,
+  cluster = NULL,
+  type = c("HC0", "HC1"),
+  cadjust = NULL
+) {
+  comp <- robcov_orm_components(
+    fit,
+    cluster = cluster,
+    type = type,
+    cadjust = cadjust
+  )
+
+  result <- comp$fit
+  result$orig.var <- comp$bread
+  result$var <- comp$covariance
+  result$clusterInfo <- list(
+    name = if (is.null(comp$cluster)) NULL else "cluster",
+    n = comp$n_clusters %||% comp$n_represented
+  )
+  attr(result, "markov_robust_covariance") <- list(
+    implementation = "mostr::robcov_orm",
+    backend = "orm",
+    cluster = comp$cluster,
+    type = comp$type,
+    cadjust = comp$cadjust,
+    adjustment_factor = comp$adjustment_factor,
+    n_rows = comp$n_rows,
+    n_represented_rows = comp$n_represented,
+    n_parameters = comp$n_parameters,
+    n_clusters = comp$n_clusters,
+    bread_convention = comp$bread_source,
+    weighted = comp$weighted,
+    penalty_gradient_removed = comp$penalty_gradient_removed,
+    covariance_identity = comp$covariance
   )
   result
 }
 
 compute_scores_orm <- function(model) {
+  if (inherits(model, "mostm_orm")) {
+    model <- model$fit
+  }
   if (!inherits(model, "orm")) {
     mostr_abort("'model' must be an orm object.")
   }
