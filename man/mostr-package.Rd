@@ -191,12 +191,12 @@ Useful links:
 
 }
 \author{
-\strong{Maintainer}: Johannes Schwenke \email{johannes.schwenke@gmail.com} [copyright holder]
+\strong{Maintainer}: Johannes Schwenke \email{johannes.schwenke@gmail.com} (\href{https://orcid.org/0009-0006-9795-6181}{ORCID}) [copyright holder]
 
 Authors:
 \itemize{
-  \item Johannes Schwenke \email{johannes.schwenke@gmail.com} [copyright holder]
-  \item Felix Herkner \email{felix.herkner@meduniwien.ac.at} [copyright holder]
+  \item Johannes Schwenke \email{johannes.schwenke@gmail.com} (\href{https://orcid.org/0009-0006-9795-6181}{ORCID}) [copyright holder]
+  \item Felix Herkner \email{felix.herkner@meduniwien.ac.at} (\href{https://orcid.org/0009-0008-6904-7452}{ORCID}) [copyright holder]
 }
 
 }

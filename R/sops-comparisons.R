@@ -197,7 +197,7 @@ avg_comparisons <- function(
   return_draws = FALSE,
   ...
 ) {
-  stop_removed_fit_arguments(...)
+  check_unused_dots(...)
   stop_include_re_without_blrm(model, include_re)
   extra_args <- list(...)
   estimand <- match.arg(estimand)

@@ -1,6 +1,6 @@
 # SOP inference dispatcher and simulation engine.
 
-#' Inference for State Occupation Probabilities and Time Summaries
+#' Inference for State Occupancy Probabilities and Time Summaries
 #'
 #' Adds confidence intervals to SOP, average-time, and comparison objects using
 #' analytical delta, simulation-based, or bootstrap methods. The default is
@@ -428,12 +428,6 @@ inferences <- function(
   return_draws = TRUE,
   use_coefstart = FALSE
 ) {
-  if (identical(method, "score_bootstrap")) {
-    mostr_abort(
-      "The score bootstrap (`method = \"score_bootstrap\"`) was removed from ",
-      "mostr. Use `method = \"mvn\"`, `\"delta\"`, `\"bootstrap\"`, or `\"fwb\"`."
-    )
-  }
   method <- match.arg(method, choices = inferences_public_methods())
   check_use_coefstart(use_coefstart, attr(x, "model"), method)
   inferences_internal(
@@ -743,14 +737,16 @@ inferences_impl <- function(
     )
   }
 
-  result <- normalize_inference_result(
-    result,
-    method = method,
-    n_draws = n_draws,
-    conf_level = conf_level,
-    conf_type = conf_type,
-    return_draws = return_draws
-  )
+  primary_class <- class(result)[1]
+  attr(result, "method") <- method
+  attr(result, "n_draws") <- n_draws
+  attr(result, "conf_level") <- conf_level
+  attr(result, "conf_type") <- conf_type
+  if (!isTRUE(return_draws)) {
+    attr(result, "draws") <- NULL
+  }
+  result <- order_estimate_columns(result)
+  class(result) <- c(primary_class, "data.frame")
   drop_unused_comparison_uncertainty(
     add_null_test(result, null, warn = null_requested)
   )
@@ -782,27 +778,6 @@ resolve_inference_null <- function(null, x) {
     mostr_abort("Ratio comparisons cannot be tested against `null = 0`.")
   }
   null
-}
-
-normalize_inference_result <- function(
-  x,
-  method,
-  n_draws,
-  conf_level,
-  conf_type,
-  return_draws
-) {
-  primary_class <- class(x)[1]
-  attr(x, "method") <- method
-  attr(x, "n_draws") <- n_draws
-  attr(x, "conf_level") <- conf_level
-  attr(x, "conf_type") <- conf_type
-  if (!isTRUE(return_draws)) {
-    attr(x, "draws") <- NULL
-  }
-  x <- order_estimate_columns(x)
-  class(x) <- c(primary_class, "data.frame")
-  x
 }
 
 # =============================================================================

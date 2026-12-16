@@ -4,42 +4,42 @@
       sops(first, times = 1:4, p2_var = "ypprev")
     Condition
       Error in `sops()`:
-      ! `p2_var` is not an argument of this function: the fitted model records the `p2_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: p2_var
     Code
       avg_sops(first, times = 1:4, p_var = "yprev")
     Condition
       Error in `avg_sops()`:
-      ! `p_var` is not an argument of this function: the fitted model records the `p_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: p_var
     Code
       state_time(first, times = 1:4, time_var = "time")
     Condition
       Error in `state_time()`:
-      ! `time_var` is not an argument of this function: the fitted model records the `time_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: time_var
     Code
       comparisons(first, variables = "tx", times = 1:4, id_var = "id")
     Condition
       Error in `comparisons()`:
-      ! `id_var` is not an argument of this function: the fitted model records the `id_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: id_var
     Code
       avg_comparisons(first, variables = "tx", times = 1:4, y_levels = 1:4)
     Condition
       Error in `avg_comparisons()`:
-      ! `y_levels` is not an argument of this function: the fitted model records its states in fitted order. Leave it out.
+      ! Unused arguments: y_levels
     Code
       sops(first, times = 1:4, absorb = 4)
     Condition
       Error in `sops()`:
-      ! `absorb` is not an argument of this function: the fitted model records the absorbing states given to `mostm()`. Leave it out; to change them, give them to `mostm(absorb = )` and refit.
+      ! Unused arguments: absorb
     Code
       avg_sops(first, times = 1:4, gap_var = "gap")
     Condition
       Error in `avg_sops()`:
-      ! `gap_var` is not an argument of this function: the fitted model records the `gap_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: gap_var
     Code
       avg_state_time(first, times = 1:4, time_covariates = data.frame(time = 1:4))
     Condition
       Error in `avg_state_time()`:
-      ! `time_covariates` was removed. Write time terms inline in the model formula given to `mostm()`, for example `rcs(time, 4)`, `log(time)` or `pol(time, 2)`; the prediction functions evaluate them at each requested time.
+      ! Unused arguments: time_covariates
 
 # diagnostic plots refuse a setting that contradicts the fit
 

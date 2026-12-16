@@ -502,16 +502,6 @@ mostm <- function(
     )
   }
   validate_mostm_previous_state_vars(p_var, p2_var, data)
-  # The default is checked like a supplied name: the fit records it, and
-  # `absorb` is checked against this column.
-  if (!p_var %in% names(data)) {
-    mostr_abort(
-      "The column `p_var = \"",
-      p_var,
-      "\"` is not in `data`. Set `p_var` to the column that holds each ",
-      "patient's previous state (the default is \"yprev\")."
-    )
-  }
   # Bootstrap refits use only the coefficients, so they skip the duplicate
   # check, the starting rows, and the patient-clustered covariance.
   coefficients_only <- markov_refit_coefficients_only()
@@ -939,7 +929,11 @@ mostm_check_inline_factors <- function(
   time_var,
   where = "the formula"
 ) {
-  calls <- formula_inline_factor_calls(formula)
+  # Search RHS only (the response, often `ordered(y)`, is not searched).
+  calls <- formula_rhs_calls(
+    formula,
+    c("factor", "as.factor", "ordered", "as.ordered")
+  )
   if (!length(calls)) {
     return(invisible(NULL))
   }
@@ -1192,14 +1186,6 @@ mostm_check_strata <- function(formula, engine) {
     "odds), ",
     ppo_engines
   )
-}
-
-# Calls on the right-hand side of `formula` that convert a variable to a
-# factor, such as `factor(time)` or `base::as.ordered(tx)`, wherever they
-# appear, including inside interactions and other calls. The response, often
-# `ordered(y)`, is not searched.
-formula_inline_factor_calls <- function(formula) {
-  formula_rhs_calls(formula, c("factor", "as.factor", "ordered", "as.ordered"))
 }
 
 # Calls to `functions`, with or without a package prefix, on the right-hand side

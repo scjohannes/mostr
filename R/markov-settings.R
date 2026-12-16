@@ -249,65 +249,19 @@ stop_no_fitted_states <- function() {
   )
 }
 
-# The arguments that the prediction functions (`sops()`, `avg_sops()`,
-# `state_time()`, `avg_state_time()`, `comparisons()`, `avg_comparisons()`,
-# `soprob_markov()`) no longer have, because the fit records them, and
-# `time_covariates`, which was removed.
-markov_removed_fit_arguments <- function() {
-  c(
-    "id_var",
-    "time_var",
-    "p_var",
-    "p2_var",
-    "y_levels",
-    "absorb",
-    "gap_var",
-    "time_covariates"
-  )
-}
-
-# Refuses a removed argument passed to a prediction function. Their `...`
-# would otherwise take it without effect: a call that passes `p2_var` for a
-# model fitted without it would silently predict with the first-order
-# recursion, and one that passes `absorb` would let patients leave a state
-# that the fit does not record as absorbing.
-stop_removed_fit_arguments <- function(...) {
-  supplied <- intersect(...names(), markov_removed_fit_arguments())
-  if (!length(supplied)) {
+# Refuses any unexpected arguments passed through `...` to public prediction
+# functions so misspelled or unsupported arguments fail explicitly rather than
+# being ignored or triggering an unintended fallback.
+check_unused_dots <- function(...) {
+  if (...length() == 0L) {
     return(invisible(NULL))
   }
-  arg <- supplied[[1L]]
-  if (identical(arg, "time_covariates")) {
-    mostr_abort(
-      "`time_covariates` was removed. Write time terms inline in the model ",
-      "formula given to `mostm()`, for example `rcs(time, 4)`, `log(time)` ",
-      "or `pol(time, 2)`; the prediction functions evaluate them at each ",
-      "requested time."
-    )
+  dot_names <- ...names()
+  named <- if (is.null(dot_names)) character() else dot_names[nzchar(dot_names)]
+  if (length(named) > 0L) {
+    mostr_abort("Unused arguments: ", paste(named, collapse = ", "))
   }
-  what <- switch(
-    arg,
-    y_levels = "the fitted model records its states in fitted order",
-    absorb = "the fitted model records the absorbing states given to `mostm()`",
-    paste0("the fitted model records the `", arg, "` given to `mostm()`")
-  )
-  advice <- switch(
-    arg,
-    y_levels = "Leave it out.",
-    absorb = paste0(
-      "Leave it out; to change them, give them to `mostm(absorb = )` and ",
-      "refit."
-    ),
-    "Leave it out; to use another column, give it to `mostm()` and refit."
-  )
-  mostr_abort(
-    "`",
-    arg,
-    "` is not an argument of this function: ",
-    what,
-    ". ",
-    advice
-  )
+  mostr_abort("Unused arguments supplied via `...`.")
 }
 
 # The previous-state columns that `mostm()` records: names of columns of
@@ -333,6 +287,16 @@ validate_mostm_previous_state_vars <- function(p_var, p2_var, data) {
       "differs from the previous-state column `p_var = \"",
       p_var,
       "\"`."
+    )
+  }
+  # The default is checked like a supplied name: the fit records it, and
+  # `absorb` is checked against this column.
+  if (!p_var %in% names(data)) {
+    mostr_abort(
+      "The column `p_var = \"",
+      p_var,
+      "\"` is not in `data`. Set `p_var` to the column that holds each ",
+      "patient's previous state (the default is \"yprev\")."
     )
   }
   if (!is.null(p2_var) && !p2_var %in% names(data)) {
@@ -433,42 +397,39 @@ validate_mostm_absorb <- function(
   previous_states <- unique(as_state_labels(previous[!is.na(previous)]))
   outcome_only <- setdiff(outcome_states, c(previous_states, absorb_labels))
   if (length(outcome_only)) {
-    warn_outcome_only_states(outcome_only, p_var, absorb_labels)
+    # A state that occurs as an outcome but never as a previous state is often
+    # absorbing, such as death. If it is not named in `absorb`, a numeric
+    # previous state (for example `rcs(yprev, 4)`) extrapolates transitions out
+    # of it: in a simulated trial measured on 2026-11-12, dead patients moved
+    # back to state 7, and the day-14 probability of death was 0.012 instead of
+    # 0.057.
+    several <- length(outcome_only) > 1L
+    quoted <- paste0("\"", outcome_only, "\"")
+    suggestion <- deparse1(c(absorb_labels, outcome_only))
+    warning(warningCondition(
+      paste0(
+        if (several) "The states " else "The state ",
+        format_sop_visit_list(quoted),
+        if (several) " occur" else " occurs",
+        " as an outcome but never as the previous state (`",
+        p_var,
+        "`). ",
+        if (several) "They" else "It",
+        " may be absorbing, such as death; if so, name ",
+        if (several) "them" else "it",
+        " in `absorb`, for example `mostm(..., absorb = ",
+        suggestion,
+        ")`. Otherwise the model may predict transitions out of ",
+        if (several) "them" else "it",
+        ", so that patients who reach ",
+        if (several) "one" else "it",
+        " leave again."
+      ),
+      class = "mostr_warning_outcome_only_states",
+      call = NULL
+    ))
   }
   absorb
-}
-
-# A state that occurs as an outcome but never as a previous state is often
-# absorbing, such as death. If it is not named in `absorb`, a numeric previous
-# state (for example `rcs(yprev, 4)`) extrapolates transitions out of it: in a
-# simulated trial measured on 2026-11-12, dead patients moved back to state 7,
-# and the day-14 probability of death was 0.012 instead of 0.057.
-warn_outcome_only_states <- function(states, p_var, absorb_labels) {
-  several <- length(states) > 1L
-  quoted <- paste0("\"", states, "\"")
-  suggestion <- deparse1(c(absorb_labels, states))
-  warning(warningCondition(
-    paste0(
-      if (several) "The states " else "The state ",
-      format_sop_visit_list(quoted),
-      if (several) " occur" else " occurs",
-      " as an outcome but never as the previous state (`",
-      p_var,
-      "`). ",
-      if (several) "They" else "It",
-      " may be absorbing, such as death; if so, name ",
-      if (several) "them" else "it",
-      " in `absorb`, for example `mostm(..., absorb = ",
-      suggestion,
-      ")`. Otherwise the model may predict transitions out of ",
-      if (several) "them" else "it",
-      ", so that patients who reach ",
-      if (several) "one" else "it",
-      " leave again."
-    ),
-    class = "mostr_warning_outcome_only_states",
-    call = NULL
-  ))
 }
 
 # State labels sorted as numbers when they all are numbers, otherwise as text.

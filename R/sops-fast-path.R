@@ -42,7 +42,7 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
     mostr_abort("markov_msm_build() supports only vglm and orm models.")
   }
   Gamma <- get_effective_coefs(model)
-  validate_sop_threshold_count(Gamma, settings$y_levels)
+  validate_sop_state_count(nrow(Gamma), settings$y_levels)
   time_res <- resolve_sop_times(
     model,
     newdata,

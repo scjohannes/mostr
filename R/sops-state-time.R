@@ -136,7 +136,7 @@ state_time <- function(
   return_draws = FALSE,
   ...
 ) {
-  stop_removed_fit_arguments(...)
+  check_unused_dots(...)
   stop_include_re_without_blrm(model, include_re)
   validate_state_time_arguments(
     times,

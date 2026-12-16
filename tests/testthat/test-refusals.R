@@ -636,9 +636,9 @@ prediction_refusals <- list(
     "`y_levels` must be the fitted model's states in fitted order"
   ),
   refusal(
-    "P11", "the removed `time_covariates`",
+    "P11", "an unused argument (`time_covariates`) passed via `...`",
     function() refusal_call(sops, time_covariates = data.frame(time = 1:4)),
-    "`time_covariates` was removed"
+    "Unused arguments: time_covariates"
   ),
   refusal(
     "P13", "a blrm partial proportional-odds fit without constrained cut-points",
@@ -879,7 +879,7 @@ prediction_refusals <- list(
   refusal(
     "P56", "a column name that the fit records, given to a prediction function",
     function() refusal_call(sops, p2_var = "ypprev"),
-    "`p2_var` is not an argument of this function"
+    "Unused arguments: p2_var"
   ),
   refusal(
     "P54", "a linear-predictor plot faceted by an absorbing previous state",
@@ -1159,9 +1159,9 @@ inference_refusals <- list(
     "Ratio comparisons cannot be tested against `null = 0`."
   ),
   refusal(
-    "I15", "the removed score bootstrap through inferences()",
+    "I15", "an unsupported method through inferences()",
     function() inferences(refusal_average(), method = "score_bootstrap"),
-    "The score bootstrap (`method = \"score_bootstrap\"`) was removed from mostr."
+    "should be one of"
   ),
   refusal(
     "I16", "an object that is not a mostr result",

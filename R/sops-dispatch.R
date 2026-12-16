@@ -59,7 +59,7 @@ soprob_markov <- function(
   seed = NULL,
   ...
 ) {
-  stop_removed_fit_arguments(...)
+  check_unused_dots(...)
   stop_include_re_without_blrm(model, include_re)
   settings <- resolve_markov_settings(model)
   if (is.null(settings$y_levels)) {

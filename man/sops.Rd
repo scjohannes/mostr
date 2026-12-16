@@ -2,7 +2,7 @@
 % Please edit documentation in R/sops-api.R
 \name{sops}
 \alias{sops}
-\title{Calculate Individual State Occupation Probabilities}
+\title{Calculate Individual State Occupancy Probabilities}
 \usage{
 sops(
   model,
@@ -20,15 +20,18 @@ sops(
 )
 }
 \arguments{
-\item{model}{A fitted model object (e.g., \code{vglm}, \code{orm}, or \code{blrm}). For
-\code{vglm} models, the family must be cumulative-logit with \code{reverse = TRUE}.
-For \code{orm} models, the family must be logistic.}
+\item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
+\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
+family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
+are the defaults).}
 
 \item{newdata}{Optional. A data frame of prediction profiles. When supplied,
-every row supplies a separate starting state and set of covariates. The
-internal \code{rowid} column is regenerated. If \code{NULL}, uses the data stored by
-\code{\link[=mostm]{mostm()}} and requires exactly one complete designated starting profile
-per fitted patient. Every column the model uses needs a value in every
+every row supplies a separate starting state and set of covariates.
+If \code{NULL}, uses the data stored by \code{\link[=mostm]{mostm()}} and requires exactly one
+complete designated starting profile per fitted patient.
+Every column the model uses needs a value in every
 row, except the time and \code{gap_var} columns, which are set at each visit,
 and columns that \code{variables} sets; other columns may have missing values.
 The previous-state column holds states of the fitted model, as a factor
@@ -59,8 +62,7 @@ column must have no missing values among the averaged profiles; drop or
 impute those patients first.}
 
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
-the estimated random effects in posterior predictions. Only \code{blrm} fits
-have random effects, so \code{TRUE} gives an error for other fits. \code{newdata}
+the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with
@@ -102,11 +104,10 @@ Plus all profile columns, with the \code{variables} columns holding the value
 used for the row.
 }
 \description{
-Computes state occupation probabilities (SOPs) for each prediction profile,
+Computes state occupancy probabilities (SOPs) for each prediction profile,
 by default each fitted patient's starting state and covariates. With
-\code{variables}, each profile is predicted once for every requested value, as
-in marginaleffects' \code{predictions()}. \code{\link[=avg_sops]{avg_sops()}} averages these SOPs over
-the profiles.
+\code{variables}, each profile is predicted once for every requested value.
+\code{\link[=avg_sops]{avg_sops()}} averages these SOPs over the profiles.
 }
 \details{
 For supported frequentist models, pass the result to
@@ -129,7 +130,7 @@ somewhere; later rows are not substituted for a missing starting profile.
 
 For \code{rmsb::blrm()} models, SOPs are computed on sampled posterior draws and
 then summarized. The point estimate is the requested posterior summary of the
-SOP draws, not a plug-in calculation from summarized model parameters.
+SOP draws.
 State-wise medians and interval bounds are not constrained to sum to one
 across states; use \code{posterior_summary = "mean"} when the displayed estimates
 themselves need to preserve total probability. Draw-level probabilities
@@ -137,11 +138,14 @@ stored with \code{return_draws = TRUE} remain normalized within each draw.
 
 \strong{Model Requirements:}
 
-For \code{vglm} models, only the cumulative-logit family with \code{reverse = TRUE} is
-supported. For \code{orm} models, only the logistic family is supported. This is
-because the package's Markov simulation logic expects
-higher-numbered states to represent worse outcomes, and uses reverse cumulative
-probabilities to model the probability of being in state k or worse.
+Pass a fit created with \code{\link[=mostm]{mostm()}}, which stores the patient data, state
+ordering, and column settings that \code{sops()} requires; models fitted directly
+with \code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. By
+default, \code{\link[=mostm]{mostm()}} fits a cumulative-logit model with reverse cumulative
+coding (\code{reverse = TRUE} for \code{"vglm"}, \code{family = "logistic"} for \code{"orm"}),
+which is required because the Markov recursion expects higher-numbered
+states to represent worse outcomes and models the probability of being in
+state \eqn{k} or worse.
 
 \strong{Averages:}
 

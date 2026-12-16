@@ -2,7 +2,7 @@
 % Please edit documentation in R/sops-inference.R
 \name{inferences}
 \alias{inferences}
-\title{Inference for State Occupation Probabilities and Time Summaries}
+\title{Inference for State Occupancy Probabilities and Time Summaries}
 \usage{
 inferences(
   x,
