@@ -9,13 +9,11 @@
 # `mostr_crossed_thresholds` error instead of clipping and rescaling.
 #
 # Rounding alone makes a probability negative by a few multiples of 1e-16.
-# Values down to -`crossed_threshold_tolerance()` are treated as rounding: they
-# are set to zero and the row is rescaled, as before. The same tolerance is used
-# by the analytical (delta-method) recursion in src/sops.cpp, and by the
-# compiled kernels (`kCrossedTolerance`), which must stay equal to it.
-crossed_threshold_tolerance <- function() {
-  mostr_const("crossed_threshold_tolerance")
-}
+# Values down to `-mostr_const("crossed_threshold_tolerance")` are treated as
+# rounding: they are set to zero and the row is rescaled, as before. The same
+# tolerance is used by the analytical (delta-method) recursion in src/sops.cpp,
+# and by the compiled kernels (`kCrossedTolerance`), which must stay equal to
+# it.
 
 # Stop when `probs` holds a probability below the tolerance.
 #

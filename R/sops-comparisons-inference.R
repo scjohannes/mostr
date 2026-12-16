@@ -283,7 +283,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
         time_var = setup$settings$time_var,
         first_followup_time = first_followup_time
       )
-      baseline_data <- ensure_markov_rowid(baseline_data)
+      baseline_data <- assign_markov_rowid(baseline_data)
       newdata_cf <- create_counterfactual_data(
         baseline_data,
         setup$grid,
@@ -297,7 +297,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
         time_var = setup$settings$time_var,
         first_followup_time = first_followup_time
       )
-      baseline_data <- ensure_markov_rowid(baseline_data)
+      baseline_data <- assign_markov_rowid(baseline_data)
       newdata_cf <- create_counterfactual_data(
         baseline_data,
         setup$grid,

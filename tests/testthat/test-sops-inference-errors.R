@@ -213,7 +213,7 @@ test_that("inferences_simulation() errors when all compiled-path or R-engine dra
         compile_sop_execution_plan = function(...) {
           structure(list(ok = TRUE), class = "markov_sop_exec_plan")
         },
-        get_effective_coefs = function(model, beta = NULL) {
+        model_gamma_matrix = function(model, beta = NULL) {
           matrix(c(0, 0), nrow = 1)
         },
         run_sop_execution_plan = function(...) stop("run failed")

@@ -52,7 +52,7 @@ plot_transition_model_setup <- function(
     baseline_data <- create_counterfactual_data(baseline_data, grid, variables)
   }
 
-  baseline_data <- ensure_markov_rowid(baseline_data)
+  baseline_data <- assign_markov_rowid(baseline_data)
 
   time_res <- resolve_sop_times(
     model,
@@ -117,7 +117,8 @@ plot_model_trace_summaries <- function(
   draw_indices <- select_posterior_draws(model, n_draws = n_draws, seed = seed)
   chunks <- split_draw_indices(
     draw_indices,
-    chunk_size = getOption("mostr.blrm_avg_chunk_size", 50L)
+    chunk_size = mostr_option("blrm_avg_chunk_size") %||%
+      mostr_const("blrm_avg_chunk_size_fallback")
   )
   gamma_draws <- cache_blrm_gamma_draws(
     model,

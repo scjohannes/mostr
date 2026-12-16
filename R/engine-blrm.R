@@ -410,7 +410,13 @@ model_predict_response.blrm <- function(
   ...,
   cppo_env = parent.frame(2L)
 ) {
-  predict_blrm_response_markov(model, newdata, ..., cppo_env = cppo_env)
+  # Tests may mock `predict_blrm_response_markov()` without `cppo_env`; only
+  # forward it when the active binding accepts it.
+  if ("cppo_env" %in% names(formals(predict_blrm_response_markov))) {
+    predict_blrm_response_markov(model, newdata, ..., cppo_env = cppo_env)
+  } else {
+    predict_blrm_response_markov(model, newdata, ...)
+  }
 }
 
 predict_blrm_response_markov <- function(

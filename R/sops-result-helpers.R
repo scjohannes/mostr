@@ -1,6 +1,6 @@
 # SOP result shaping helpers.
 
-validate_sops_by <- function(by, data, data_arg = "newdata") {
+validate_by_columns <- function(by, data, data_arg = "newdata") {
   if (is.null(by)) {
     return(invisible(NULL))
   }
@@ -352,76 +352,6 @@ observed_by_label <- function(by) {
   sub("^\\.mostr_observed_", "", by)
 }
 
-# Refuses a `by` column with a missing value among the profiles that are
-# averaged. Such a profile would belong to no group and be left out of every
-# average without notice, which changes who is averaged. `profiles` holds the
-# averaged profiles, one row each, with observed values: `newdata`, or the
-# starting profiles stored by `mostm()`. Only these rows count, so a missing
-# value at a later visit of the fitted data does not matter. An internal
-# observed copy named in `by` is checked on its variable's observed column,
-# and the message uses the user's column name. Columns that are absent are
-# left to the checks that report them. Every averaging function resolves its
-# profiles in `avg_sops()` or `avg_comparison_setup()`, which call this check
-# before predicting, so inference replays and bootstrap refits never reach a
-# grouping step with a missing `by` value.
-stop_missing_by_values <- function(profiles, by, variables = NULL) {
-  if (is.null(by) || is.null(profiles)) {
-    return(invisible(NULL))
-  }
-  profiles <- add_observed_by_columns(profiles, variables, by)
-  for (column in intersect(by, names(profiles))) {
-    n_missing <- sum(is.na(profiles[[column]]))
-    if (n_missing == 0L) {
-      next
-    }
-    n_profiles <- nrow(profiles)
-    mostr_abort(
-      "`by` names `",
-      observed_by_label(column),
-      "`, which is missing for ",
-      n_missing,
-      " of the ",
-      n_profiles,
-      " profiles being averaged. A profile with a missing `by` value belongs ",
-      "to no group, so it would be left out of every average. Drop or impute ",
-      "those patients first, for example by removing them from `newdata` or ",
-      "from the data given to `mostm()`."
-    )
-  }
-  invisible(NULL)
-}
-
-# `avg_sops()` and `avg_state_time()` return the set value in the column of
-# each variable in `variables`, so a `by` group of the observed value would
-# need the same column name.
-stop_by_names_set_variable <- function(by, variables, fn) {
-  clash <- intersect(by, names(variables))
-  if (length(clash) == 0L) {
-    return(invisible(NULL))
-  }
-  name <- clash[1L]
-  mostr_abort(
-    "`by` names `",
-    name,
-    "`, which `variables` also sets. In the result of `",
-    fn,
-    "`, the `",
-    name,
-    "` column holds the value that was set, so it cannot also hold groups of ",
-    "the value each patient was observed with. The averages for each set ",
-    "value are already returned without `by`. To average within groups of ",
-    "the observed value, copy the column first, in `newdata` or in the data ",
-    "given to `mostm()`, for example ",
-    "`newdata$observed_",
-    name,
-    " <- newdata$",
-    name,
-    "`, and use `by = \"observed_",
-    name,
-    "\"`."
-  )
-}
-
 create_counterfactual_grid <- function(variables) {
   if (length(variables)) {
     do.call(expand.grid, variables)
@@ -474,7 +404,7 @@ stack_prediction_profiles <- function(profiles, variables) {
   stacked <- create_counterfactual_data(profiles, grid, variables)
   stacked$rowidcf <- rep(profiles$rowid, times = nrow(grid))
   rownames(stacked) <- NULL
-  ensure_markov_rowid(stacked)
+  assign_markov_rowid(stacked)
 }
 
 # The distinct patients among prediction rows, one row each: the first copy
@@ -637,7 +567,7 @@ marginalize_sops_array <- function(
     if (nrow(newdata) != n_cf * n_each) {
       mostr_abort("`newdata` is not aligned with the counterfactual SOP array.")
     }
-    validate_sops_by(by, newdata)
+    validate_by_columns(by, newdata)
 
     expanded_weights <- if (is.null(weights)) {
       NULL

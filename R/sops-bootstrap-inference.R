@@ -431,7 +431,7 @@ inferences_bootstrap_sops_fwb <- function(
   refit_data <- stored_refit_bootstrap_data(object, model)
   validate_refit_bootstrap_data(refit_data, id_var, settings$time_var)
 
-  prediction_data <- ensure_markov_rowid(prediction_data)
+  prediction_data <- assign_markov_rowid(prediction_data)
   if (!newdata_supplied) {
     # Copies of a profile from `variables` share their patient's weight.
     validate_prediction_weight_ids(

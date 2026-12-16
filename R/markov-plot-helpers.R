@@ -215,17 +215,3 @@ complete_plot_numeric_times <- function(
 
   sort(unique(c(times[below], filled, times[above])))
 }
-
-stop_plot_times_before_first_followup <- function(labels, first_followup) {
-  mostr_abort(
-    "`times` includes ",
-    format_sop_visit_list(labels),
-    ", before the first follow-up visit (",
-    first_followup,
-    ") of the stored starting profiles. These profiles hold each patient's ",
-    "state before that visit, so the plot starts there. Request times from ",
-    first_followup,
-    " on, or supply `newdata` with each patient's state before the first ",
-    "requested time."
-  )
-}

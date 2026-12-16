@@ -136,7 +136,9 @@ markov_correlation_positive_definite <- function(x) {
   # inverting it would lose about 10 of 16 digits. On simulated trial fits the
   # ratio is 2e-4 to 3e-3 (measured Nov 2026), about 1e5 times above the
   # cut-off; only nearly duplicated covariates reach it.
-  tolerance <- max(1, max(abs(eigenvalues))) * length(variances) * 1e-10
+  tolerance <- max(1, max(abs(eigenvalues))) *
+    length(variances) *
+    mostr_const("cor_pd_rel_tol")
   min(eigenvalues) > tolerance
 }
 
@@ -154,27 +156,6 @@ validate_orm_case_weights <- function(model, n) {
     mostr_abort("Fitted orm case weights must be finite and nonnegative.")
   }
   as.numeric(weights)
-}
-
-# Temporary Wave 2A internal alias (swept in Wave 2B).
-orm_case_weights <- validate_orm_case_weights
-
-# Since rms 8.2-0, the "LM" algorithm relaxes its damping slowly (by 1.5 instead
-# of 10 after each accepted step), so it often needs more than orm()'s default
-# 30 iterations: suggest it only together with a larger `maxit`. Measured Nov
-# 2026 on simulated ACTT-2 data: with `maxit = 100` LM converged in every case
-# under rms 8.1-1 and 8.2-1, at most 98 iterations. Small data sets where a
-# state never follows some previous state have no finite estimates, which is
-# why merging rare states is suggested too.
-stop_failed_orm_fit <- function() {
-  mostr_abort(
-    "`rms::orm()` could not fit the model: its fitting algorithm stopped ",
-    "without finding the coefficient estimates. You can try another ",
-    "algorithm with more iterations, `opt_method = \"LM\", maxit = 100`, ",
-    "scale the covariates with `scale = TRUE`, or simplify the model, for ",
-    "example by removing covariates that are nearly collinear or by merging ",
-    "states that are rarely observed."
-  )
 }
 
 validate_robcov_orm_fit <- function(fit) {
@@ -316,7 +297,10 @@ orm_model_bread <- function(fit) {
   # Floating-point rounding error scales with entry magnitude; max(1, ...)
   # avoids dividing by 0 if the matrix were all zeros.
   symmetry_error <- max(abs(bread - t(bread))) / max(1, max(abs(bread)))
-  if (!is.finite(symmetry_error) || symmetry_error > 1e-8) {
+  if (
+    !is.finite(symmetry_error) ||
+      symmetry_error > mostr_const("matrix_symmetry_tol")
+  ) {
     mostr_abort(
       if (sandwich_penalty) {
         "The penalized orm `var.from.info.matrix` is not numerically symmetric."

@@ -41,7 +41,7 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   if (!is_orm && !inherits(model, "vglm")) {
     mostr_abort("markov_msm_build() supports only vglm and orm models.")
   }
-  Gamma <- get_effective_coefs(model)
+  Gamma <- model_gamma_matrix(model)
   validate_sop_state_count(nrow(Gamma), settings$y_levels)
   time_res <- resolve_sop_times(
     model,
@@ -53,9 +53,13 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   times <- time_res$times
 
   n_pat <- nrow(newdata)
-  ylevel_names <- as_state_labels(settings$y_levels)
-  absorb_idx <- which(ylevel_names %in% as_state_labels(settings$absorb))
-  non_absorb_idx <- setdiff(seq_along(ylevel_names), absorb_idx)
+  state_partition <- partition_absorbing_states(
+    settings$y_levels,
+    settings$absorb
+  )
+  ylevel_names <- state_partition$y_labels
+  absorb_idx <- state_partition$absorb_idx
+  non_absorb_idx <- state_partition$non_absorb_idx
   # One row per combination of previous states, as state indices; with two
   # columns the state two visits back changes fastest.
   state_vars <- c(settings$p2_var, settings$p_var)
@@ -85,9 +89,9 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   terms <- if (!is_orm) stats::delete.response(stats::terms(model))
   design <- function(data) {
     X <- if (is_orm) {
-      orm_model_matrix(model, data, include_intercept = TRUE)
+      model_design_matrix(model, data, include_intercept = TRUE)
     } else {
-      vglm_prediction_design(model, data, terms)
+      model_design_matrix(model, data, terms = terms)
     }
     missing_cols <- setdiff(colnames(Gamma), colnames(X))
     if (length(missing_cols) > 0L) {
@@ -136,7 +140,7 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   # 0.93 GB against 5.2 s and 0.51 GB). The default was 2e6 until then. See
   # dev/decisions.md.
   in_one_piece <- n_pat * nrow(previous_states) <=
-    getOption("mostr.max_batched_design_rows", 5e4)
+    mostr_option("max_batched_design_rows")
   pieces <- if (in_one_piece) {
     list(seq_len(nrow(previous_states)))
   } else {
@@ -200,19 +204,15 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
 
   # Align Gamma to components
   Gamma <- Gamma[, col_names, drop = FALSE]
-  Gamma_t <- t(Gamma) # [P x M]
 
-  # Helper: X * Gamma_t -> LP [N x M]
+  # Helper: X * t(Gamma) -> LP [N x M]
   calc_lp <- function(X) {
-    X %*% Gamma_t
+    tcrossprod(X, Gamma)
   }
 
-  absorb_idx <- if (!is.null(absorb)) {
-    which(as.character(y_levels) %in% as.character(absorb))
-  } else {
-    integer(0)
-  }
-  non_absorb_idx <- setdiff(1:n_states, absorb_idx)
+  state_partition <- partition_absorbing_states(y_levels, absorb)
+  absorb_idx <- state_partition$absorb_idx
+  non_absorb_idx <- state_partition$non_absorb_idx
 
   po <- markov_po_structure(Gamma, col_names, X_init)
   initial <- if (is.null(po)) {
@@ -221,7 +221,7 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
     scalar <- drop(X_init %*% po$beta)
     lp_to_probs(outer(scalar, po$cutpoints, "+"), M)
   }
-  check_transition_probabilities(initial, "the first SOP time point")
+  check_no_na_values(initial, "the first SOP time point")
   check_crossed_thresholds(initial, n_pat, times[1L])
   P_out <- array(0, dim = c(n_pat, n_times, n_states))
   P_out[, 1L, ] <- initial
@@ -232,7 +232,7 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
       X_visit <- X_transition[[t_idx]]
       if (is.null(po)) {
         logits <- calc_lp(X_visit)
-        check_transition_probabilities(logits, paste0("SOP time point ", t_idx))
+        check_no_na_values(logits, paste0("SOP time point ", t_idx))
         previous <- markov_update_logits_native(
           previous,
           logits,
@@ -242,7 +242,7 @@ markov_msm_run <- function(components, Gamma, times, absorb = NULL) {
         )
       } else {
         scalar <- drop(X_visit %*% po$beta)
-        check_transition_probabilities(scalar, paste0("SOP time point ", t_idx))
+        check_no_na_values(scalar, paste0("SOP time point ", t_idx))
         previous <- markov_update_po_native(
           previous,
           scalar,
@@ -288,7 +288,7 @@ markov_po_structure <- function(Gamma, col_names, X_init) {
 #' Convert Cumulative Log-Odds to Probabilities (Internal)
 #'
 #' Converts a matrix of cumulative log-odds to category probabilities.
-#' Negative values from rounding (down to `-crossed_threshold_tolerance()`)
+#' Negative values from rounding (down to `-mostr_const("crossed_threshold_tolerance")`)
 #' are set to zero and the row is rescaled. Lower values mean that the
 #' cut-points of a partial proportional-odds model cross; they are kept so that
 #' the caller reports them with `check_crossed_thresholds()`.
@@ -313,7 +313,7 @@ lp_to_probs <- function(eta, M) {
   probs[, M + 1] <- cum_probs[, M]
   rounding <- !is.na(probs) &
     probs < 0 &
-    probs >= -crossed_threshold_tolerance()
+    probs >= -mostr_const("crossed_threshold_tolerance")
   probs[rounding] <- 0
 
   normalize_probability_rows(probs)

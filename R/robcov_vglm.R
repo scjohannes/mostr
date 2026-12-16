@@ -566,7 +566,10 @@ validate_vglm_matrix <- function(
 
   scale <- max(1, max(abs(x)))
   symmetry_error <- max(abs(x - t(x))) / scale
-  if (!is.finite(symmetry_error) || symmetry_error > 1e-8) {
+  if (
+    !is.finite(symmetry_error) ||
+      symmetry_error > mostr_const("matrix_symmetry_tol")
+  ) {
     mostr_abort("`", label, "` is not numerically symmetric.")
   }
 
@@ -865,7 +868,8 @@ compute_observed_bread_vglm <- function(fit) {
   }
   if (
     !is.na(jacobian_asymmetry) &&
-      (!is.finite(jacobian_asymmetry) || jacobian_asymmetry > 1e-5)
+      (!is.finite(jacobian_asymmetry) ||
+        jacobian_asymmetry > mostr_const("vglm_jacobian_asym_tol"))
   ) {
     mostr_abort(
       "The numerical score Jacobian is materially asymmetric (relative ",

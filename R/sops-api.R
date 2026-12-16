@@ -345,7 +345,7 @@ sops_impl <- function(
   # are stored for `inferences()`, so bookkeeping columns are removed here
   # once for the estimates, every replay, and the draws.
   newdata <- drop_markov_internal_columns(newdata)
-  newdata <- ensure_markov_rowid(newdata)
+  newdata <- assign_markov_rowid(newdata)
   if (length(variables) > 0L) {
     newdata <- stack_prediction_profiles(newdata, variables)
   }
@@ -429,7 +429,7 @@ sops_blrm <- function(
   n_requested <- length(draw_indices)
   # `sops()` keeps individual-level draw summaries in memory. The default
   # guard is 50 million numeric cells, about 400 MB before data-frame overhead.
-  max_draw_cells <- getOption("mostr.max_sops_draw_cells", 5e7)
+  max_draw_cells <- mostr_option("max_sops_draw_cells")
 
   if (n_cells * n_requested > max_draw_cells) {
     mostr_abort(
@@ -448,7 +448,7 @@ sops_blrm <- function(
   rownames(draw_values) <- draw_indices
   chunks <- split_draw_indices(
     draw_indices,
-    chunk_size = getOption("mostr.blrm_chunk_size") %||%
+    chunk_size = mostr_option("blrm_chunk_size") %||%
       posterior_chunk_size(n_cells, n_requested)
   )
   gamma_draws <- cache_blrm_gamma_draws(model, draw_indices, include_re)
@@ -600,7 +600,8 @@ split_draw_indices <- function(draw_indices, chunk_size = NULL) {
     # by mostr.posterior_working_bytes). Nov 2026, sops() with 200 profiles x 15
     # visits and 400 draws: 1, 10 and 50 draws per chunk took 18.5, 12.7 and
     # 11.7 s, so 10 is close to the best.
-    chunk_size <- getOption("mostr.blrm_chunk_size", 10L)
+    chunk_size <- mostr_option("blrm_chunk_size") %||%
+      mostr_const("blrm_chunk_size_fallback")
   }
   chunk_size <- max(1L, as.integer(chunk_size))
   split(draw_indices, ceiling(seq_along(draw_indices) / chunk_size))
@@ -954,7 +955,7 @@ avg_sops_impl <- function(
     )
   }
   stop_missing_by_values(baseline_data, by, var_list)
-  baseline_data <- ensure_markov_rowid(baseline_data)
+  baseline_data <- assign_markov_rowid(baseline_data)
 
   # --- 3. Create Counterfactual Datasets ---
   # For each combination in variables, create a copy of baseline_data with
@@ -1080,7 +1081,7 @@ avg_sops_blrm <- function(
   )
   times <- time_res$times
 
-  validate_sops_by(by, newdata_expanded, data_arg = "expanded prediction data")
+  validate_by_columns(by, newdata_expanded, data_arg = "expanded prediction data")
 
   n_cf <- nrow(grid)
   n_each <- nrow(newdata_expanded) / n_cf
@@ -1099,7 +1100,7 @@ avg_sops_blrm <- function(
   draw_indices <- select_posterior_draws(model, n_draws, seed)
   chunks <- split_draw_indices(
     draw_indices,
-    chunk_size = getOption("mostr.blrm_avg_chunk_size") %||%
+    chunk_size = mostr_option("blrm_avg_chunk_size") %||%
       posterior_chunk_size(
         nrow(prediction_data) * length(times) * length(y_levels),
         length(draw_indices)
@@ -1204,7 +1205,7 @@ avg_sops_blrm <- function(
 # took 14.2, 14.5 and 14.9 s with 0.17, 0.42 and 0.80 GB, so larger chunks cost
 # memory and save no time.
 posterior_chunk_size <- function(cells_per_draw, n_draws) {
-  budget <- getOption("mostr.posterior_working_bytes", 256 * 1024^2)
+  budget <- mostr_option("posterior_working_bytes")
   bytes_per_draw <- max(1, cells_per_draw * 8 * 3)
   max(1L, min(as.integer(n_draws), floor(budget / bytes_per_draw)))
 }

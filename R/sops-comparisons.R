@@ -246,7 +246,7 @@ avg_comparisons <- function(
   by <- by_choice$by
 
   if (estimand == "time_benefit") {
-    setup <- avg_comparison_setup(
+    setup <- comparison_setup(
       model = model,
       newdata = newdata,
       variables = variables,
@@ -320,7 +320,7 @@ avg_comparisons <- function(
       time_unit = time_unit,
       return_draws = return_draws
     )
-    setup <- avg_comparison_setup_from_sops(avg)
+    setup <- comparison_setup_from_sops(avg)
   }
 
   result <- set_avg_comparison_attrs(

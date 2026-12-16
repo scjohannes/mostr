@@ -30,7 +30,7 @@ orm_test_row_loglik <- function(model, row, coefficient) {
     as_state_labels(model$y[row]),
     as_state_labels(model$yunique)
   )
-  weight <- orm_case_weights(model, nrow(model$x))[row]
+  weight <- validate_orm_case_weights(model, nrow(model$x))[row]
   weight * log(probabilities[1L, response_index])
 }
 
@@ -143,7 +143,7 @@ test_that("orm small-sample and cluster corrections count only represented rows 
     label <- correction_case$label
     fit <- correction_case$fit
     cluster <- case$data$id
-    represented <- orm_case_weights(fit, nrow(fit$x)) > 0
+    represented <- validate_orm_case_weights(fit, nrow(fit$x)) > 0
     represented_clusters <- unique(cluster[represented])
     n_represented <- sum(represented)
     n_clusters <- length(represented_clusters)

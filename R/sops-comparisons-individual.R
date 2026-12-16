@@ -227,7 +227,7 @@ comparisons <- function(
     ))
   }
 
-  setup <- avg_comparison_setup(
+  setup <- comparison_setup(
     model = model,
     newdata = newdata,
     variables = variables,
@@ -345,7 +345,12 @@ comparison_profile_columns <- function(baseline_data, time_var, estimand) {
   if (identical(estimand, "sop")) {
     reserved <- c(reserved, "time")
   }
-  profile_output_columns(baseline_data, time_var, reserved, "comparisons()")
+  validate_newdata_output_columns(
+    baseline_data,
+    time_var,
+    reserved,
+    "comparisons()"
+  )
 }
 
 # Profile columns are copied into a result next to its own columns, so they
@@ -353,7 +358,7 @@ comparison_profile_columns <- function(baseline_data, time_var, estimand) {
 # dropped: it holds the starting visit, not a prediction time. So are the
 # row numbers and columns that mostr adds for its own bookkeeping
 # (`markov_internal_column()`).
-profile_output_columns <- function(data, time_var, reserved, fn) {
+validate_newdata_output_columns <- function(data, time_var, reserved, fn) {
   profile_cols <- setdiff(names(data), c("rowid", "rowidcf", time_var))
   profile_cols <- profile_cols[!markov_internal_column(profile_cols)]
   clash <- intersect(profile_cols, reserved)

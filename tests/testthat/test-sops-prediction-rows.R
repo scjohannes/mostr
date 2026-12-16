@@ -139,7 +139,7 @@ test_that("a vglm design with a missing value is refused rather than shortened",
   profiles$bmi[1] <- NA
 
   expect_error(
-    vglm_prediction_design(fit$vglm_fit %||% fit, profiles),
+    model_design_matrix(fit$vglm_fit %||% fit, profiles),
     "missing values in 1 of the 2 prediction rows, in columns `bmi`",
     class = "mostr_error"
   )

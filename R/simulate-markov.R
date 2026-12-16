@@ -730,7 +730,7 @@ simulate_markov_trajectories <- function(
         any(
           cum_probs[, -1L, drop = FALSE] -
             cum_probs[, -n_thresholds, drop = FALSE] <
-            -1e-12
+            -mostr_const("sim_prob_rounding_tol")
         )
     ) {
       mostr_abort(

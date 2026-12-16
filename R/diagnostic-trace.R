@@ -37,7 +37,7 @@ markov_transition_trace <- function(
     orm = "rms",
     blrm = "rmsb",
     vglm = "vglm",
-    robcov_vglm = "robcov"
+    robcov_vglm = "vglm"
   )
   ftype <- ftypes[cl]
 
@@ -68,12 +68,9 @@ markov_transition_trace <- function(
   times <- time_res$times
   time_info <- time_res$time_info
 
-  prd <- switch(
-    ftype,
-    rms = function(obj, d) predict_orm_response_markov(obj, d),
-    vglm = function(obj, d) predict_vglm_response_markov(obj, d),
-    rmsb = function(obj, d) {
-      predict_blrm_response_markov(
+  prd <- if (ftype == "rmsb") {
+    function(obj, d) {
+      model_predict_response(
         obj,
         d,
         include_re = FALSE,
@@ -81,24 +78,21 @@ markov_transition_trace <- function(
         draw_indices = draw_indices,
         gamma_draws = gamma_draws_arg
       )
-    },
-    robcov = function(obj, d) {
-      if (is.null(obj$vglm_fit)) {
-        mostr_abort(
-          "robcov_vglm object does not contain the original vglm fit. ",
-          "Please re-run robcov_vglm() with the latest version of the package."
-        )
-      }
-      predict_vglm_response_markov(obj$vglm_fit, d)
     }
-  )
+  } else {
+    function(obj, d) model_predict_response(obj, d)
+  }
 
   n_pat <- nrow(data)
   n_times <- length(times)
-  ylevel_names <- as_state_labels(settings$y_levels)
-  absorb_names <- as_state_labels(settings$absorb)
+  state_partition <- partition_absorbing_states(
+    settings$y_levels,
+    settings$absorb
+  )
+  ylevel_names <- state_partition$y_labels
+  absorb_names <- state_partition$absorb_labels
   n_states <- length(ylevel_names)
-  absorb_idx <- which(ylevel_names %in% absorb_names)
+  absorb_idx <- state_partition$absorb_idx
   nd <- if (ftype == "rmsb" && length(object$draws)) {
     length(draw_indices)
   } else {
@@ -142,7 +136,7 @@ markov_transition_trace <- function(
 
   if (any(predict_rows)) {
     p_t1 <- prd(object, data[predict_rows, , drop = FALSE])
-    check_transition_probabilities(p_t1, "the first transition time point")
+    check_no_na_values(p_t1, "the first transition time point")
     check_crossed_thresholds(
       p_t1,
       n_pat,
@@ -231,9 +225,10 @@ markov_transition_trace_first_order <- function(
   n_pat <- nrow(data)
   n_times <- length(times)
   n_states <- length(ylevel_names)
-  absorb_idx <- which(ylevel_names %in% absorb_names)
-  non_absorb_idx <- setdiff(seq_len(n_states), absorb_idx)
-  yna <- ylevel_names[non_absorb_idx]
+  state_partition <- partition_absorbing_states(ylevel_names, absorb_names)
+  absorb_idx <- state_partition$absorb_idx
+  non_absorb_idx <- state_partition$non_absorb_idx
+  yna <- state_partition$non_absorb_labels
 
   if (n_times < 2) {
     return(markov_transition_trace_result(P, transitions, kernels, nd))
@@ -257,7 +252,7 @@ markov_transition_trace_first_order <- function(
     )
 
     trans_probs <- prd(object, edata_base)
-    check_transition_probabilities(
+    check_no_na_values(
       trans_probs,
       paste0("transition time point ", it)
     )
@@ -321,8 +316,9 @@ markov_transition_trace_second_order <- function(
   n_pat <- nrow(data)
   n_times <- length(times)
   n_states <- length(ylevel_names)
-  absorb_idx <- which(ylevel_names %in% absorb_names)
-  non_absorb_idx <- setdiff(seq_len(n_states), absorb_idx)
+  state_partition <- partition_absorbing_states(ylevel_names, absorb_names)
+  absorb_idx <- state_partition$absorb_idx
+  non_absorb_idx <- state_partition$non_absorb_idx
 
   if (n_times < 2) {
     return(markov_transition_trace_result(P, transitions, kernels, nd))
@@ -370,7 +366,7 @@ markov_transition_trace_second_order <- function(
 
     predict_rows <- unlist(block_rows[predictable_pair], use.names = FALSE)
     trans_probs <- prd(object, edata_base[predict_rows, , drop = FALSE])
-    check_transition_probabilities(
+    check_no_na_values(
       trans_probs,
       paste0("second-order transition time point ", it)
     )

@@ -19,21 +19,6 @@ sets_starting_state <- function(object) {
   any(state_vars %in% names(attr(object, "avg_args")$variables %||% list()))
 }
 
-# Delta inference refuses second-order models, so for them only MVN draws
-# are offered.
-stop_starting_state_conditional_only <- function(object) {
-  advice <- if (is.null(markov_result_settings(object)$p2_var)) {
-    'use `method = "delta", vcov = "conditional"` or `method = "mvn"`.'
-  } else {
-    'use `method = "mvn"`.'
-  }
-  mostr_abort(
-    "Setting the starting state with `variables` supports only conditional ",
-    "variance: ",
-    advice
-  )
-}
-
 # Results with one row per prediction profile support only conditional
 # variance: there is no average over sampled patients. Returns the subject
 # of the error that says so, naming the functions that make such results.
@@ -52,13 +37,6 @@ delta_individual_subject <- function(object) {
     return("`sops()` delta inference")
   }
   NULL
-}
-
-stop_individual_conditional_only <- function(object) {
-  mostr_abort(
-    delta_individual_subject(object),
-    ' supports only `vcov = "conditional"` or a coefficient covariance matrix.'
-  )
 }
 
 delta_resolve_vcov <- function(object, vcov) {
@@ -159,7 +137,7 @@ delta_compile_plan <- function(object, model_plan, newdata, times) {
     settings = markov_result_settings(object)
   )
 
-  Gamma <- get_effective_coefs(model_plan)
+  Gamma <- model_gamma_matrix(model_plan)
   po <- markov_po_structure(
     Gamma,
     plan$components$col_names,
@@ -257,7 +235,8 @@ delta_match_cells <- function(object, calculated, key_cols) {
 estimates_differ <- function(calculated, stored) {
   any(
     abs(calculated - stored) >
-      1e-12 + 1e-10 * pmax(abs(calculated), abs(stored))
+      mostr_const("replay_abs_tol") +
+        mostr_const("replay_rel_tol") * pmax(abs(calculated), abs(stored))
   )
 }
 

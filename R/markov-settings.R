@@ -416,15 +416,6 @@ validate_mostm_absorb <- function(
   absorb
 }
 
-# State labels sorted as numbers when they all are numbers, otherwise as text.
-state_column_labels_sorted <- function(labels) {
-  numbers <- suppressWarnings(as.numeric(labels))
-  if (!anyNA(numbers)) {
-    return(labels[order(numbers)])
-  }
-  sort(labels)
-}
-
 # The gap column given to `mostm()`. The prediction functions set it to the
 # difference between consecutive requested times (the first requested time
 # for the first transition), so the fitted gaps must be the time since each

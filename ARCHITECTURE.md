@@ -121,15 +121,15 @@ flowchart TD
 | Component | Source | Main symbols and role |
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET patient table `violet_baseline`; previous-state conditional categorical sampling |
-| Data preparation | `R/markov-data.R`, `R/markov-model-data.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); store fitted patient profiles and refit data |
-| Model fitting | `R/mostm.R`, `R/markov-model-data.R`, `R/vglm_helpers.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`); `mostm_fit_orm`, `mostm_fit_vglm`, `mostm_fit_blrm` fit each engine; stored data and `markov_engine` provenance |
-| Settings | `R/markov-settings.R` | `markov_settings` (validating constructor), `markov_model_settings` (a fit's settings), `resolve_markov_settings` (a public call's settings), `markov_result_settings` (a result's settings); see "Settings" below |
-| Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; `warn_skipped_sop_visits` checks requested `times` against the fitted visits |
+| Data preparation | `R/markov-data.R`, `R/markov-model-data.R`, `R/states.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); consolidated state label/coercion/absorbing-partition helpers (`as_state_labels`, `state_factor`, `partition_absorbing_states`, `drop_absent_states`, `fitted_state_values`, `match_state_indices`); stored fitted patient profiles and refit data |
+| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-blrm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`) and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`); stored data and `markov_engine` provenance |
+| Settings & constants | `R/markov-settings.R`, `R/mostr-constants.R`, `R/mostr-options.R` | `markov_settings`, `markov_model_settings`, `resolve_markov_settings`, `markov_result_settings`; validated `mostr_const()`, `mostr_option()`, `mostr_state()`, and `with_mostr_state()` registry |
+| Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; visit time resolution (`get_time_info`..`assign_sop_visit`) and `warn_skipped_sop_visits` |
 | Recursion | `R/sops-dispatch.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Native propagation, with an engine in R for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds |
 | Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | Native derivative recursion, coefficient uncertainty, and patient sampling contributions |
 | Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences`; MVN draws, posterior draws, ordinary and fractional weighted refits |
 | Summaries | `R/sops-time-in-state.R`, `R/sops-interpolate.R`, `R/sops-delta-accessors.R` | `time_in_state`, `interpolate_sops`, `vcov`; integration, visit-time mapping, covariance subsets |
-| Errors | `R/mostr-abort.R` | `mostr_abort` raises every package error with class `mostr_error`; `mostr_error_call` picks the exported function shown in the error |
+| Errors | `R/mostr-abort.R` | `mostr_abort` raises every package error with class `mostr_error`; `mostr_error_call` picks the exported function shown in the error; centralized shared and classed `stop_*()` helpers |
 | Diagnostics and plots | `R/diagnostic-*.R`, `R/viz-*.R` | Occupancy, average time in states (`plot_time`: stacked bars require non-overlapping state sets read from `time_args`), contrasts, transitions, correlation, variograms, and linear predictor comparisons (`plot_lp_difference`: previous states from `markov_fitted_previous_states()`, the rule SOP prediction applies, so a state never seen as a previous state, such as an absorbing one, is left out by default and refused when requested) |
 
 Longitudinal rows use `id`, `time`, `y`, `yprev`, and covariates such as `tx`.
@@ -180,7 +180,7 @@ flowchart TD
   `time_var`, `p_var`, `p2_var`, `first_followup_time`, `weights`, `subset`,
   and the patient-clustered covariance settings `type` and `cadjust`. `data`
   must be a data frame. `id_var` has no default: a missing or `NULL` value
-  stops with `stop_missing_mostm_id_var()`, and `validate_markov_id_var()`
+  aborts directly in `mostm()`, and `validate_markov_id_var()`
   requires one column name present in `data`. The `time_var` column must also
   be present, because every fit stores its starting profiles. `p_var`
   (default `"yprev"`) and `p2_var` (default `NULL`, a first-order model) name
@@ -196,9 +196,8 @@ flowchart TD
   the rows `subset` selects (`mostm_subset_row_index()`) and refuses labels
   that are not states of the response, and rows whose `p_var`, or for a
   second-order fit `p2_var`, is absorbing; states are compared by label. It
-  warns (`warn_outcome_only_states()`, class
-  `mostr_warning_outcome_only_states`) about a state that occurs as an
-  outcome but never as `p_var` and is not in `absorb`. Absorbing states are
+  warns (class `mostr_warning_outcome_only_states`) about a state that occurs
+  as an outcome but never as `p_var` and is not in `absorb`. Absorbing states are
   never inferred from the data, and there is no per-call `absorb`, so
   first-passage probabilities (treating a non-absorbing state as absorbing at
   prediction) are not available. `validate_mostm_gap_var()` requires a numeric
@@ -208,7 +207,7 @@ flowchart TD
   `subset` that leaves out visits does not create false mismatches.
 - For `"orm"` and `"blrm"`, `mostm_check_data_dependent_bases()` refuses
   `splines::ns()`, `splines::bs()` and `stats::poly()` (unless `raw = TRUE`)
-  anywhere on the right-hand side. `orm_model_matrix()` and
+  anywhere on the right-hand side. `model_design_matrix.orm()` and
   `rms::predictrms()` evaluate the stored formula again on the prediction
   rows, so these terms get knots or orthogonal polynomials from those rows: on
   2026-11-13 their design matrices for 40 profiles differed from the fitted
@@ -218,7 +217,7 @@ flowchart TD
 - For `"orm"` and `"blrm"`, `mostm_check_inline_factors()` stops before
   fitting when the right-hand side of the formula calls `factor()`,
   `as.factor()`, `ordered()`, or `as.ordered()` (found at any depth by
-  `formula_inline_factor_calls()`; the response is not searched). rms names
+  `formula_rhs_calls()`; the response is not searched). rms names
   the design columns of such a term after the variable (`x=2`), while
   `stats::model.matrix()` names them after the call (`factor(x)2`), so rms 8.1
   fails with "subscript out of bounds". The error asks for a factor column of
@@ -231,15 +230,14 @@ flowchart TD
   by the same `rms::predictrms()` call (`second = TRUE`) as the main formula,
   so it has the same problems (with `ppo = ~splines::ns(time, 2)`, the `ppo`
   design of two days' rows differed from the fitted one by up to 0.99). A
-  `ppo` without `cppo` (`NULL` counts as absent) stops with
-  `stop_blrm_ppo_without_cppo()`: `rmsb::blrm()` would then fit a separate
+  `ppo` without `cppo` (`NULL` counts as absent) aborts directly in `mostm()`:
+  `rmsb::blrm()` would then fit a separate
   effect at every cut-point, and the prediction code handles only constrained
   fits. Both checks read the evaluated values in `refit_args`, so a `ppo`
   given as the name of a formula works. Issue #46.
 - For every engine, `mostm_check_random_effects()` stops before fitting when
   the right-hand side of the formula calls `cluster()` or `mix_re()`, with or
-  without a package prefix (found by `formula_rhs_calls()`, the search that
-  `formula_inline_factor_calls()` also uses). From rms 8.2 on, `rms::orm()` fits
+  without a package prefix (found by `formula_rhs_calls()`). From rms 8.2 on, `rms::orm()` fits
   these terms as random effects, but the SOP functions would predict at a random
   effect of 0, which is not the average over patients, and `robcov_orm()` knows
   nothing about them. `VGAM::vglm()` and `rmsb::blrm()` do not recognize the
@@ -254,8 +252,8 @@ flowchart TD
   by `formula_rhs_calls()`). Stratification is a Cox-model idea
   (`rms::cph()`); `rms::orm()` and `rmsb::blrm()` drop the term from the
   model without a warning, and `VGAM::vglm()` fits it as an ordinary
-  predictor (#59). The `strat` special that `orm_model_matrix()` in
-  `R/sops-backends.R` removes from the design therefore no longer occurs in
+  predictor (#59). The `strat` special that `model_design_matrix.orm()` in
+  `R/engine-orm.R` removes from the design therefore no longer occurs in
   new fits made by `mostm()`; that code stays for fits saved before the
   check existed.
 - Engine arguments go through `...`. `mostm_check_engine_args()` compares
@@ -279,7 +277,7 @@ flowchart TD
   `x = TRUE, y = TRUE` and rebuild the fitting rows with
   `markov_rms_model_frame()`. `mostm_fit_orm()` stops when `rms::orm()`
   returns a failed fit (`fail = TRUE`). `mostm_fit_vglm()` in
-  `R/vglm_helpers.R` builds the model as `VGAM::vglm()` does, with rms formula
+  `R/engine-vglm.R` builds the model as `VGAM::vglm()` does, with rms formula
   helpers. The returned fit has one VGAM assignment per inline rms basis
   column (`split_rms_basis_assign()`). The fit itself uses that per-column
   assignment only when `constraints` names single basis columns; otherwise it
@@ -357,7 +355,7 @@ flowchart TD
   fit's `na.action` omitted. A `Hmisc::na.delete` record (class `"delete"`)
   lists those rows in `$omit` next to per-variable counts in `$nmiss`, so
   only `$omit` is read.
-- `validate_markov_model()` in `R/sops-backends.R` accepts a model only when
+- `validate_markov_model()` in `R/engine-interface.R` accepts a model only when
   `markov_model_engine()` matches its class. Raw engine fits and fits from the
   removed `orm_markov()`, `vglm_markov()`, and `blrm_markov()` lack the
   attribute and are rejected with a pointer to `mostm(engine = ...)`. The
@@ -483,7 +481,7 @@ character, and integer IDs give the same resamples; refits and the averaged
 cohort use `new_id` as the patient ID.
 
 A resample can lack a state as an outcome, as a previous state, or both.
-`drop_absent_states()` (in `R/markov-data.R`) treats the two roles
+`drop_absent_states()` (in `R/states.R`) treats the two roles
 separately (#54). The refit's outcome states are the states that the
 response column (`response_col`) of the resample holds; each factor state
 column, the response and each previous-state column, loses only the levels
@@ -615,8 +613,9 @@ Refits evaluate the fitted model's stored `mostm()` call
 original engine, the resampled data, bootstrap weights, and optional starting
 coefficients. Refits keep `id_var`, which `mostm()` requires, but need only
 the coefficients: `update_bootstrap_model()` evaluates the refit inside
-`markov_with_coefficients_only_refit()`, which sets the package-level
-`markov_refit_state` so that `markov_refit_coefficients_only()` is `TRUE` while
+`markov_with_coefficients_only_refit()`, which uses `with_mostr_state()` in
+`R/mostr-constants.R` to set `mostr_state("refit_coefficients_only")` to
+`TRUE` so that `markov_refit_coefficients_only()` is `TRUE` while
 the refit runs. `mostm()` then skips the duplicate ID-time warning, the starting
 profiles, and the patient-clustered covariance, so a `"vglm"` refit is a plain
 `vglm` fit. The flag is restored on exit, also in parallel workers, where the
@@ -710,14 +709,14 @@ scopes. Internal replays that pass the outer method on,
 `inferences_internal()` directly.
 
 `include_re = TRUE` is meaningful only for `rmsb::blrm()` fits, the only fits
-with random effects. `stop_include_re_without_blrm()` (`R/sops-backends.R`) is
+with random effects. `stop_include_re_without_blrm()` (`R/mostr-abort.R`) is
 called first in every public function with the argument (`sops()`,
 `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
 `avg_comparisons()`, and `soprob_markov()`) and stops for any other fit,
 instead of letting the frequentist paths ignore it.
 
 Which random intercept a prediction row gets is decided by name, in two steps
-(`R/sops-backends.R`):
+(`R/engine-blrm.R`):
 
 - `get_blrm_gamma_draws()` reads the posterior draws of the random intercepts
   and names every column by its cluster value (`name_blrm_gamma_draws()`).
@@ -792,7 +791,7 @@ flowchart LR
   from the fit only, so a second-order fit always predicts with the
   second-order recursion. Each calls `resolve_markov_settings(model)` once.
   Their `...` would swallow a removed argument silently, so each first calls
-  `stop_removed_fit_arguments(...)` (`R/markov-settings.R`), which names the
+  `check_unused_dots(...)` (`R/markov-settings.R`), which names the
   argument and says that the fit records it (for `time_covariates`, that it
   was removed and time terms go inline in the formula); `plot_lp_difference()` has no `...`, so R refuses the argument
   itself. The `state` column of their results takes the type of the fit's
@@ -807,9 +806,8 @@ flowchart LR
   build settings with `markov_settings()` and the defaults. For a fit they
   pass them to `resolve_markov_settings()`, where `NULL` means the fit's value
   and a supplied value of a fixed field must agree, or
-  `stop_setting_contradicts_fit()` (or `stop_y_levels_contradict_fit()`, which
-  compares state labels and also refuses a different number of states)
-  stops. A supplied `y_levels` that agrees is kept. For a first-order fit,
+  `resolve_markov_settings()` aborts (for `y_levels`, comparing state labels
+  and also refusing a different number of states). A supplied `y_levels` that agrees is kept. For a first-order fit,
   `p2_var` is refused with advice to refit with `mostm(..., p2_var = )`.
 - Internal functions take the `settings` argument instead of the separate
   names: `sops_impl()`, `avg_sops_impl()` (which the public pairs and every
@@ -821,7 +819,7 @@ flowchart LR
   `stop_absorbing_start()`, `resolve_markov_source_data()`,
   `resolve_prediction_variables()`, `resolve_comparison_variables()`,
   `match_previous_state_variables()`, `warn_skipped_sop_visits()`,
-  `avg_comparison_setup()` (whose setup list carries `settings`), and the
+  `comparison_setup()` (whose setup list carries `settings`), and the
   diagnostic internals (`markov_transition_trace()`,
   `plot_transition_model_setup()`, `plot_correlation_model_data()` and their
   helpers).
@@ -839,7 +837,7 @@ The recursion takes one transition per value of `times`, in the order given:
 each value sets the time variable for that step, and so every inline time
 term of the formula, and, for a fit with `gap_var`, the elapsed gap is the
 difference from the previous value (`assign_sop_visit()` and
-`assign_sop_gap()` in `R/sops-backends.R`). The first transition's gap is
+`assign_sop_gap()` in `R/sops-times.R`). The first transition's gap is
 the first requested time itself, the time since time 0, also when supplied
 `newdata` starts at a later visit; `?mostm` and `?sops` document this rule.
 There is no lookup table of visit-specific columns any more
@@ -849,7 +847,7 @@ out visits therefore relabels later transitions rather than skipping time.
 
 Because the recursion sets the time column and the `gap_var` column at every
 visit, `variables` cannot set them. `stop_visit_columns_in_variables()` in
-`R/sops-comparisons-setup.R`, called by `resolve_prediction_variables()` and
+`R/mostr-abort.R`, called by `resolve_prediction_variables()` and
 `resolve_comparison_variables()` before bare names are turned into values,
 refuses both in the six SOP, time and comparison functions.
 `plot_lp_difference()` and `plot_transitions()` do not use these resolvers
@@ -878,7 +876,7 @@ The check runs once per user call. `sops()` and `avg_sops()` call it, and
 `avg_comparisons()` reach it through `avg_sops()`. The `"time_benefit"`
 estimand of `avg_comparisons()`, `comparisons()`, and `state_time()` call it
 directly, with the caller's data and `newdata_supplied` from
-`avg_comparison_setup()`, because their internal `sops()` call receives the
+`comparison_setup()`, because their internal `sops()` call receives the
 counterfactual or stacked prediction rows as `newdata`. That inner check would
 treat the stored starting profiles as supplied rows and accept `times` that
 begin after the first follow-up visit. `comparisons()` and `state_time()` hand
@@ -922,7 +920,7 @@ records the old rule, which filled in every whole number from 1.
 
 A patient cannot start in an absorbing state. When the fit records absorbing
 states (`mostm(absorb = )`, which also refuses fitted rows that start in
-one), `stop_absorbing_start()` in `R/sops-dispatch.R` refuses starting rows whose
+one), `stop_absorbing_start()` in `R/mostr-abort.R` refuses starting rows whose
 previous state (`p_var`) is absorbing and, for second-order calls, rows whose
 state two visits back (`p2_var`) is absorbing, an impossible history. It
 compares state labels (`as_state_labels()`), so factor, character, and numeric
@@ -934,7 +932,7 @@ It runs at two places, before anything is predicted:
 - `resolve_markov_source_data()` in `R/markov-model-data.R`, which every public
   SOP call passes through: `sops()` and `avg_sops()` directly, and
   `comparisons()`, `avg_comparisons()`, `state_time()`, and `avg_state_time()`
-  through `avg_comparison_setup()` or `avg_sops()`. Here the rows are the
+  through `comparison_setup()` or `avg_sops()`. Here the rows are the
   user's profiles, before `variables` stacks copies of them, so the count is
   of patients. Supplied `newdata` and the starting profiles stored by `mostm()`
   get different advice; the latter lists the patient IDs.
@@ -977,8 +975,8 @@ missing in `newdata`. It does two things:
   nor is a model whose columns cannot be read. `plot_lp_difference()` runs
   the same check on its `profile`, leaving out the columns its grid sets.
 - `normalize_prediction_states()` puts `p_var` and `p2_var` in the form the
-  model reads them (`fitted_state_values()` in `R/sops-backends.R`): a factor
-  with the fitted levels in fitted order (`get_model_factor_levels()`, which
+  model reads them (`fitted_state_values()` in `R/states.R`): a factor
+  with the fitted levels in fitted order (`model_factor_levels()`, which
   reads orm and blrm levels only for categorical terms, because
   `Design$parms` also holds the knots of terms such as `rcs(yprev, 4)`), or
   numbers when the model reads the column as a number, whatever the type or
@@ -990,14 +988,14 @@ missing in `newdata`. It does two things:
 
 Only the rows handed to the engines are converted; the profile columns copied
 into results keep the user's types. vglm designs are built by
-`vglm_prediction_design()`, with `na.action = na.pass` and an error for a
+`model_design_matrix.vglm()`, with `na.action = na.pass` and an error for a
 missing value in the design, because `stats::model.matrix()` on a data frame
 drops such rows and the remaining probabilities would be matched to the
 wrong profiles. Before the model frame is built, every column the fit used as
 a factor (named in `model@xlevels`) becomes a factor with the fitted levels
-(`normalize_vglm_prediction_data()`), as `normalize_orm_prediction_data()`
-does for orm through `orm_model_matrix()`; both share
-`factors_with_fitted_levels()`, which refuses values outside the fitted
+(`coerce_vglm_factors()`), as `coerce_orm_factors()`
+does for orm through `model_design_matrix.orm()`; both share
+`factors_with_fitted_levels()` (`R/engine-interface.R`), which refuses values outside the fitted
 levels, naming the column. `stats::model.frame()` leaves a numeric column
 numeric, and `model.matrix()` then stopped with "contrasts apply only to
 factors" (#44). `get_time_info()` takes the fitted time levels whenever the
@@ -1014,7 +1012,7 @@ is negative. SOPs are not defined there, so every route that turns linear
 predictors into category probabilities stops with a classed
 `mostr_crossed_thresholds` error; none clips and rescales.
 
-For `"blrm"`, `predict_blrm_response_markov()` (`R/sops-backends.R`) adds
+For `"blrm"`, `predict_blrm_response_markov()` (`R/engine-blrm.R`) adds
 the `ppo` linear predictor times a score at each cut-point "y >= state j",
 j = 2..k. `blrm_cppo_scores()` computes the scores as rmsb fits them: one
 call `cppo(ylevels)` on all states, keeping elements 2..k. Calling `cppo` on
@@ -1024,8 +1022,8 @@ other scores when a state's score depends on the other states (for example
 Stan's log-likelihood (to 5e-14). A `cppo` that does not return one finite
 number for each state is refused (issue #46).
 
-The tolerance is `crossed_threshold_tolerance()` = 1e-10 in
-`R/sops-crossed-thresholds.R`, mirrored by `kCrossedTolerance` in
+The tolerance is `mostr_const("crossed_threshold_tolerance")` = 1e-10 in
+`R/mostr-constants.R`, mirrored by `kCrossedTolerance` in
 `src/sops.cpp` and already used by the analytical recursion
 (`delta_category_probabilities()` in `src/sops.cpp`). Rounding in a
 difference of two logistic values is of order 1e-16, so values in
@@ -1039,7 +1037,7 @@ Where the check lives:
   reference predictions) clips only rounding negatives;
   `cpp_blrm_probabilities()` returns crossed rows raw; VGAM's own prediction
   (`predict_vglm_response_markov()`) never clipped. The callers run
-  `check_crossed_thresholds()` next to `check_transition_probabilities()`:
+  `check_crossed_thresholds()` next to `check_no_na_values()`:
   `markov_msm_run()`, `run_second_order_execution_plan()`,
   `soprob_markov_r_engine()` and its second-order run, and the transition
   trace in `R/diagnostic-trace.R`. Prediction rows stack the profiles once per
@@ -1047,9 +1045,8 @@ Where the check lives:
   arrays also give the number of draws.
 - The number of states in `y_levels` must be one more than the fit's
   cut-points. `validate_sop_state_count()` in `R/sops-execution-plan.R`
-  checks this on the compiled path (through
-  `validate_sop_threshold_count()`) and at the start of
-  `soprob_markov_r_engine()`, whose cut-point count comes from
+  checks this on the compiled path (called by `markov_msm_build()`) and at
+  the start of `soprob_markov_r_engine()`, whose cut-point count comes from
   `fitted_threshold_count()` (vglm constraint-matrix rows, `non.slopes` for
   orm and blrm). Without it the R engine recycled the first visit's
   probabilities over the wrong number of states (#54).
@@ -1197,13 +1194,13 @@ refuses any `by` (`delta_validate_comparison_scope()` in
 A `by` column may name any column of the averaged profiles, whether the model
 uses it or not, but it must have no missing values among them, because a
 profile without a group would be dropped from every average.
-`stop_missing_by_values()` (`R/sops-result-helpers.R`) refuses such a column,
+`stop_missing_by_values()` (`R/mostr-abort.R`) refuses such a column,
 naming it (`observed_by_label()` turns an internal observed copy back into the
 user's name) and counting the affected profiles out of all averaged profiles.
 It runs where the averaged profiles are resolved, before any prediction: in
 `avg_sops()`, which also serves `avg_state_time()`, the SOP and time-in-state
 estimands of `avg_comparisons()`, and the `by` hand-offs of `sops()`,
-`state_time()`, and `comparisons()`; and in `avg_comparison_setup()` for time
+`state_time()`, and `comparisons()`; and in `comparison_setup()` for time
 benefit. Only those profiles are checked, `newdata` or the starting profiles
 from `resolve_markov_prediction_data()`, so a missing value at a later visit
 of the fitted data does not matter. In `avg_sops()` and `avg_state_time()`,
@@ -1356,7 +1353,7 @@ ratios remain ratios of averaged summaries.
 
 ```mermaid
 flowchart TD
-    A[comparisons / state_time] --> B[avg_comparison_setup: one copy of the profiles per value]
+    A[comparisons / state_time] --> B[comparison_setup: one copy of the profiles per value]
     B --> C[sops on the stacked copies]
     C --> D{time_map and a time total?}
     D -- yes --> E[interpolate_sops]
@@ -1367,13 +1364,13 @@ flowchart TD
     H --> I[set_avg_comparison_attrs, class markov_comparisons or markov_state_time]
 ```
 
-- Argument checks, including `profile_output_columns()`, which rejects
+- Argument checks, including `validate_newdata_output_columns()`, which rejects
   profile columns that would reuse an output name, run before any prediction.
-- `avg_comparison_setup()` accepts no variables (one copy) or several; for
+- `comparison_setup()` accepts no variables (one copy) or several; for
   `state_time()` the stacked rows are numbered by `rowid`, with `rowidcf` for
   the profile when `variables` is given, and the `variables` columns hold the
   values used, as in `sops()`.
-- Prediction reuses `avg_comparison_setup()`: the profiles are stacked once per
+- Prediction reuses `comparison_setup()`: the profiles are stacked once per
   value of the compared variable and predicted with one `sops()` call. `sops()`
   renumbers `rowid` over the stacked rows, and `counterfactual_array_from_tidy()`
   recovers each row's scenario and profile from its block position, giving a

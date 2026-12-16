@@ -107,7 +107,10 @@ delta_validate_named_matrix <- function(
   # definiteness below.
   scale <- max(abs(value))
   symmetry_error <- max(abs(value - t(value)))
-  if (!is.finite(symmetry_error) || symmetry_error > 1e-8 * scale) {
+  if (
+    !is.finite(symmetry_error) ||
+      symmetry_error > mostr_const("matrix_symmetry_tol") * scale
+  ) {
     mostr_abort("`", label, "` is not numerically symmetric.")
   }
   value <- value / 2 + t(value) / 2

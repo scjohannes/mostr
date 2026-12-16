@@ -111,7 +111,7 @@ inferences_profile_results <- function(
 # The draw values are held as a draws x result-rows matrix, and returned
 # draws expand it further, so the size is checked before any draw is run.
 validate_comparison_draw_cells <- function(n_draws, n_rows) {
-  max_cells <- getOption("mostr.max_sops_draw_cells", 5e7)
+  max_cells <- mostr_option("max_sops_draw_cells")
   n_cells <- as.double(n_draws) * n_rows
   if (n_cells > max_cells) {
     mostr_abort(
@@ -279,7 +279,7 @@ comparison_coefficient_predictor <- function(model, setup) {
       return(function(beta) {
         run_sop_execution_plan(
           plan,
-          get_effective_coefs(model_plan, beta = beta)
+          model_gamma_matrix(model_plan, beta = beta)
         )
       })
     }

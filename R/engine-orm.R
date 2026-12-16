@@ -218,7 +218,3 @@ model_threshold_count.orm <- function(model) {
   }
   as.integer(model$non.slopes)
 }
-
-# Temporary Wave 2A internal aliases (swept in Wave 2B).
-normalize_orm_prediction_data <- coerce_orm_factors
-get_effective_coefs_orm <- model_gamma_matrix.orm

@@ -632,7 +632,3 @@ model_threshold_count.robcov_vglm <- function(model) {
   M <- model$misc$M
   if (!is.null(M) && length(M) == 1L) as.integer(M) else NULL
 }
-
-# Temporary Wave 2A internal aliases (swept in Wave 2B).
-normalize_vglm_prediction_data <- coerce_vglm_factors
-get_effective_coefs_vglm <- model_gamma_matrix.vglm

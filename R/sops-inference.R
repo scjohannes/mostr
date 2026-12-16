@@ -896,7 +896,7 @@ inferences_simulation <- function(
   # coefficients for the compiled plan or as a model with them set.
   if (!is.null(execution_plan)) {
     draw_coefs <- function(i) {
-      get_effective_coefs(model_chk, beta = beta_draws[i, ])
+      model_gamma_matrix(model_chk, beta = beta_draws[i, ])
     }
     draw_sops <- function(coefs_i) {
       run_sop_execution_plan(execution_plan, coefs_i)

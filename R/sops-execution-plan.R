@@ -26,36 +26,7 @@ validate_sop_state_count <- function(n_thresholds, y_levels) {
 # 2026, 25k profiles x 29 visits: 10 MVN draws took 69 s in the R engine against
 # 19 s compiled (0.29 vs 0.72 GB peak), so it is on the conservative side.
 execution_plan_max_bytes <- function() {
-  value <- getOption("mostr.execution_plan_max_bytes", 256 * 1024^2)
-  if (
-    length(value) != 1L ||
-      !is.numeric(value) ||
-      is.na(value) ||
-      value <= 0
-  ) {
-    mostr_abort(
-      "Option `mostr.execution_plan_max_bytes` must be a positive number."
-    )
-  }
-  as.double(value)
-}
-
-stop_execution_plan_too_large <- function(required_bytes, max_bytes) {
-  message <- paste0(
-    "Compiled SOP designs require ",
-    format(required_bytes, scientific = FALSE),
-    " bytes, above the execution-plan limit of ",
-    format(max_bytes, scientific = FALSE),
-    " bytes."
-  )
-  mostr_abort(
-    message,
-    class = "mostr_execution_plan_too_large",
-    data = list(
-      required_bytes = required_bytes,
-      max_bytes = max_bytes
-    )
-  )
+  mostr_option("execution_plan_max_bytes")
 }
 
 preflight_execution_plan_designs <- function(
@@ -162,7 +133,7 @@ run_second_order_execution_plan <- function(plan, Gamma) {
   po <- markov_po_structure(Gamma, components$col_names, components$X_init)
   probabilities <- function(X) {
     if (is.null(po)) {
-      return(lp_to_probs(X %*% t(Gamma), nrow(Gamma)))
+      return(lp_to_probs(tcrossprod(X, Gamma), nrow(Gamma)))
     }
     lp_to_probs(
       outer(drop(X %*% po$beta), po$cutpoints, "+"),
@@ -170,7 +141,7 @@ run_second_order_execution_plan <- function(plan, Gamma) {
     )
   }
   initial <- probabilities(components$X_init)
-  check_transition_probabilities(initial, "the first SOP time point")
+  check_no_na_values(initial, "the first SOP time point")
   check_crossed_thresholds(initial, components$n_pat, plan$times[1L])
   output <- array(
     0,

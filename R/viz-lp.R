@@ -286,7 +286,7 @@ plot_lp_previous_state <- function(value, model, profile, p_var, states) {
     return(coerce_previous_state_values(value, prototype, p_var))
   }
 
-  model_levels <- get_model_factor_levels(model, p_var)
+  model_levels <- model_factor_levels(model, p_var)
   if (!is.null(model_levels)) {
     return(factor(as.character(value), levels = model_levels))
   }
@@ -311,10 +311,10 @@ markov_linear_predictor_matrix <- function(model, newdata) {
     return(plot_blrm_lp_median_matrix(model, newdata))
   }
   if (inherits(model, "orm")) {
-    gamma <- get_effective_coefs(model)
-    x <- orm_model_matrix(model, newdata, include_intercept = TRUE)
+    gamma <- model_gamma_matrix(model)
+    x <- model_design_matrix(model, newdata, include_intercept = TRUE)
     x <- x[, colnames(gamma), drop = FALSE]
-    out <- x %*% t(gamma)
+    out <- tcrossprod(x, gamma)
     colnames(out) <- rownames(gamma) %||% paste0("eta", seq_len(ncol(out)))
     return(out)
   }
@@ -370,7 +370,7 @@ markov_vglm_link_matrix <- function(model, newdata) {
     return(as.matrix(out))
   }
 
-  x <- vglm_prediction_design(model, newdata)
+  x <- model_design_matrix(model, newdata)
   attr(x, "assign") <- model@assign
 
   lm2vlm <- utils::getFromNamespace("lm2vlm.model.matrix", "VGAM")

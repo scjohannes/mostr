@@ -95,7 +95,7 @@ warn_duplicate_markov_id_time <- function(data, id_var, time_var = "time") {
 # Name of the column in which `mostm()` stores row weights. Stored refit
 # data carry this column, so bootstrap resampling keeps each row's weight.
 markov_prior_weight_column <- function() {
-  ".mostr_prior_weight"
+  mostr_const("prior_weight_column")
 }
 
 # Evaluate a row-weight expression once, with the data and enclosing
@@ -164,7 +164,7 @@ markov_attach_model_data <- function(
 # Provenance: `mostm()` records the engine that fitted a model. The SOP and
 # inference workflows accept only models with this record.
 markov_engines <- function() {
-  c("orm", "vglm", "blrm")
+  mostr_const("engines")
 }
 
 markov_set_engine <- function(model, engine) {
@@ -611,7 +611,7 @@ markov_prepare_stored_data <- function(
 # Results match profiles to patients through the ID column and `rowid`, not
 # through these columns.
 markov_internal_column <- function(names) {
-  startsWith(names, ".markov_")
+  startsWith(names, mostr_const("internal_column_prefix"))
 }
 
 drop_markov_internal_columns <- function(data) {
@@ -781,6 +781,3 @@ assign_markov_rowid <- function(data) {
   data$rowid <- seq_len(nrow(data))
   data
 }
-
-# Temporary Wave 2A internal alias (swept in Wave 2B).
-ensure_markov_rowid <- assign_markov_rowid

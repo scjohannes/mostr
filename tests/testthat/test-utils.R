@@ -232,10 +232,6 @@ test_that("draw summaries preserve missing-value rules and group order", {
 
 test_that("mostr_const() returns registered package constants", {
   expect_identical(mostr:::mostr_const("crossed_threshold_tolerance"), 1e-10)
-  expect_identical(
-    mostr:::crossed_threshold_tolerance(),
-    mostr:::mostr_const("crossed_threshold_tolerance")
-  )
   expect_identical(mostr:::mostr_const("prior_weight_column"), ".mostr_prior_weight")
   expect_identical(mostr:::mostr_const("internal_column_prefix"), ".markov_")
   expect_identical(mostr:::mostr_const("engines"), c("orm", "vglm", "blrm"))

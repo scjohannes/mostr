@@ -192,7 +192,7 @@ state_time <- function(
   if (!is.null(state_sets)) {
     validate_avg_time_state_sets(state_sets)
   }
-  setup <- avg_comparison_setup(
+  setup <- comparison_setup(
     model = model,
     newdata = newdata,
     variables = variables,
@@ -201,7 +201,7 @@ state_time <- function(
     settings = settings,
     include_re = include_re
   )
-  profile_cols <- profile_output_columns(
+  profile_cols <- validate_newdata_output_columns(
     setup$newdata_pred,
     time_var = settings$time_var,
     reserved = c(

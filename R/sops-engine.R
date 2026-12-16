@@ -108,8 +108,6 @@ soprob_markov_r_engine <- function(
 
   ftype <- if (inherits(object, "blrm")) {
     "rmsb"
-  } else if (inherits(object, "robcov_vglm")) {
-    "robcov"
   } else if (inherits(object, "orm")) {
     "rms"
   } else {
@@ -152,12 +150,9 @@ soprob_markov_r_engine <- function(
   }
 
   # Define prediction function
-  prd <- switch(
-    ftype,
-    rms = function(obj, d) predict_orm_response_markov(obj, d),
-    vglm = function(obj, d) predict_vglm_response_markov(obj, d),
-    rmsb = function(obj, d) {
-      predict_blrm_response_markov(
+  prd <- if (ftype == "rmsb") {
+    function(obj, d) {
+      model_predict_response(
         obj,
         d,
         include_re = include_re,
@@ -166,19 +161,21 @@ soprob_markov_r_engine <- function(
         gamma_draws = gamma_draws_arg,
         prediction_cache = prediction_cache_arg
       )
-    },
-    robcov = function(obj, d) predict_vglm_response_markov(obj$vglm_fit, d)
-  )
+    }
+  } else {
+    function(obj, d) model_predict_response(obj, d)
+  }
 
   # Prepare dimensions
   n_pat <- nrow(data)
   n_times <- length(times)
-  ylevel_names <- as_state_labels(y_levels)
-  absorb_names <- as_state_labels(settings$absorb)
+  state_partition <- partition_absorbing_states(y_levels, settings$absorb)
+  ylevel_names <- state_partition$y_labels
+  absorb_names <- state_partition$absorb_labels
   n_states <- length(ylevel_names)
-  absorb_idx <- which(ylevel_names %in% absorb_names)
-  non_absorb_idx <- setdiff(seq_len(n_states), absorb_idx)
-  yna <- ylevel_names[non_absorb_idx] # Non-absorbing states
+  absorb_idx <- state_partition$absorb_idx
+  non_absorb_idx <- state_partition$non_absorb_idx
+  yna <- state_partition$non_absorb_labels # Non-absorbing states
   n_yna <- length(yna)
 
   # Check Bayesian draws
@@ -212,7 +209,7 @@ soprob_markov_r_engine <- function(
 
   # Predict probabilities at T1
   p_t1 <- prd(object, data) # Returns [n_pat x n_states] or [nd x n_pat x n_states]
-  check_transition_probabilities(p_t1, "the first SOP time point")
+  check_no_na_values(p_t1, "the first SOP time point")
   check_crossed_thresholds(p_t1, n_pat, times[1L], n_draws = n_draws_total)
 
   if (nd == 0) {
@@ -272,7 +269,7 @@ soprob_markov_r_engine <- function(
     # This returns matrix: [ (n_pat * n_yna) x n_states ]
     # Rows 1:N are transitions from State 1, Rows N+1:2N from State 2, etc.
     trans_probs <- prd(object, edata_base)
-    check_transition_probabilities(trans_probs, paste0("SOP time point ", it))
+    check_no_na_values(trans_probs, paste0("SOP time point ", it))
     check_crossed_thresholds(
       trans_probs,
       n_pat,
@@ -334,7 +331,7 @@ soprob_markov_r_engine <- function(
 
 # The number of cut-points (threshold coefficients) of a fitted model, or NULL
 # when the object does not record it. A `vglm` fit has one row per cut-point
-# in each constraint matrix (as in `get_effective_coefs()`); `orm` and `blrm`
+# in each constraint matrix (as in `model_gamma_matrix()`); `orm` and `blrm`
 # fits store their number of intercepts, one per cut-point, in `non.slopes`.
 # A `blrm` partial proportional odds fit adds `tau` coefficients, not
 # intercepts, so `non.slopes` still counts its cut-points.
@@ -360,22 +357,7 @@ fitted_threshold_count <- function(model) {
   NULL
 }
 
-match_state_indices <- function(values, ylevel_names, varname) {
-  idx <- match(as.character(values), ylevel_names)
-  if (anyNA(idx)) {
-    bad <- unique(as.character(values[is.na(idx)]))
-    mostr_abort(
-      "Values in `",
-      varname,
-      "` are not states of the fitted model: ",
-      paste(utils::head(bad, 5), collapse = ", "),
-      if (length(bad) > 5) " ..." else ""
-    )
-  }
-  idx
-}
-
-check_transition_probabilities <- function(probs, context) {
+check_no_na_values <- function(probs, context) {
   if (!anyNA(probs)) {
     return(invisible(NULL))
   }
@@ -409,8 +391,9 @@ soprob_markov_second_order_run <- function(
   n_pat <- nrow(data)
   n_times <- length(times)
   n_states <- length(ylevel_names)
-  absorb_idx <- which(ylevel_names %in% absorb_names)
-  non_absorb_idx <- setdiff(seq_len(n_states), absorb_idx)
+  state_partition <- partition_absorbing_states(ylevel_names, absorb_names)
+  absorb_idx <- state_partition$absorb_idx
+  non_absorb_idx <- state_partition$non_absorb_idx
   # SOP calls refuse starting rows in an absorbing state before predicting
   # (`stop_absorbing_start()`), so every patient's first visit is predicted
   # from a non-absorbing history.
@@ -460,7 +443,7 @@ soprob_markov_second_order_run <- function(
   # took 26 s and 0.43 GB, 18 pairs (the 256 MiB default until then) 29 s and
   # 1.6 GB, all pairs 31 s and 2.2 GB. Smaller chunks cost no time, so the
   # default is 32 MiB (2 pairs there). See dev/decisions.md.
-  budget <- getOption("mostr.second_order_working_bytes", 32 * 1024^2)
+  budget <- mostr_option("second_order_working_bytes")
   draw_factor <- max(1L, nd)
   bytes_per_pair <- max(1, draw_factor * n_pat * n_states * 8 * 3)
   pair_chunk_size <- max(1L, min(n_pairs, floor(budget / bytes_per_pair)))
@@ -506,7 +489,7 @@ soprob_markov_second_order_run <- function(
           p_var = p_var
         )
         trans_probs <- prd(object, edata)
-        check_transition_probabilities(
+        check_no_na_values(
           trans_probs,
           paste0("second-order SOP time point ", it)
         )
@@ -572,7 +555,7 @@ soprob_markov_second_order_run <- function(
           p_var = p_var
         )
         trans_probs <- prd(object, edata)
-        check_transition_probabilities(
+        check_no_na_values(
           trans_probs,
           paste0("second-order SOP time point ", it)
         )
