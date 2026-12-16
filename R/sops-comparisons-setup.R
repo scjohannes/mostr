@@ -163,7 +163,11 @@ previous_state_prototype <- function(model, newdata, column) {
   sources <- list(
     markov_model_refit_data(model),
     newdata,
-    markov_model_metadata_attr(model, "markov_starting_profile_data")
+    if (inherits(model, "mostm")) {
+      model$data$starting_profiles
+    } else {
+      markov_model_metadata_attr(model, "markov_starting_profile_data")
+    }
   )
   for (data in sources) {
     if (is.data.frame(data) && column %in% names(data)) {
@@ -302,7 +306,7 @@ comparison_setup <- function(
   newdata_supplied <- data_res$newdata_supplied
 
   id_var <- markov_require_id_var(model, settings$id_var)
-  if (inherits(model, "blrm") && isTRUE(include_re)) {
+  if (is_blrm_model(model) && isTRUE(include_re)) {
     validate_markov_id_var(id_var, newdata_orig, "newdata")
   }
 
@@ -556,7 +560,7 @@ set_avg_comparison_attrs <- function(
     }
   }
 
-  if (inherits(model, "blrm")) {
+  if (is_blrm_model(model)) {
     attr(result, "method") <- "posterior"
     attr(result, "engine") <- "posterior"
     attr(result, "conf_level") <- conf_level

@@ -950,8 +950,8 @@ interpolated_ci_from_draws <- function(
 #'    to visit `1:4`.
 #' 2. Fit the Markov model with the visit index as a factor.
 #' 3. Compute visit-scale SOPs with [sops()] or [avg_sops()].
-#' 4. Use `interpolate_sops()` or `time_in_state(..., time_map = ...)` for
-#'    real-day summaries.
+#' 4. Use `interpolate_sops()`, or [avg_state_time()] / [state_time()] with
+#'    `time_map`, for real-day summaries.
 #'
 #' With RCT standardization from [avg_sops()], the empirical baseline anchor is
 #' shared across treatment counterfactual groups. When `variables` in

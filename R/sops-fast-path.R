@@ -34,14 +34,12 @@
 #'
 #' @keywords internal
 markov_msm_build <- function(model, newdata, times = NULL, settings) {
-  if (inherits(model, "robcov_vglm")) {
-    model <- model$vglm_fit
-  }
-  is_orm <- inherits(model, "orm")
-  if (!is_orm && !inherits(model, "vglm")) {
+  fit <- sops_model_fit(model)
+  is_orm <- inherits(fit, "orm")
+  if (!is_orm && !inherits(fit, "vglm")) {
     mostr_abort("markov_msm_build() supports only vglm and orm models.")
   }
-  Gamma <- model_gamma_matrix(model)
+  Gamma <- model_gamma_matrix(fit)
   validate_sop_state_count(nrow(Gamma), settings$y_levels)
   time_res <- resolve_sop_times(
     model,
@@ -86,12 +84,12 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
   # The design matrix columns used by the effective coefficient matrix. For
   # inline transforms such as rms::rcs(), model.matrix() uses the fitted terms
   # object's predvars, including stored knot locations.
-  terms <- if (!is_orm) stats::delete.response(stats::terms(model))
+  terms <- if (!is_orm) stats::delete.response(stats::terms(fit))
   design <- function(data) {
     X <- if (is_orm) {
-      model_design_matrix(model, data, include_intercept = TRUE)
+      model_design_matrix(fit, data, include_intercept = TRUE)
     } else {
-      model_design_matrix(model, data, terms = terms)
+      model_design_matrix(fit, data, terms = terms)
     }
     missing_cols <- setdiff(colnames(Gamma), colnames(X))
     if (length(missing_cols) > 0L) {

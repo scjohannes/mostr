@@ -95,10 +95,11 @@ compile_sop_execution_plan <- function(
       )
     )
   }
+  fit <- sops_model_fit(model)
   structure(
     list(
       version = 1L,
-      model_class = class(model)[1L],
+      model_class = class(fit)[1L],
       link = "logit",
       recursion_order = if (second_order) 2L else 1L,
       times = components$times,

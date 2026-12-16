@@ -56,21 +56,11 @@
 #'
 #' For frequentist models, pass the result to [inferences()]. Because each
 #' profile's starting state and covariates are held as given, every method
-#' reflects uncertainty in the model coefficients only:
-#' \itemize{
-#'   \item `method = "delta"` uses conditional variance, \eqn{G V_\beta
-#'     G^\top}, where \eqn{G} holds the derivatives of the totals with respect
-#'     to the model coefficients and \eqn{V_\beta} is their covariance. It
-#'     supports first-order full proportional-odds `orm`, `vglm`, and
-#'     `robcov_vglm` fits; [stats::vcov()] then returns the covariance between
-#'     rows.
-#'   \item `method = "mvn"` or `"fwb"` compute every
-#'     profile's totals within each coefficient draw or weighted refit. For
-#'     the stored profiles, FWB draws also carry each
-#'     patient's weight in that draw (`fwb_weight`);
-#'     averaging a draw's totals with these weights reproduces the
-#'     [avg_state_time()] draw. See [get_draws()].
-#' }
+#' reflects uncertainty in the model coefficients only: `method = "mvn"` and
+#' `method = "fwb"` compute every profile's totals within each coefficient draw
+#' or weighted refit. For the stored profiles, FWB draws also carry each
+#' patient's weight in that draw (`fwb_weight`); averaging a draw's totals with
+#' these weights reproduces the [avg_state_time()] draw. See [get_draws()].
 #' The ordinary resampling bootstrap (`method = "bootstrap"`) is not
 #' available, because a resampled data set can lack outcome states that the
 #' fixed profiles need.
@@ -105,8 +95,8 @@
 #' patients <- model_data[model_data$time == 1, ][1:3, ]
 #'
 #' # Each patient's expected days outside hospital over days 1 to 14 under
-#' # control and under treatment, with confidence intervals from the delta
-#' # method
+#' # control and under treatment, with intervals from 20 draws of the
+#' # coefficients; use 1000 or more in an analysis
 #' days_home <- state_time(
 #'   fit,
 #'   newdata = patients,
@@ -114,7 +104,7 @@
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
 #' )
-#' inferences(days_home, method = "delta")
+#' inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' @export
 state_time <- function(
@@ -236,7 +226,7 @@ state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
+    return_draws = is_blrm_model(model),
     ...
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)

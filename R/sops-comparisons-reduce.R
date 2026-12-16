@@ -447,7 +447,7 @@ avg_comparison_time_benefit_point <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm") || isTRUE(return_draws),
+    return_draws = is_blrm_model(model) || isTRUE(return_draws),
     ...
   )
 

@@ -4,8 +4,7 @@
 #' Markov transition model. Frequentist first-order models use the optimized
 #' native engine; other supported workflows use an engine written in R.
 #'
-#' @param model A Markov transition model fitted by [mostm()], including the
-#'   `robcov_vglm` object that the vglm engine returns. Models
+#' @param model A Markov transition model fitted by [mostm()]. Models
 #'   fitted directly with rms, VGAM, or rmsb are not supported.
 #' @param newdata A data frame containing one baseline prediction row per
 #'   patient or profile.
@@ -78,6 +77,39 @@ soprob_markov <- function(
   )
 }
 
+# Unwrap a `mostm` object (Option A1) or legacy `robcov_vglm` to its raw engine
+# fit (`orm`, `vglm`, or `blrm`).
+sops_model_fit <- function(model) {
+  if (inherits(model, "mostm")) {
+    return(model$fit)
+  }
+  if (inherits(model, "robcov_vglm")) {
+    return(model$vglm_fit)
+  }
+  model
+}
+
+sops_model_engine <- function(model) {
+  if (inherits(model, "mostm")) {
+    return(model$engine)
+  }
+  fit <- sops_model_fit(model)
+  if (inherits(fit, "blrm")) {
+    return("blrm")
+  }
+  if (inherits(fit, "vglm")) {
+    return("vglm")
+  }
+  if (inherits(fit, "orm")) {
+    return("orm")
+  }
+  NULL
+}
+
+is_blrm_model <- function(model) {
+  identical(sops_model_engine(model), "blrm")
+}
+
 # The SOP array for `newdata` under resolved `settings` (from
 # `resolve_markov_settings()`). Package code calls this rather than
 # `soprob_markov()`, because its settings are already resolved and bootstrap
@@ -112,18 +144,18 @@ predict_markov_sops <- function(
       ...
     )
   }
-  model_fast <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  vglm_fast <- inherits(model_fast, "vglm") &&
-    methods::is(model_fast, "vglm") &&
+  fit <- sops_model_fit(model)
+  vglm_fast <- inherits(fit, "vglm") &&
+    methods::is(fit, "vglm") &&
     isTRUE(tryCatch(
-      !is.null(methods::slot(model_fast, "constraints")),
+      !is.null(methods::slot(fit, "constraints")),
       error = function(e) FALSE
     ))
-  orm_fast <- inherits(model_fast, "orm") && !inherits(model_fast, "blrm")
+  orm_fast <- inherits(fit, "orm") && !inherits(fit, "blrm")
   use_fast <- (vglm_fast || orm_fast) && length(dots) == 0L
 
   if (!use_fast) {
-    if (!inherits(model_fast, "blrm")) {
+    if (!is_blrm_model(model)) {
       reason <- if (length(dots) > 0L) {
         "additional backend arguments need the R engine."
       } else {
@@ -134,11 +166,11 @@ predict_markov_sops <- function(
     return(run_r_engine())
   }
 
-  validate_fast_previous_state_support(model_fast, settings)
+  validate_fast_previous_state_support(model, settings)
   fallback_condition <- NULL
   plan <- tryCatch(
     compile_sop_execution_plan(
-      model = model_fast,
+      model = model,
       newdata = newdata,
       times = times,
       settings = settings,
@@ -154,7 +186,7 @@ predict_markov_sops <- function(
     return(run_r_engine())
   }
   resolved_times <- plan$times
-  out <- run_sop_execution_plan(plan, model_gamma_matrix(model_fast))
+  out <- run_sop_execution_plan(plan, model_gamma_matrix(fit))
   dimnames(out) <- list(
     rownames(newdata),
     resolved_times,

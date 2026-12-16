@@ -7,8 +7,7 @@
 #' Time terms of the formula, such as splines of time, are evaluated from the
 #' time column at each visit.
 #'
-#' @param model A model fitted by `mostm()`: an `orm` fit, a `blrm` fit, or
-#'   the `robcov_vglm` object of the vglm engine (or the `vglm` fit inside it).
+#' @param model A model fitted by `mostm()`.
 #' @param newdata A data frame containing the baseline covariates for the prediction.
 #'   Rows represent unique patients. Columns must contain baseline covariates and
 #'   initial values for time-varying variables.
@@ -106,9 +105,11 @@ soprob_markov_r_engine <- function(
   n_draws_total <- dots$.n_draws_total
   prediction_cache_arg <- if (is.null(p2_var)) dots$.prediction_cache else NULL
 
-  ftype <- if (inherits(object, "blrm")) {
+  fit <- sops_model_fit(object)
+  engine <- sops_model_engine(object)
+  ftype <- if (identical(engine, "blrm")) {
     "rmsb"
-  } else if (inherits(object, "orm")) {
+  } else if (identical(engine, "orm")) {
     "rms"
   } else {
     "vglm"
@@ -146,14 +147,14 @@ soprob_markov_r_engine <- function(
   draw_indices <- NULL
   if (ftype == "rmsb") {
     draw_indices <- draw_indices_arg %||%
-      select_posterior_draws(object, n_draws, seed)
+      select_posterior_draws(fit, n_draws, seed)
   }
 
   # Define prediction function
   prd <- if (ftype == "rmsb") {
     function(obj, d) {
       model_predict_response(
-        obj,
+        sops_model_fit(obj),
         d,
         include_re = include_re,
         id_var = settings$id_var,
@@ -163,7 +164,7 @@ soprob_markov_r_engine <- function(
       )
     }
   } else {
-    function(obj, d) model_predict_response(obj, d)
+    function(obj, d) model_predict_response(sops_model_fit(obj), d)
   }
 
   # Prepare dimensions
@@ -179,7 +180,7 @@ soprob_markov_r_engine <- function(
   n_yna <- length(yna)
 
   # Check Bayesian draws
-  nd <- if (ftype == "rmsb" && length(object$draws)) length(draw_indices) else 0
+  nd <- if (ftype == "rmsb" && length(fit$draws)) length(draw_indices) else 0
 
   # Initialize Output Array
   # Structure: [Patients, Time, States]
@@ -336,11 +337,9 @@ soprob_markov_r_engine <- function(
 # A `blrm` partial proportional odds fit adds `tau` coefficients, not
 # intercepts, so `non.slopes` still counts its cut-points.
 fitted_threshold_count <- function(model) {
-  if (inherits(model, "robcov_vglm")) {
-    model <- model$vglm_fit
-  }
-  if (inherits(model, "vglm")) {
-    constraint_list <- tryCatch(VGAM::constraints(model), error = function(e) {
+  fit <- sops_model_fit(model)
+  if (inherits(fit, "vglm")) {
+    constraint_list <- tryCatch(VGAM::constraints(fit), error = function(e) {
       NULL
     })
     if (length(constraint_list) == 0L) {
@@ -348,8 +347,8 @@ fitted_threshold_count <- function(model) {
     }
     return(nrow(constraint_list[[1L]]))
   }
-  if (inherits(model, c("orm", "blrm"))) {
-    count <- model$non.slopes
+  if (inherits(fit, c("orm", "blrm"))) {
+    count <- fit$non.slopes
     if (length(count) == 1L && is.numeric(count) && !is.na(count)) {
       return(as.integer(count))
     }

@@ -102,38 +102,18 @@
 #' average, so the result is not the same as repeating each patient according
 #' to their weight.
 #'
-#' `inferences(method = "delta")` provides analytical standard errors and
-#' symmetric normal (Wald) confidence intervals (`estimate +/- z * std.error`).
-#' These intervals are not restricted to the possible range of time and can,
-#' for example, extend below zero. Its default
-#' `vcov = "unconditional"` accounts for coefficient estimation and for which
-#' patients were sampled, including their observed starting states. Use
-#' `vcov = "conditional"` to treat the patients' starting states and
-#' covariates as given and account only for coefficient estimation. Supplied
-#' `newdata`, and models fitted with case weights, require conditional
-#' variance. When `variables` sets the
-#' previous-state variable (a counterfactual starting state), the baseline
-#' starts in that state and only conditional variance is available
-#' (`method = "delta", vcov = "conditional"` or `method = "mvn"`). The
-#' analytical method supports first-order full proportional-odds frequentist
-#' models; analytical inference with `by` is not supported. See [inferences()]
-#' for additional model restrictions.
-#'
-#' Extract the analytical covariance matrix with `vcov(result)`. It contains a
-#' covariance for every pair of rows, including different state sets and
-#' counterfactual scenarios. Its diagonal entries are variances; their square
-#' roots are the reported standard errors.
-#'
-#' The simulation and resampling methods of [inferences()] differ in which
-#' sources of uncertainty they include:
-#' * `method = "mvn"` draws model coefficients from their estimated
-#'   multivariate normal distribution and keeps the patients, and therefore
-#'   the distribution of starting states, fixed. It is comparable to
-#'   conditional variance, so its intervals are typically narrower than the
-#'   default analytical intervals.
+#' For frequentist models, pass the result to [inferences()] for confidence
+#' intervals. Its methods differ in which sources of uncertainty they include:
+#' * `method = "mvn"` (the default) draws model coefficients from their
+#'   estimated multivariate normal distribution and keeps the patients, and
+#'   therefore their starting states and covariates, fixed (conditional
+#'   variance).
 #' * `method = "bootstrap"` and `method = "fwb"` (fractional weighted
-#'   bootstrap) re-draw or re-weight patients, including their starting
-#'   states. They are comparable to unconditional variance.
+#'   bootstrap) refit the model on resampled or re-weighted patients,
+#'   accounting for both coefficient estimation and patient sampling
+#'   (unconditional variance) when `newdata` is omitted. When `variables`
+#'   sets the previous-state variable (a counterfactual starting state), only
+#'   conditional variance (`method = "mvn"`) is supported.
 #'
 #' Each of these methods, and posterior summaries for `blrm` models, first
 #' converts every draw of occupancy probabilities into time totals and then
@@ -144,7 +124,7 @@
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
 #'
-#' @seealso [avg_sops()], [avg_comparisons()], [time_in_state()], [inferences()]
+#' @seealso [avg_sops()], [state_time()], [avg_comparisons()], [inferences()]
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
@@ -158,9 +138,14 @@
 #' )
 #'
 #' # Expected number of days in each state over days 1 to 14, averaged over
-#' # the fitted patients' own starting states and treatments, with confidence
-#' # intervals from the delta method
-#' inferences(avg_state_time(fit, times = 1:14), method = "delta")
+#' # the fitted patients' own starting states and treatments, with intervals
+#' # from 20 draws of the coefficients; use 1000 or more in an analysis
+#' inferences(
+#'   avg_state_time(fit, times = 1:14),
+#'   method = "mvn",
+#'   n_draws = 20,
+#'   seed = 1
+#' )
 #'
 #' # Days outside hospital and days in hospital, with all patients under
 #' # control and then all under treatment
@@ -171,7 +156,7 @@
 #'   times = 1:14,
 #'   time_unit = "days"
 #' )
-#' inferences(days_by_arm, method = "delta")
+#' inferences(days_by_arm, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' @export
 avg_state_time <- function(
@@ -274,7 +259,7 @@ avg_state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
+    return_draws = is_blrm_model(model),
     extra_args = extra_args
   )
   state_sets <- normalize_comparison_state_sets(

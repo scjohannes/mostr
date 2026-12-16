@@ -175,11 +175,13 @@ stop_include_re_without_blrm <- function(model, include_re) {
   if (!isTRUE(include_re)) {
     return(invisible(NULL))
   }
-  fit <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (inherits(fit, "blrm")) {
+  if (is_blrm_model(model)) {
     return(invisible(NULL))
   }
-  engine <- markov_model_engine(model) %||% class(fit)[1]
+  fit <- sops_model_fit(model)
+  engine <- sops_model_engine(model) %||%
+    markov_model_engine(model) %||%
+    class(fit)[1]
   mostr_abort(
     "`include_re = TRUE` adds each patient's random effect to the ",
     "predictions, and only models fitted with `rmsb::blrm()` ",
@@ -369,7 +371,7 @@ stop_missing_predictors <- function(
       settings$time_var,
       settings$gap_var,
       settings$id_var,
-      if (inherits(model, "blrm")) blrm_cluster_var(model),
+      if (is_blrm_model(model)) blrm_cluster_var(sops_model_fit(model)),
       set_columns
     )
   )
@@ -458,18 +460,10 @@ stop_by_names_set_variable <- function(by, variables, fn) {
   )
 }
 
-# Delta inference refuses second-order models, so for them only MVN draws
-# are offered.
 stop_starting_state_conditional_only <- function(object) {
-  advice <- if (is.null(markov_result_settings(object)$p2_var)) {
-    'use `method = "delta", vcov = "conditional"` or `method = "mvn"`.'
-  } else {
-    'use `method = "mvn"`.'
-  }
   mostr_abort(
     "Setting the starting state with `variables` supports only conditional ",
-    "variance: ",
-    advice
+    "variance: use `method = \"mvn\"`."
   )
 }
 

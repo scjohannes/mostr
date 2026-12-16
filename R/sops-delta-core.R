@@ -28,6 +28,12 @@ delta_assert_bytes <- function(
 }
 
 sop_delta_backend_model <- function(model) {
+  if (inherits(model, "mostm")) {
+    if (is.null(model$fit)) {
+      mostr_abort("A `mostm` model must retain its underlying engine fit.")
+    }
+    return(model$fit)
+  }
   if (inherits(model, "robcov_vglm")) {
     if (is.null(model$vglm_fit) || !inherits(model$vglm_fit, "vglm")) {
       mostr_abort(
@@ -170,7 +176,7 @@ get_effective_coef_map <- function(model) {
     )
   } else {
     mostr_abort(
-      "Analytical SOP inference supports only `vglm`, `robcov_vglm`, and `orm` models."
+      "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
     )
   }
 

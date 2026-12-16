@@ -29,8 +29,7 @@
 #'   averaged profiles; drop or impute those patients first. Groups use each
 #'   profile's observed values, so naming the
 #'   compared variable, for example `by = "tx"`, gives the average effect among
-#'   the untreated and among the treated; analytical intervals
-#'   (`method = "delta"`) are not available with `by`. For
+#'   the untreated and among the treated. For
 #'   `comparison = "ratio"`, that average is the ratio of the averaged
 #'   summaries, not the average of the profiles' ratios.
 #' @param return_draws Logical. For `blrm`, store the posterior draws of each
@@ -72,24 +71,13 @@
 #'
 #' For frequentist models, pass the result to [inferences()]. Because each
 #' profile's starting state and covariates are held as given, every method
-#' reflects uncertainty in the model coefficients only:
-#' \itemize{
-#'   \item `method = "delta"` uses conditional variance. For one profile, the
-#'     derivative of a difference with respect to the coefficients is the
-#'     derivative of the comparison scenario's summary minus that of the
-#'     reference scenario, and its variance is \eqn{G V_\beta G^\top}, where
-#'     \eqn{G} holds these derivatives and \eqn{V_\beta} is the coefficient
-#'     covariance. It supports differences of SOPs and of time in states for
-#'     first-order full proportional-odds `orm`, `vglm`, and `robcov_vglm`
-#'     fits; [stats::vcov()] then returns the covariance between rows.
-#'   \item `method = "mvn"` or `"fwb"` predict every
-#'     profile under each compared value within each coefficient draw or
-#'     weighted refit, and compute the comparisons within that draw before
-#'     forming the intervals. For the stored profiles, FWB
-#'     draws also carry each patient's weight in that draw
-#'     (`fwb_weight`); averaging a draw's comparisons with these weights
-#'     reproduces the [avg_comparisons()] draw. See [get_draws()].
-#' }
+#' reflects uncertainty in the model coefficients only: `method = "mvn"` and
+#' `method = "fwb"` predict every profile under each compared value within each
+#' coefficient draw or weighted refit, and compute the comparisons within that
+#' draw before forming the intervals. For the stored profiles, FWB draws also
+#' carry each patient's weight in that draw (`fwb_weight`); averaging a draw's
+#' comparisons with these weights reproduces the [avg_comparisons()] draw. See
+#' [get_draws()].
 #' The ordinary resampling bootstrap (`method = "bootstrap"`) is not
 #' available, because a resampled data set can lack outcome states that the
 #' fixed profiles need.
@@ -128,7 +116,8 @@
 #' patients <- model_data[model_data$time == 1, ][1:3, ]
 #'
 #' # For each patient, treatment minus control in the probability of being
-#' # outside hospital on each day, with delta-method confidence intervals
+#' # outside hospital on each day, with intervals from 20 draws of the
+#' # coefficients; use 1000 or more in an analysis
 #' home_difference <- comparisons(
 #'   fit,
 #'   newdata = patients,
@@ -136,7 +125,12 @@
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
 #' )
-#' home_difference <- inferences(home_difference, method = "delta")
+#' home_difference <- inferences(
+#'   home_difference,
+#'   method = "mvn",
+#'   n_draws = 20,
+#'   seed = 1
+#' )
 #' home_difference[home_difference$time == 14, ]
 #'
 #' # The difference in expected days outside hospital over days 1 to 14
@@ -148,7 +142,7 @@
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
 #' )
-#' inferences(days_difference, method = "delta")
+#' inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # The same difference for every fitted patient, averaged within groups of
 #' # patients with the same starting state
@@ -264,7 +258,7 @@ comparisons <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
+    return_draws = is_blrm_model(model),
     ...
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)

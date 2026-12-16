@@ -117,14 +117,14 @@ delta_validate_sop_scope <- function(object, model, by) {
       "supported."
     )
   }
-  model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (!inherits(model_plan, c("orm", "vglm")) || inherits(model_plan, "blrm")) {
+  fit <- sop_delta_backend_model(model)
+  if (!inherits(fit, c("orm", "vglm")) || inherits(fit, "blrm")) {
     mostr_abort(
-      "Analytical delta inference currently supports frequentist `orm`, ",
-      "`vglm`, and `robcov_vglm` models."
+      "Analytical delta inference currently supports frequentist `orm` ",
+      "and `vglm` models."
     )
   }
-  invisible(model_plan)
+  invisible(model)
 }
 
 delta_compile_plan <- function(object, model_plan, newdata, times) {

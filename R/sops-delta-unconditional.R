@@ -157,7 +157,12 @@ delta_validate_named_matrix <- function(
 }
 
 delta_fitting_row_count <- function(model) {
-  if (inherits(model, "robcov_vglm")) {
+  if (inherits(model, "mostm")) {
+    scores <- model$vcov$info$scores
+    if (is.matrix(scores)) {
+      return(nrow(scores))
+    }
+  } else if (inherits(model, "robcov_vglm")) {
     if (!is.matrix(model$scores)) {
       mostr_abort(
         "The `robcov_vglm` object does not contain row-aligned score ",
@@ -504,7 +509,7 @@ delta_reject_weighted_unconditional <- function(model) {
 }
 
 delta_reject_penalized_orm_unconditional <- function(model) {
-  if (!orm_fit_is_penalized(model)) {
+  if (!orm_fit_is_penalized(sop_delta_backend_model(model))) {
     return(invisible(NULL))
   }
 
@@ -547,90 +552,149 @@ get_delta_cluster_vcov <- function(model, cluster = NULL, vcov = NULL) {
 
   cluster_info <- resolve_delta_cluster(model, cluster = cluster)
   fit <- sop_delta_backend_model(model)
+  is_mostm <- inherits(model, "mostm")
+  stored_info <- if (is_mostm) model$vcov$info else NULL
+  stored_vcov <- if (is_mostm) model$vcov$robust else NULL
 
   if (inherits(fit, "vglm")) {
-    stored_cluster_matches <- inherits(model, "robcov_vglm") &&
-      !is.null(model$cluster) &&
+    stored_cluster <- if (is_mostm) {
+      stored_info$cluster
+    } else if (inherits(model, "robcov_vglm")) {
+      model$cluster
+    } else {
+      NULL
+    }
+    stored_var <- if (is_mostm) {
+      stored_vcov
+    } else if (inherits(model, "robcov_vglm")) {
+      model$var
+    } else {
+      NULL
+    }
+    stored_cluster_matches <- !is.null(stored_cluster) &&
       identical(
-        as.character(model$cluster),
+        as.character(stored_cluster),
         as.character(cluster_info$cluster)
       )
-    use_stored <- inherits(model, "robcov_vglm") &&
+    use_stored <- (is_mostm || inherits(model, "robcov_vglm")) &&
       is.null(cluster) &&
-      !is.null(model$var) &&
+      !is.null(stored_var) &&
       stored_cluster_matches
-    robust <- if (use_stored) {
-      model
+    if (use_stored) {
+      covariance <- delta_validate_named_matrix(
+        stored_var,
+        names(beta),
+        "patient-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      meta_src <- if (is_mostm) stored_info else model
+      metadata <- delta_vglm_covariance_metadata(
+        meta_src,
+        "stored_robcov_vglm"
+      )
     } else {
-      robcov_vglm(
+      meta_src <- if (is_mostm) {
+        stored_info
+      } else if (inherits(model, "robcov_vglm")) {
+        model
+      } else {
+        NULL
+      }
+      robust <- robcov_vglm(
         fit,
         cluster = cluster_info$cluster,
-        bread = if (inherits(model, "robcov_vglm")) {
-          model$bread_type %||% "observed"
-        } else {
-          "observed"
-        },
-        type = if (inherits(model, "robcov_vglm")) {
-          model$type %||% "HC0"
-        } else {
-          "HC0"
-        },
-        cadjust = if (inherits(model, "robcov_vglm")) {
-          model$cadjust %||% TRUE
-        } else {
-          TRUE
-        }
+        bread = meta_src$bread_type %||% "observed",
+        type = meta_src$type %||% "HC0",
+        cadjust = meta_src$cadjust %||% TRUE
+      )
+      covariance <- delta_validate_named_matrix(
+        robust$var,
+        names(beta),
+        "patient-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      metadata <- delta_vglm_covariance_metadata(
+        robust,
+        "computed_robcov_vglm"
       )
     }
-    covariance <- delta_validate_named_matrix(
-      robust$var,
-      names(beta),
-      "patient-cluster robust covariance",
-      positive_semidefinite = TRUE
-    )
-    metadata <- delta_vglm_covariance_metadata(
-      robust,
-      if (use_stored) "stored_robcov_vglm" else "computed_robcov_vglm"
-    )
   } else {
-    stored_metadata <- orm_robust_metadata(model)
-    use_stored <- is.null(cluster) &&
-      orm_stored_covariance_valid(model, cluster_info$cluster)
-    robust <- if (use_stored) {
-      model
+    stored_metadata <- if (is_mostm) {
+      stored_info
     } else {
-      robcov_orm(
+      orm_robust_metadata(model)
+    }
+    use_stored <- if (is_mostm) {
+      stored_cluster_matches <- !is.null(stored_info$cluster) &&
+        identical(
+          as.character(stored_info$cluster),
+          as.character(cluster_info$cluster)
+        )
+      identity_ok <- is.null(stored_info$covariance_identity) ||
+        identical(stored_vcov, stored_info$covariance_identity)
+      is.null(cluster) &&
+        !is.null(stored_vcov) &&
+        stored_cluster_matches &&
+        identity_ok
+    } else {
+      is.null(cluster) &&
+        orm_stored_covariance_valid(model, cluster_info$cluster)
+    }
+    if (use_stored) {
+      backend_covariance <- delta_normalize_orm_backend_matrix(
+        if (is_mostm) stored_vcov else model$var,
+        fit,
+        names(beta)
+      )
+      covariance <- delta_validate_named_matrix(
+        backend_covariance,
+        names(beta),
+        "patient-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      metadata <- list(
+        source = "stored_markov_robcov_orm",
+        covariance = "patient_cluster_robust",
+        backend = "orm",
+        type = stored_metadata$type,
+        cadjust = stored_metadata$cadjust,
+        adjustment_factor = stored_metadata$adjustment_factor,
+        bread_type = stored_metadata$bread_type %||%
+          stored_metadata$bread_convention,
+        n_clusters = stored_metadata$n_clusters
+      )
+    } else {
+      robust <- robcov_orm(
         fit,
         cluster = cluster_info$cluster,
         type = stored_metadata$type %||% "HC0",
         cadjust = stored_metadata$cadjust %||% TRUE
       )
+      robust_var <- if (!is.null(robust$var)) robust$var else robust$robust
+      robust_meta <- orm_robust_metadata(robust) %||% robust$info
+      backend_covariance <- delta_normalize_orm_backend_matrix(
+        robust_var,
+        fit,
+        names(beta)
+      )
+      covariance <- delta_validate_named_matrix(
+        backend_covariance,
+        names(beta),
+        "patient-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      metadata <- list(
+        source = "computed_markov_robcov_orm",
+        covariance = "patient_cluster_robust",
+        backend = "orm",
+        type = robust_meta$type,
+        cadjust = robust_meta$cadjust,
+        adjustment_factor = robust_meta$adjustment_factor,
+        bread_type = robust_meta$bread_type %||%
+          robust_meta$bread_convention,
+        n_clusters = robust_meta$n_clusters
+      )
     }
-    backend_covariance <- delta_normalize_orm_backend_matrix(
-      robust$var,
-      fit,
-      names(beta)
-    )
-    covariance <- delta_validate_named_matrix(
-      backend_covariance,
-      names(beta),
-      "patient-cluster robust covariance",
-      positive_semidefinite = TRUE
-    )
-    metadata <- list(
-      source = if (use_stored) {
-        "stored_markov_robcov_orm"
-      } else {
-        "computed_markov_robcov_orm"
-      },
-      covariance = "patient_cluster_robust",
-      backend = "orm",
-      type = orm_robust_metadata(robust)$type,
-      cadjust = orm_robust_metadata(robust)$cadjust,
-      adjustment_factor = orm_robust_metadata(robust)$adjustment_factor,
-      bread_type = orm_robust_metadata(robust)$bread_convention,
-      n_clusters = orm_robust_metadata(robust)$n_clusters
-    )
   }
 
   metadata$cluster_source <- cluster_info$metadata$source
@@ -688,7 +752,33 @@ get_delta_score_components <- function(model, cluster = NULL) {
   cluster_info <- resolve_delta_cluster(model, cluster = cluster)
   n_rows <- cluster_info$metadata$n_rows
 
-  if (inherits(model, "robcov_vglm")) {
+  stored_info <- if (inherits(model, "mostm")) model$vcov$info else NULL
+  has_stored_sandwich <- !is.null(stored_info) &&
+    is.matrix(stored_info$scores) &&
+    is.matrix(stored_info$bread)
+
+  if (has_stored_sandwich) {
+    row_scores <- stored_info$scores
+    bread <- if (inherits(fit, "orm")) {
+      delta_normalize_orm_backend_matrix(
+        stored_info$bread,
+        fit,
+        names(beta)
+      )
+    } else {
+      stored_info$bread
+    }
+    bread_source <- if (inherits(fit, "vglm")) {
+      paste0("robcov_vglm_", stored_info$bread_type %||% "observed")
+    } else {
+      "rms_inverse_total_information"
+    }
+    component_metadata <- list(
+      bread_source = bread_source,
+      backend_hc_type_ignored = stored_info$type %||% NA_character_,
+      backend_cadjust_ignored = stored_info$cadjust %||% NA
+    )
+  } else if (inherits(model, "robcov_vglm")) {
     row_scores <- model$scores
     bread <- model$bread
     component_metadata <- list(

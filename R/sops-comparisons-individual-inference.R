@@ -261,11 +261,11 @@ check_comparison_replay <- function(object, setup, reduce_draw, model) {
 
 # Returns a function from a coefficient vector to the stacked SOP array.
 comparison_coefficient_predictor <- function(model, setup) {
-  model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (inherits(model_plan, c("vglm", "orm")) && !inherits(model_plan, "blrm")) {
+  fit <- sops_model_fit(model)
+  if (inherits(fit, c("vglm", "orm")) && !inherits(fit, "blrm")) {
     plan <- tryCatch(
       compile_sop_execution_plan(
-        model = model_plan,
+        model = model,
         newdata = setup$newdata_pred,
         times = setup$times,
         settings = setup$settings
@@ -279,7 +279,7 @@ comparison_coefficient_predictor <- function(model, setup) {
       return(function(beta) {
         run_sop_execution_plan(
           plan,
-          model_gamma_matrix(model_plan, beta = beta)
+          model_gamma_matrix(fit, beta = beta)
         )
       })
     }

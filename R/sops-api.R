@@ -7,12 +7,11 @@
 #' `variables`, each profile is predicted once for every requested value.
 #' [avg_sops()] averages these SOPs over the profiles.
 #'
-#' For supported frequentist models, pass the result to
-#' `inferences(method = "delta", vcov = "conditional")` for analytical
-#' confidence intervals. These account for coefficient estimation while
-#' treating the starting states and covariates used for prediction as given.
-#' `sops()` does not support unconditional analytical variance. See [inferences()]
-#' for model restrictions and other inference methods.
+#' For frequentist models, pass the result to [inferences()] for confidence
+#' intervals (`method = "mvn"` or `method = "fwb"`). Because each profile's
+#' starting state and covariates are held as given, these intervals reflect
+#' uncertainty in the estimated model coefficients. See [inferences()] for
+#' details.
 #'
 #' @param model A Markov transition model fitted with [mostm()] (using
 #'   `engine = "orm"`, `"vglm"`, or `"blrm"`). Models fitted directly with
@@ -198,14 +197,20 @@
 #' patient_sops[patient_sops$time == 14, ]
 #'
 #' # Each patient under control and under treatment, with confidence
-#' # intervals from the delta method
+#' # intervals from 20 draws of the coefficients; use 1000 or more in an
+#' # analysis
 #' sops_by_arm <- sops(
 #'   fit,
 #'   newdata = patients,
 #'   variables = list(tx = c(0, 1)),
 #'   times = 1:14
 #' )
-#' sops_by_arm <- inferences(sops_by_arm, method = "delta")
+#' sops_by_arm <- inferences(
+#'   sops_by_arm,
+#'   method = "mvn",
+#'   n_draws = 20,
+#'   seed = 1
+#' )
 #' sops_by_arm[sops_by_arm$time == 14 & sops_by_arm$state == "1", ]
 #'
 #' # SOPs of all fitted patients, averaged within each treatment arm; the same
@@ -301,7 +306,7 @@ sops_impl <- function(
   refit_data <- data_res$refit_data
   newdata_supplied <- data_res$newdata_supplied
   id_var <- markov_require_id_var(model, settings$id_var)
-  if (inherits(model, "blrm") && isTRUE(include_re)) {
+  if (is_blrm_model(model) && isTRUE(include_re)) {
     validate_markov_id_var(id_var, newdata_orig, "newdata")
   }
   if (!is.null(refit_data)) {
@@ -354,7 +359,7 @@ sops_impl <- function(
     stop_no_fitted_states()
   }
 
-  if (inherits(model, "blrm")) {
+  if (is_blrm_model(model)) {
     posterior_summary <- match.arg(posterior_summary)
     return(sops_blrm(
       model = model,
@@ -420,8 +425,9 @@ sops_blrm <- function(
   refit_data,
   newdata_supplied
 ) {
+  fit <- sops_model_fit(model)
   y_levels <- settings$y_levels
-  draw_indices <- select_posterior_draws(model, n_draws, seed)
+  draw_indices <- select_posterior_draws(fit, n_draws, seed)
   n_pat <- nrow(newdata)
   n_times <- length(times)
   n_states <- length(y_levels)
@@ -451,7 +457,7 @@ sops_blrm <- function(
     chunk_size = mostr_option("blrm_chunk_size") %||%
       posterior_chunk_size(n_cells, n_requested)
   )
-  gamma_draws <- cache_blrm_gamma_draws(model, draw_indices, include_re)
+  gamma_draws <- cache_blrm_gamma_draws(fit, draw_indices, include_re)
   prediction_cache <- if (is.null(settings$p2_var)) {
     cache <- new.env(parent = emptyenv())
     cache$cursor <- 0L
@@ -773,20 +779,16 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' themselves need to preserve total probability. Draw-level probabilities
 #' stored with `return_draws = TRUE` remain normalized within each draw.
 #'
-#' For supported frequentist models, `inferences(method = "delta")` adds
-#' analytical confidence intervals. Its default `vcov = "unconditional"`
-#' accounts for coefficient estimation and sampling the patients used in the
-#' average. Use `vcov = "conditional"` to treat those patients' starting states
-#' and covariates as given and account only for coefficient estimation.
-#' User-supplied `newdata`, and models fitted with case weights, require the
-#' conditional choice. See [inferences()] for model restrictions.
+#' For frequentist models, pass the result to [inferences()] for confidence
+#' intervals (`method = "mvn"`, `"bootstrap"`, or `"fwb"`). See [inferences()]
+#' for details.
 #'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
 #'
-#' @seealso [sops()] for individual-level SOPs, [inferences()] for analytical,
-#'   simulation, or bootstrap
-#'   uncertainty and [avg_comparisons()] for specialized estimands.
+#' @seealso [sops()] for individual-level SOPs, [inferences()] for simulation
+#'   or bootstrap uncertainty and [avg_comparisons()] for specialized
+#'   estimands.
 #'
 #' @examples
 #' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
@@ -920,7 +922,7 @@ avg_sops_impl <- function(
   newdata_supplied <- data_res$newdata_supplied
 
   id_var <- markov_require_id_var(model, settings$id_var)
-  if (inherits(model, "blrm") && isTRUE(include_re)) {
+  if (is_blrm_model(model) && isTRUE(include_re)) {
     validate_markov_id_var(id_var, newdata_orig, "newdata")
   }
 
@@ -981,7 +983,7 @@ avg_sops_impl <- function(
     stop_no_fitted_states()
   }
 
-  if (inherits(model, "blrm")) {
+  if (is_blrm_model(model)) {
     posterior_summary <- match.arg(posterior_summary)
     result <- avg_sops_blrm(
       model = model,
@@ -1096,8 +1098,9 @@ avg_sops_blrm <- function(
   } else {
     posterior_group_setup(newdata_expanded, group_cols)
   }
+  fit <- sops_model_fit(model)
   prediction_data <- newdata_expanded[group_setup$rows, , drop = FALSE]
-  draw_indices <- select_posterior_draws(model, n_draws, seed)
+  draw_indices <- select_posterior_draws(fit, n_draws, seed)
   chunks <- split_draw_indices(
     draw_indices,
     chunk_size = mostr_option("blrm_avg_chunk_size") %||%
@@ -1106,7 +1109,7 @@ avg_sops_blrm <- function(
         length(draw_indices)
       )
   )
-  gamma_draws <- cache_blrm_gamma_draws(model, draw_indices, include_re)
+  gamma_draws <- cache_blrm_gamma_draws(fit, draw_indices, include_re)
   n_cells <- group_setup$n_groups * length(times) * length(y_levels)
   draw_values <- matrix(
     NA_real_,

@@ -27,9 +27,11 @@
 #' * [mostm()] fits the transition model. `engine = "orm"` (the default) uses
 #'   [rms::orm()], `engine = "vglm"` uses [VGAM::vglm()], which also fits
 #'   partial proportional-odds models, and `engine = "blrm"` fits a Bayesian
-#'   model with `rmsb::blrm()`. The functions for probabilities, times,
-#'   comparisons, confidence intervals and model checks need a fit made by
-#'   [mostm()], because it stores the patient data they use.
+#'   model with `rmsb::blrm()`. It returns a `mostm` object supporting standard
+#'   [stats::coef()], [stats::vcov()], [summary()], [print()],
+#'   [stats::logLik()], and [stats::formula()] methods. The functions for
+#'   probabilities, times, comparisons, confidence intervals and model checks
+#'   need a fit made by [mostm()], because it stores the patient data they use.
 #'
 #' @section Estimate state occupancy probabilities:
 #' All of these take `times`, the consecutive visits to predict (for example
@@ -50,8 +52,6 @@
 #' * [avg_state_time()] gives the expected total time in each state, or in a
 #'   set of states given by `state_sets`, averaged over patients.
 #' * [state_time()] gives the same for each patient.
-#' * [time_in_state()] adds up the time in chosen states from results you have
-#'   already calculated with [sops()], [avg_sops()] or [soprob_markov()].
 #'
 #' @section Compare treatments:
 #' * [avg_comparisons()] compares two or more values of one variable, usually
@@ -66,23 +66,17 @@
 #' [inferences()] adds standard errors, confidence intervals and, for
 #' comparisons, tests to any result above. Its `method` argument chooses how:
 #'
-#' * `method = "delta"` calculates the intervals from formulas, without random
-#'   draws, so it is fast and gives the same result every time. It works for
-#'   first-order, full proportional-odds models fitted with the `"orm"` or
-#'   `"vglm"` engine. Its `vcov` argument chooses the variance. **Conditional
-#'   variance** (`vcov = "conditional"`) accounts for the uncertainty in the
-#'   estimated model coefficients and treats the patients' starting states and
-#'   covariates as given. **Unconditional variance** (`vcov = "unconditional"`,
-#'   the default for averages) also accounts for which patients happened to
-#'   be sampled and for their role in estimating the coefficients. See
-#'   [the analytical confidence intervals article](https://scjohannes.github.io/mostr/articles/analytical-confidence-intervals.html).
 #' * `method = "mvn"` (the default) draws coefficient vectors from a
 #'   multivariate normal distribution and recalculates the result for each
 #'   draw. It works for every frequentist model, including partial
-#'   proportional-odds and second-order models.
+#'   proportional-odds and second-order models, and reflects uncertainty in the
+#'   estimated model coefficients while treating the patients' starting states
+#'   and covariates as given (conditional variance).
 #' * `method = "bootstrap"` refits the model to patients resampled with
 #'   replacement, and `method = "fwb"` (fractional weighted bootstrap) refits
-#'   it with a random positive weight for every patient. See
+#'   it with a random positive weight for every patient. When `newdata` is
+#'   omitted, these also account for which patients were sampled
+#'   (unconditional variance). See
 #'   [the article comparing MVN simulation and the bootstrap](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html) and
 #'   [the fractional weighted bootstrap article](https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html).
 #'
@@ -93,11 +87,8 @@
 #'
 #' * [get_draws()] returns the individual simulation or bootstrap draws, for
 #'   summaries of your own.
-#' * [vcov()][vcov.markov_sops] returns the covariance matrix of the estimates
-#'   after `method = "delta"`. Its `rows` argument selects the estimates, which
-#'   saves memory; the option `mostr.delta_max_bytes` caps the memory that
-#'   these calculations may use. [mostr_options] describes it and the other
-#'   options that limit memory use.
+#' * [mostr_options] describes the options that limit memory use in large
+#'   calculations.
 #'
 #' @section Plot results:
 #' * [plot_sops()] plots SOPs over time, as lines or stacked bars, from
@@ -127,21 +118,6 @@
 #'   model, either from a model of a published trial (the presets
 #'   [actt1_preset], [actt2_preset] and [violet_preset]) or from a model you
 #'   describe.
-#'
-#' @section Work with model coefficients and standard errors:
-#' These functions are used inside [inferences()] and are exported for users
-#' who want to check or extend its calculations.
-#'
-#' * [bootstrap_model_coefs()] refits the model to resampled patients and
-#'   returns the coefficients of each refit.
-#' * [get_vcov_robust()] returns a covariance matrix of the coefficients whose
-#'   standard errors allow for correlation between the transitions of one
-#'   patient.
-#' * [robcov_vglm()] computes such a covariance matrix for a [VGAM::vglm()]
-#'   fit; `engine = "vglm"` returns its result.
-#' * [set_coef()] replaces the coefficients of a fitted model.
-#' * [get_effective_coefs()] returns the coefficients as a matrix with one row
-#'   per threshold between states.
 #'
 #' @useDynLib mostr, .registration = TRUE
 "_PACKAGE"

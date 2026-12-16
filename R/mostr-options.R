@@ -48,17 +48,7 @@
 #'     The compiled engine keeps the design matrices of all visits in memory.
 #'     When they would need more than this, predictions use the R engine
 #'     instead, which gives the same results more slowly (about 3.6 times
-#'     slower for MVN inference in one measurement), and delta-method
-#'     inference stops with an error.}
-#'   \item{`mostr.delta_max_bytes`}{Default `256 * 1024^2` (256 MiB). The
-#'     largest single block of memory that delta-method inference
-#'     ([inferences()] with `method = "delta"`) may request: the derivatives
-#'     of each estimate with respect to each model coefficient, their
-#'     workspaces, and covariance blocks requested with [stats::vcov()]. A
-#'     calculation that would need more stops with an error that gives the
-#'     size it needs. Requesting fewer rows, for example fewer `times`, or
-#'     averaging with [avg_sops()] instead of keeping one row per profile,
-#'     reduces this memory.}
+#'     slower for MVN inference in one measurement).}
 #'   \item{`mostr.posterior_working_bytes`}{Default `256 * 1024^2` (256 MiB).
 #'     For `rmsb::blrm()` fits, posterior draws are processed in groups whose
 #'     working memory stays below this value. Smaller values use less memory
@@ -80,15 +70,14 @@
 #' @aliases mostr.max_batched_design_rows
 #' @aliases mostr.second_order_working_bytes
 #' @aliases mostr.execution_plan_max_bytes
-#' @aliases mostr.delta_max_bytes
 #' @aliases mostr.posterior_working_bytes
 #' @aliases mostr.max_sops_draw_cells
 #' @aliases mostr.blrm_chunk_size
 #' @aliases mostr.blrm_avg_chunk_size
 #' @seealso [inferences()], [sops()], [avg_sops()]
 #' @examples
-#' # Allow delta-method inference to use up to 512 MiB, then restore the
+#' # Allow posterior draw batching to use up to 512 MiB, then restore the
 #' # previous setting.
-#' old_options <- options(mostr.delta_max_bytes = 512 * 1024^2)
+#' old_options <- options(mostr.posterior_working_bytes = 512 * 1024^2)
 #' options(old_options)
 NULL

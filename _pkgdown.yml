@@ -36,9 +36,8 @@ reference:
       - avg_comparisons
       - comparisons
       - inferences
-      - time_in_state
+      - get_draws
       - interpolate_sops
-      - vcov.markov_sops
       - mostr_options
       - soprob_markov
   - title: Plot results and diagnose models
@@ -63,23 +62,6 @@ reference:
       - actt1_preset
       - actt2_preset
       - violet_preset
-  - title: Bootstrap and coefficient utilities
-    desc: >
-      Lower-level tools used by `inferences()`: bootstrap the model
-      coefficients, extract simulation or bootstrap draws, compute standard
-      errors that allow for repeated transitions of one patient, and replace
-      a model's coefficients.
-    contents:
-      - bootstrap_model_coefs
-      - get_draws
-      - get_effective_coefs
-      - get_vcov_robust
-      - set_coef
-      - robcov_vglm
-      - coef.robcov_vglm
-      - vcov.robcov_vglm
-      - print.robcov_vglm
-      - summary.robcov_vglm
 
 articles:
   - title: Get started
@@ -109,11 +91,9 @@ articles:
   - title: Confidence intervals and treatment comparisons
     navbar: Confidence intervals
     desc: >
-      Choose between analytical intervals (with conditional or unconditional
-      variance), simulation, the bootstrap, and Bayesian posterior intervals,
-      and compare treatments for all patients or for each patient.
+      Choose between simulation, the bootstrap, and Bayesian posterior
+      intervals, and compare treatments for all patients or for each patient.
     contents:
-      - articles/analytical-confidence-intervals
       - articles/mvn-vs-bootstrap-orm-sops
       - articles/fractional-weighted-bootstrap-sops
       - articles/bayesian-rmsb-sops

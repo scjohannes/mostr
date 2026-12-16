@@ -55,11 +55,9 @@
 #'   profiles. For `comparison = "ratio"`, a group's result is the ratio of
 #'   the group's averaged summaries. Intervals from [inferences()] with
 #'   `method = "mvn"`, `"bootstrap"`, or `"fwb"` follow
-#'   the same groups; analytical intervals (`method = "delta"`) are not
-#'   available with `by`. `FALSE` or `NULL` does not average and returns the
-#'   [comparisons()] result, one comparison per profile; analytical intervals
-#'   for it use conditional variance only, and the ordinary bootstrap is not
-#'   available.
+#'   the same groups. `FALSE` or `NULL` does not average and returns the
+#'   [comparisons()] result, one comparison per profile, where the ordinary
+#'   bootstrap is not available.
 #' @param times Required. The consecutive visits to include, in increasing
 #'   order, for example `times = 1:30`. Each value is one transition, so
 #'   leaving out visits does not skip time; see the section "Choosing visits"
@@ -117,15 +115,6 @@
 #' posterior SOP draws directly and therefore return uncertainty from
 #' `avg_comparisons()`.
 #'
-#' For supported frequentist models, `inferences(method = "delta")` provides
-#' analytical intervals for differences in SOPs or time in state. The default
-#' `vcov = "unconditional"` accounts for coefficient estimation and sampling
-#' the patients used in the averages. Use `vcov = "conditional"` to treat
-#' those patients' starting states and covariates as given and account only
-#' for coefficient estimation. User-supplied `newdata`, and models fitted with
-#' case weights, require the conditional choice. See [inferences()] for model
-#' restrictions.
-#'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
 #'
@@ -145,7 +134,8 @@
 #' )
 #'
 #' # Average effect of treatment on the expected days outside hospital and in
-#' # hospital over days 1 to 14, with delta-method confidence intervals
+#' # hospital over days 1 to 14, with intervals from 20 draws of the
+#' # coefficients; use 1000 or more in an analysis
 #' days_difference <- avg_comparisons(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
@@ -153,7 +143,7 @@
 #'   state_sets = list(home = c("1", "2"), hospital = as.character(3:7)),
 #'   times = 1:14
 #' )
-#' inferences(days_difference, method = "delta")
+#' inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # Effect on the probability of death on each day
 #' death_difference <- avg_comparisons(
@@ -162,7 +152,7 @@
 #'   state_sets = list(dead = "8"),
 #'   times = 1:14
 #' )
-#' inferences(death_difference, method = "delta")
+#' inferences(death_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # Time benefit: for each day, the probability that a state drawn from the
 #' # treatment distribution is better than one drawn independently from the
@@ -297,7 +287,7 @@ avg_comparisons <- function(
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
-      return_draws = inherits(model, "blrm") || isTRUE(return_draws),
+      return_draws = is_blrm_model(model) || isTRUE(return_draws),
       extra_args = extra_args
     )
     # `time_map` applies to time totals only; SOP contrasts stay at visits.
