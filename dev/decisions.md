@@ -12,6 +12,80 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-12-16: CRAN v1.0 architecture, export surface, and participant terminology
+
+**Decided.** Locked the CRAN v1.0 public API, model container, and package-wide
+terminology on `refactor/v1-architecture`:
+
+1. **Option A1 `mostm` S3 class.** `mostm()` returns a dedicated S3 object with
+   class `c("mostm_<engine>", "mostm")` and fixed slots `$fit` (raw underlying
+   engine fit), `$engine`, `$settings` (`markov_settings`), `$call`,
+   `$vcov = list(robust, model, info)` (all `NULL` for `"blrm"`), and `$data`
+   (`$fit`, `$refit`, `$starting_profiles`, `$refit_args`, `$prior_weight_col`,
+   `$has_prior_weights`). Seven unified S3 methods are exported: `coef.mostm()`,
+   `vcov.mostm(object, type = c("robust", "model"))`, `print.mostm()`,
+   `summary.mostm()`, `print.summary.mostm()`, `logLik.mostm()`, and
+   `formula.mostm()`.
+2. **Flat two-step `inferences()` API with `method = "mvn"` default and
+   `method = "delta"` kept public.** `inferences()` keeps a flat signature
+   supporting `method = c("mvn", "delta", "bootstrap", "fwb")`. `method = "mvn"`
+   is the default because it works across every frequentist model (including
+   partial proportional-odds and second-order fits), while `method = "delta"`
+   (with flat `vcov` and `cluster` arguments) stays publicly available for
+   deterministic analytical intervals on supported first-order full
+   proportional-odds models.
+3. **Trimmed CRAN v1.0 export surface.** Exported symbols are locked to 20
+   functions and 7 `mostm` S3 methods (plus 4 help topics: `mostr_options`,
+   `actt1_preset`, `actt2_preset`, `violet_preset`). Removed from the package:
+   `bootstrap_model_coefs()` and `get_effective_coefs()`. Moved internal
+   (unexported): `robcov_vglm()` (and its 4 S3 methods), `get_vcov_robust()`,
+   `set_coef()` (and its 6 S3 methods), `time_in_state()`, and all 6
+   `vcov.markov_*()` post-delta covariance accessors (internal `delta_vcov()`
+   remains for internal analytical checks).
+4. **`"participant"` terminology.** Renamed `"patient"`/`"patients"` to
+   `"participant"`/`"participants"` across R code, roxygen docs, errors,
+   warnings, metadata, vignette, README, and developer docs — including
+   `sim_markov(n_participants = )`, `warn_dropped_participants()`, warning class
+   `mostr_warning_dropped_participants`, `"participant_cluster_robust"`, and
+   `cluster_level = "participant"` (preserving verbatim published article
+   titles such as the VIOLET NEJM citation).
+5. **`first_followup_time` and `subset` NA warning.** For numeric follow-up
+   times, `first_followup_time` defaults to `1` and must match the earliest
+   observed follow-up visit time (with `>= 1` follow-up indexing distinct from
+   baseline time 0). When a `subset` expression evaluates to `NA` on any row,
+   `mostm()` signals a classed warning (`mostr_warning_subset_na`) before
+   excluding those rows.
+6. **Global tolerance, constant, option, and state registry.** Numeric
+   tolerances (`crossed_threshold_tolerance = 1e-10` mirrored with
+   `kCrossedTolerance` in `src/sops.cpp`, `matrix_symmetry_tol = 1e-8`,
+   `cor_pd_rel_tol = 1e-10`, `vglm_jacobian_asym_tol = 1e-5`,
+   `replay_abs_tol = 1e-12`, `replay_rel_tol = 1e-10`,
+   `sim_prob_rounding_tol = 1e-12`), validated `mostr.*` options, and scoped
+   internal state are centralized in `R/mostr-constants.R` via `mostr_const()`,
+   `mostr_option()`, `mostr_state()`, and `with_mostr_state()`.
+
+**Why.** A single `mostm` container removes class-dependent return types
+(`orm` vs. `robcov_vglm` vs. `blrm`), gives every engine identical S3 methods
+including `vcov(fit, type = c("robust", "model"))`, and avoids leaking
+implementation-only helpers into the CRAN v1.0 namespace. `"participant"` is
+accurate across clinical and non-clinical longitudinal studies alike.
+Centralized tolerances and explicit warnings eliminate silent `NA` subset
+drops and scattered magic numbers.
+
+**Rejected:**
+- Returning raw engine fits with hidden attributes or exposing `robcov_vglm`
+  as a public class: inconsistent `coef()`/`vcov()`/`summary()` behavior across
+  engines and brittle attribute forwarding.
+- Hiding `method = "delta"` from the public `inferences()` API in v1.0:
+  rejected by the maintainer so users keep deterministic analytical intervals
+  alongside the `"mvn"` default.
+- Making `method = "delta"` the default of `inferences()`: its first-order
+  full-PO restriction causes errors on partial-PO and second-order models.
+- Exporting `time_in_state()`, `robcov_vglm()`, `get_vcov_robust()`,
+  `set_coef()`, `vcov.markov_*()`, `bootstrap_model_coefs()`, or
+  `get_effective_coefs()`: redundant with `state_time()`/`avg_state_time()`,
+  `vcov.mostm()`, and `inferences()`, or strictly internal plumbing.
+
 ## 2026-11-17: `sim_markov()` reads starting states by label and refuses missing covariates
 
 `sim_markov()` reads `baseline_data$yprev` by its labels, so a factor with

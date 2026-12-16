@@ -30,7 +30,7 @@ are the defaults).}
 \item{newdata}{Optional. A data frame of prediction profiles. When supplied,
 every row supplies a separate starting state and set of covariates.
 If \code{NULL}, uses the data stored by \code{\link[=mostm]{mostm()}} and requires exactly one
-complete designated starting profile per fitted patient.
+complete designated starting profile per fitted participant.
 Every column the model uses needs a value in every
 row, except the time and \code{gap_var} columns, which are set at each visit,
 and columns that \code{variables} sets; other columns may have missing values.
@@ -59,14 +59,14 @@ time, and state. \code{TRUE} averages over all profiles, and a character
 vector of column names averages within the groups those columns define;
 both return the result of \code{\link[=avg_sops]{avg_sops()}} with the same arguments. A \code{by}
 column must have no missing values among the averaged profiles; drop or
-impute those patients first.}
+impute those participants first.}
 
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
-usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
+usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with
-\code{cluster(id)} each patient gets their own, and with \code{cluster(site)} each
+\code{cluster(id)} each participant gets their own, and with \code{cluster(site)} each
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
@@ -105,17 +105,17 @@ used for the row.
 }
 \description{
 Computes state occupancy probabilities (SOPs) for each prediction profile,
-by default each fitted patient's starting state and covariates. With
+by default each fitted participant's starting state and covariates. With
 \code{variables}, each profile is predicted once for every requested value.
 \code{\link[=avg_sops]{avg_sops()}} averages these SOPs over the profiles.
 }
 \details{
-For supported frequentist models, pass the result to
-\code{inferences(method = "delta", vcov = "conditional")} for analytical
-confidence intervals. These account for coefficient estimation while
-treating the starting states and covariates used for prediction as given.
-\code{sops()} does not support unconditional analytical variance. See \code{\link[=inferences]{inferences()}}
-for model restrictions and other inference methods.
+For frequentist models, pass the result to \code{\link[=inferences]{inferences()}} for confidence
+intervals (\code{method = "mvn"}, \code{"delta"}, or \code{"fwb"}). Because each profile's
+starting state and covariates are held as given, these intervals reflect
+uncertainty in the estimated model coefficients (conditional variance);
+\code{sops()} does not support unconditional analytical variance. See
+\code{\link[=inferences]{inferences()}} for model restrictions and details.
 
 This function wraps \code{soprob_markov()} and converts its array output to a tidy
 data frame. The output contains one row per profile (and value of
@@ -125,7 +125,7 @@ Automatic prediction from a model fitted with \code{\link[=mostm]{mostm()}} uses
 designated \code{first_followup_time} retained before response-driven model-frame
 omission. The transition response is not required on that row, but ID,
 modeled predictors, time information, and previous state must be complete.
-Each included patient must contribute at least one usable fitted transition
+Each included participant must contribute at least one usable fitted transition
 somewhere; later rows are not substituted for a missing starting profile.
 
 For \code{rmsb::blrm()} models, SOPs are computed on sampled posterior draws and
@@ -138,7 +138,7 @@ stored with \code{return_draws = TRUE} remain normalized within each draw.
 
 \strong{Model Requirements:}
 
-Pass a fit created with \code{\link[=mostm]{mostm()}}, which stores the patient data, state
+Pass a fit created with \code{\link[=mostm]{mostm()}}, which stores the participant data, state
 ordering, and column settings that \code{sops()} requires; models fitted directly
 with \code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. By
 default, \code{\link[=mostm]{mostm()}} fits a cumulative-logit model with reverse cumulative
@@ -175,7 +175,7 @@ first requested time itself, the time since time 0. With
 spaced unevenly. When \code{newdata} starts at a later visit, the first gap is
 still the first requested time, not the time since that visit.
 
-When \code{newdata} is omitted, each patient starts from their state before the
+When \code{newdata} is omitted, each participant starts from their state before the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}), so
 \code{times} must begin at that visit. Each row of a supplied \code{newdata} starts
 from its previous state at the first requested visit, which may be a later
@@ -191,7 +191,7 @@ visits may be spaced unevenly.
 
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -201,17 +201,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -220,27 +220,33 @@ fit <- mostm(
   absorb = "8"
 )
 
-# The first visit of three patients: their starting state (yprev) and
+# The first visit of three participants: their starting state (yprev) and
 # their treatment
-patients <- model_data[model_data$time == 1, ][1:3, ]
-patients[, c("id", "yprev", "tx")]
+participants <- model_data[model_data$time == 1, ][1:3, ]
+participants[, c("id", "yprev", "tx")]
 
-# Probability of each state on days 1 to 14 for each patient
-patient_sops <- sops(fit, newdata = patients, times = 1:14)
-patient_sops[patient_sops$time == 14, ]
+# Probability of each state on days 1 to 14 for each participant
+participant_sops <- sops(fit, newdata = participants, times = 1:14)
+participant_sops[participant_sops$time == 14, ]
 
-# Each patient under control and under treatment, with confidence
-# intervals from the delta method
+# Each participant under control and under treatment, with confidence
+# intervals from 20 draws of the coefficients; use 1000 or more in an
+# analysis
 sops_by_arm <- sops(
   fit,
-  newdata = patients,
+  newdata = participants,
   variables = list(tx = c(0, 1)),
   times = 1:14
 )
-sops_by_arm <- inferences(sops_by_arm, method = "delta")
+sops_by_arm <- inferences(
+  sops_by_arm,
+  method = "mvn",
+  n_draws = 20,
+  seed = 1
+)
 sops_by_arm[sops_by_arm$time == 14 & sops_by_arm$state == "1", ]
 
-# SOPs of all fitted patients, averaged within each treatment arm; the same
+# SOPs of all fitted participants, averaged within each treatment arm; the same
 # as avg_sops(fit, by = "tx", times = 1:14)
 arm_sops <- sops(fit, times = 1:14, by = "tx")
 arm_sops[arm_sops$time == 14, ]

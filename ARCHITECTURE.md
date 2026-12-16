@@ -7,7 +7,7 @@ transitions. It retains first- and second-order prediction, absorbing states,
 model diagnostics, and uncertainty for state occupancy and treatment contrasts.
 It derives from markov.misc while preserving authorship and GPL (>= 2) licensing.
 Non-Markov data generators, endpoint analyses, and repeated simulation-study
-orchestration are outside this package. Coefficient draws and patient bootstrap
+orchestration are outside this package. Coefficient draws and participant bootstrap
 refits remain part of inference for a single fitted model.
 
 ## Package website
@@ -57,10 +57,10 @@ messages are the package's current ones. `README.md` is rendered from `README.Rm
 
 Every exported function's help page has examples that run in `R CMD check`
 (issue #26). Each example is self-contained: it simulates
-`sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)`, prepares it
+`sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)`, prepares it
 with `prepare_markov_data(absorb = 8)`, fits `mostm()` with the default orm
 engine, and then calls the function. There is no shared example fit in `data/`
-or in an internal helper. vglm examples use 100 patients over 10 days because
+or in an internal helper. vglm examples use 100 participants over 10 days because
 the vglm robust covariance dominates their time. Simulation intervals use 20
 draws; refitting bootstraps and the `blrm` fit in `?mostm` are in
 `\donttest{}`, which `R CMD check --as-cran` also runs. `dev/decisions.md`
@@ -98,7 +98,7 @@ recorded state is not an integer. Empirical `plot_sops()` lines come from
 for every observed state at each time, facet and linetype combination present
 in the data before computing proportions.
 The proportional-odds vignette (`full-po-sops`) documents the ACTT-2 population, NIAID eight-point
-health-state scale, and data-access acknowledgment; its 400-patient, 28-day
+health-state scale, and data-access acknowledgment; its 400-participant, 28-day
 description matches the simulation code.
 Its plot chunks have descriptive names so inserting or renaming other chunks
 cannot reuse a previous diagnostic's image URL for a different plot.
@@ -109,31 +109,40 @@ cannot reuse a previous diagnostic's image URL for a different plot.
 flowchart TD
     A[Longitudinal ordinal data] --> B[prepare_markov_data]
     G[sim_markov] --> B
-    B --> C["mostm: engine orm, vglm, or blrm"]
+    B --> C["mostm (S3 class mostm): engine orm, vglm, or blrm"]
     C --> D[sops, state_time, comparisons and their avg_ partners]
     D --> E[inferences]
-    E --> F[Plots / time_in_state / vcov]
+    E --> F[Plots / interpolate_sops / get_draws]
     C --> H[Transition and correlation diagnostics]
 ```
 
 ## Components and contracts
 
+The CRAN v1.0 public surface exports 20 functions and 7 `mostm` S3 methods
+(`coef.mostm`, `vcov.mostm`, `print.mostm`, `summary.mostm`,
+`print.summary.mostm`, `logLik.mostm`, `formula.mostm`), plus 4 help topics
+(`mostr_options`, `actt1_preset`, `actt2_preset`, `violet_preset`).
+`bootstrap_model_coefs()` and `get_effective_coefs()` were removed;
+`robcov_vglm()` (and its S3 methods), `get_vcov_robust()`, `set_coef()` (and
+its S3 methods), `time_in_state()`, and all 6 `vcov.markov_*()` post-delta
+covariance accessors are internal.
+
 | Component | Source | Main symbols and role |
 |---|---|---|
-| Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET patient table `violet_baseline`; previous-state conditional categorical sampling |
-| Data preparation | `R/markov-data.R`, `R/markov-model-data.R`, `R/states.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); consolidated state label/coercion/absorbing-partition helpers (`as_state_labels`, `state_factor`, `partition_absorbing_states`, `drop_absent_states`, `fitted_state_values`, `match_state_indices`); stored fitted patient profiles and refit data |
-| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-blrm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`) and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`); stored data and `markov_engine` provenance |
+| Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET participant table `violet_baseline`; previous-state conditional categorical sampling |
+| Data preparation | `R/markov-data.R`, `R/markov-model-data.R`, `R/states.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); consolidated state label/coercion/absorbing-partition helpers (`as_state_labels`, `state_factor`, `partition_absorbing_states`, `drop_absent_states`, `fitted_state_values`, `match_state_indices`); stored fitted participant profiles and refit data |
+| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-blrm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`) returning Option A1 S3 class `c("mostm_<engine>", "mostm")` with slots `$fit`, `$engine`, `$settings`, `$call`, `$vcov = list(robust, model, info)`, `$data`; unified exported S3 methods (`coef`, `vcov(type = c("robust", "model"))`, `print`, `summary`, `print.summary`, `logLik`, `formula`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`) and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`) |
 | Settings & constants | `R/markov-settings.R`, `R/mostr-constants.R`, `R/mostr-options.R` | `markov_settings`, `markov_model_settings`, `resolve_markov_settings`, `markov_result_settings`; validated `mostr_const()`, `mostr_option()`, `mostr_state()`, and `with_mostr_state()` registry |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; visit time resolution (`get_time_info`..`assign_sop_visit`) and `warn_skipped_sop_visits` |
 | Recursion | `R/sops-dispatch.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Native propagation, with an engine in R for `blrm` and oversized designs; first- and second-order histories; errors for crossed thresholds |
-| Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | Native derivative recursion, coefficient uncertainty, and patient sampling contributions |
-| Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences`; MVN draws, posterior draws, ordinary and fractional weighted refits |
-| Summaries | `R/sops-time-in-state.R`, `R/sops-interpolate.R`, `R/sops-delta-accessors.R` | `time_in_state`, `interpolate_sops`, `vcov`; integration, visit-time mapping, covariance subsets |
+| Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | `inferences(method = "delta")`; native derivative recursion, coefficient uncertainty, and participant sampling contributions |
+| Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences` (default `method = "mvn"`, plus `"delta"`, `"bootstrap"`, `"fwb"`); `get_draws`; MVN draws, posterior draws, ordinary and fractional weighted refits |
+| Summaries | `R/sops-interpolate.R`, `R/sops-time-in-state.R`, `R/sops-delta-accessors.R` | `interpolate_sops` (exported visit-time mapping); internal `time_in_state` integration helper and internal `delta_vcov` / `vcov.markov_*` covariance subsets |
 | Errors | `R/mostr-abort.R` | `mostr_abort` raises every package error with class `mostr_error`; `mostr_error_call` picks the exported function shown in the error; centralized shared and classed `stop_*()` helpers |
 | Diagnostics and plots | `R/diagnostic-*.R`, `R/viz-*.R` | Occupancy, average time in states (`plot_time`: stacked bars require non-overlapping state sets read from `time_args`), contrasts, transitions, correlation, variograms, and linear predictor comparisons (`plot_lp_difference`: previous states from `markov_fitted_previous_states()`, the rule SOP prediction applies, so a state never seen as a previous state, such as an absorbing one, is left out by default and refused when requested) |
 
 Longitudinal rows use `id`, `time`, `y`, `yprev`, and covariates such as `tx`.
-`mostm()` preserves the patient starting profiles used when `newdata` is omitted.
+`mostm()` preserves the participant starting profiles used when `newdata` is omitted.
 Second-order workflows additionally carry `ypprev` or the configured second lag.
 The `markov_sops`, `markov_avg_sops`, `markov_state_time`,
 `markov_avg_state_time`, `markov_comparisons`, and `markov_avg_comparisons` S3
@@ -165,20 +174,19 @@ flowchart TD
     D -->|orm| E[mostm_fit_orm: rms::orm]
     D -->|vglm| F[mostm_fit_vglm: VGAM model build]
     D -->|blrm| G[mostm_fit_blrm: rmsb::blrm]
-    E --> H[Fit and aligned fitting rows]
+    E --> H[Raw engine fit and aligned fitting rows]
     F --> H
     G --> H
-    H --> I[Stored refit data, starting profiles, refit argument values, settings]
-    I --> J[mostm call and markov_engine attribute]
-    J --> K{orm or vglm, and not a bootstrap refit?}
-    K -->|yes| L[robcov_orm or robcov_vglm]
-    K -->|no| M[Fit returned]
+    H --> I[Stored fit/refit/starting_profiles data, refit args, settings]
+    I --> K{orm or vglm, and not a bootstrap refit?}
+    K -->|yes| L[engine_robcov_*: robust + model vcov and metadata]
+    K -->|no| M["new_mostm(): S3 class c('mostm_<engine>', 'mostm')"]
     L --> M
 ```
 
 - Shared arguments are named and handled once in `mostm()`: `id_var`,
   `time_var`, `p_var`, `p2_var`, `first_followup_time`, `weights`, `subset`,
-  and the patient-clustered covariance settings `type` and `cadjust`. `data`
+  and the participant-clustered covariance settings `type` and `cadjust`. `data`
   must be a data frame. `id_var` has no default: a missing or `NULL` value
   aborts directly in `mostm()`, and `validate_markov_id_var()`
   requires one column name present in `data`. The `time_var` column must also
@@ -201,8 +209,8 @@ flowchart TD
   never inferred from the data, and there is no per-call `absorb`, so
   first-passage probabilities (treating a non-absorbing state as absorbing at
   prediction) are not available. `validate_mostm_gap_var()` requires a numeric
-  gap column and numeric time, and on every row after a patient's first a gap
-  equal to the time since the patient's previous row, within
+  gap column and numeric time, and on every row after a participant's first a gap
+  equal to the time since the participant's previous row, within
   `sqrt(.Machine$double.eps)` relative; the full `data` is used, so a
   `subset` that leaves out visits does not create false mismatches.
 - For `"orm"` and `"blrm"`, `mostm_check_data_dependent_bases()` refuses
@@ -239,12 +247,12 @@ flowchart TD
   the right-hand side of the formula calls `cluster()` or `mix_re()`, with or
   without a package prefix (found by `formula_rhs_calls()`). From rms 8.2 on, `rms::orm()` fits
   these terms as random effects, but the SOP functions would predict at a random
-  effect of 0, which is not the average over patients, and `robcov_orm()` knows
+  effect of 0, which is not the average over participants, and `robcov_orm()` knows
   nothing about them. `VGAM::vglm()` and `rmsb::blrm()` do not recognize the
   other forms and would fit them as ordinary predictors, such as a straight-line
-  effect of the patient ID number. The one form allowed is an unprefixed
+  effect of the participant ID number. The one form allowed is an unprefixed
   `cluster(id)` with `"blrm"`, the random intercept behind `include_re`; the
-  variable inside it need not be the patient ID (see `include_re` below). The
+  variable inside it need not be the participant ID (see `include_re` below). The
   check reads only the formula, so it behaves the same for every rms version;
   `cluster()` itself comes from rms from version 8.2 on and from rmsb before.
 - For every engine, `mostm_check_strata()` stops before fitting when the
@@ -292,18 +300,23 @@ flowchart TD
   proportional-odds model as `"orm"`. It takes `etastart` and `mustart` from
   the model frame, so starting values lose the rows that `subset` or
   `na.action` remove.
-- After the engine fit, `mostm()` stores the refit data and starting profiles
-  (`markov_prepare_stored_data()`, `markov_attach_model_data()`), replaces the
-  engine's call with the matched `mostm()` call including the resolved
-  `engine` (`markov_set_model_call()`), and records the `markov_engine`
-  attribute (`markov_set_engine()`). `"orm"` fits always receive the
-  package-owned patient-clustered sandwich (`robcov_orm()`), and `"vglm"` fits
-  are always returned as a `robcov_vglm` object holding the `vglm` fit in
-  `$vglm_fit`; only bootstrap refits skip this step (see below).
-  `get_vcov_robust()` returns the stored covariance of either engine unless
-  `cluster`, `bread`, `type` or `cadjust` is given. Then it recomputes from
-  the engine fit, and without `cluster` it treats the rows as independent.
-  Before
+- After the engine fit, `mostm()` constructs an Option A1 `mostm` S3 object
+  (`new_mostm()`, class `c("mostm_<engine>", "mostm")`) holding `$fit` (the raw
+  underlying `orm`, `vglm`, or `blrm` object), `$engine`, `$settings` (the
+  `markov_settings` object), `$call` (the matched `mostm()` call with resolved
+  `engine`), `$vcov = list(robust, model, info)` (all `NULL` for `"blrm"` or
+  coefficient-only bootstrap refits), and `$data` (`$fit`, `$refit`,
+  `$starting_profiles`, `$refit_args`, `$prior_weight_col`,
+  `$has_prior_weights`, built by `markov_prepare_stored_data()`). For `"orm"`
+  and `"vglm"` fits, `engine_robcov()` computes the participant-clustered
+  sandwich (`robcov_orm()` or internal `robcov_vglm()`) and stores the robust
+  covariance, model-based covariance, and sandwich metadata in `$vcov`; users
+  extract either matrix via `vcov(fit, type = c("robust", "model"))`. Internal
+  `get_vcov_robust()` reads `$vcov$robust` unless `cluster`, `bread`, `type`,
+  or `cadjust` is overridden, in which case it recomputes from `$fit`. When
+  `subset` evaluates to `NA` on any row (outside coefficient-only refits),
+  `mostm()` signals a classed warning (`mostr_warning_subset_na`) before
+  excluding those rows. Before
   `robcov_orm()`, a non-logistic orm family stops with
   `stop_unsupported_markov_link()`, the classed error `validate_markov_model()`
   raises, so such fits fail at fit time rather than in the sandwich code.
@@ -332,24 +345,24 @@ flowchart TD
 - For a penalized orm fit, `robcov_orm()` subtracts each sandwich unit's
   equal share of the penalty gradient `P beta` (`fit$penalty.matrix` applied
   to the non-intercept coefficients) from that unit's score sum before
-  forming the meat: `1/G` per patient with a cluster, `1/n` per
+  forming the meat: `1/G` per participant with a cluster, `1/n` per
   positive-weight row without one. `compute_scores_orm()` returns
   log-likelihood scores, which sum to `P beta` rather than zero at a penalized
   estimate; left in, they add `(P beta)(P beta)' / G` to the meat (#49). The
   bread is already the inverse of the penalized information
   (`orm_model_bread()`). Unpenalized fits skip the step and are unchanged.
-- Downstream code reads the patient column with `markov_require_id_var()` in
+- Downstream code reads the participant column with `markov_require_id_var()` in
   `R/markov-model-data.R`, which returns an explicit `id_var` argument or the
   one stored by `mostm()` and otherwise stops; no column name is guessed. The
   same holds for `resolve_delta_cluster()` in `R/sops-delta-unconditional.R`,
   which serves analytical inference with conditional and unconditional
   variance: without an explicit `cluster`, it needs the stored fitting data
-  and `id_var`, and never treats rows as separate patients. Such errors are
+  and `id_var`, and never treats rows as separate participants. Such errors are
   reachable only for objects whose `mostm()` metadata were removed. An
   explicit `cluster` must split the fitting rows into the same groups as the
-  stored patient column (one patient per cluster, labels free). Otherwise it
+  stored participant column (one participant per cluster, labels free). Otherwise it
   is refused, because a reordered vector, row-level IDs or site IDs would give
-  covariances that are not clustered by patient (#53).
+  covariances that are not clustered by participant (#53).
 - A cluster vector longer than the fitted rows is aligned by
   `align_cluster_orm()` and `align_cluster_vglm()` from the rows that the
   fit's `na.action` omitted. A `Hmisc::na.delete` record (class `"delete"`)
@@ -405,7 +418,7 @@ Ratio comparisons follow R arithmetic in `comparison_value()`
 percentile limits. It sets the standard error of a group with an infinite
 draw to `NA`, and leaves out `NaN` draws with a warning that gives their
 number. The ordinary bootstrap produces `0 / 0` when a resample has no
-patient in a state, because both arms then give that state probability 0.
+participant in a state, because both arms then give that state probability 0.
 
 A comparison whose `variables` column is not used by the model is 0 (1 for a
 ratio) by construction. As in marginaleffects 1.0.0, such calls run without a
@@ -427,31 +440,35 @@ never inspected. When no formula can be read, or it contains `.`, the result
 is left alone. A column absent from the data is still an error ("Variables not
 in data: ...").
 
-The fitted cohort is the patients with at least one fitted row.
-`markov_prepare_stored_data()` removes the rows of all other patients from the
+The fitted cohort is the participants with at least one fitted row.
+`markov_prepare_stored_data()` removes the rows of all other participants from the
 stored refit data and returns their IDs (`dropped_ids`), which `mostm()` turns
-into a `mostr_warning_dropped_patients` warning. Bootstrap resamples and the
-cohort each draw standardises over therefore hold the same patients as the
-estimate. Patients excluded by `subset` are not counted as dropped.
+into a `mostr_warning_dropped_participants` warning. Bootstrap resamples and the
+cohort each draw standardises over therefore hold the same participants as the
+estimate. Participants excluded by `subset` are not counted as dropped.
 
-`mostm()` stores three separate data frames on the fit (all keeping every column
-of the post-`subset` input data and only fitted patients):
+`mostm()` stores three separate data frames in `fit$data` (all keeping every
+column of the post-`subset` input data and only fitted participants):
 
-- `markov_data` (`markov_model_data()`): only the rows that entered the
+- `$data$fit` (`markov_model_data()`): only the rows that entered the
   likelihood (after `subset` and `na.omit`), in fitted order. Kept strictly
-  1-to-1 with the score matrix so patient-clustered sandwich (`robcov_orm()`,
+  1-to-1 with the score matrix so participant-clustered sandwich (`robcov_orm()`,
   `robcov_vglm()`) and unconditional variance calculations align row-for-row.
-- `markov_refit_data` (`markov_model_refit_data()`): all post-`subset` rows of
-  the fitted patients, including individual rows dropped by `na.omit` during
-  fitting (such as a patient with `y = NA` on day 1 whose `yprev` and baseline
+- `$data$refit` (`markov_model_refit_data()`): all post-`subset` rows of
+  the fitted participants, including individual rows dropped by `na.omit` during
+  fitting (such as a participant with `y = NA` on day 1 whose `yprev` and baseline
   covariates on day 1 are observed and whose later visits were fitted). Kept
-  separate from `markov_data` so bootstrap and FWB draws can refit the model
-  (dropping the `y = NA` row again) while still extracting that patient's
-  `first_followup_time` row for standardization—otherwise the patient would drop
+  separate from `$data$fit` so bootstrap and FWB draws can refit the model
+  (dropping the `y = NA` row again) while still extracting that participant's
+  `first_followup_time` row for standardization—otherwise the participant would drop
   out of bootstrap standardization cohorts despite being in the point estimate.
-- `markov_starting_profile_data`: one row per fitted patient taken from
-  `markov_refit_data` at `first_followup_time` (with `.mostr_prior_weight`
+- `$data$starting_profiles`: one row per fitted participant taken from
+  `$data$refit` at `first_followup_time` (with `.mostr_prior_weight`
   removed), used as default `newdata`.
+
+Legacy attribute readers (`markov_data`, `markov_refit_data`,
+`markov_starting_profile_data`) remain as fallbacks in `R/markov-model-data.R`
+for hand-made test fixtures.
 
 An `inferences()` run owns the inference columns (`inference_columns()`) and
 the attributes listed in `inference_attributes()`
@@ -470,15 +487,14 @@ no argument for separate refit data. SOP results carry the stored data in their
 internal `refit_data` attribute, and `stored_refit_bootstrap_data()` in
 `R/sops-bootstrap-inference.R` reads it back or errors when a model has none.
 User-supplied `newdata` only changes the prediction profiles, never the refit
-data. `bootstrap_model_coefs()` resamples the same stored data, clustered on the
-fit's stored `id_var`. The low-level
+data. The low-level
 helpers (`fast_group_bootstrap()`, `materialize_bootstrap_sample_indexed()`,
 `apply_to_bootstrap()`, `bootstrap_analysis_wrapper()`, and
 `drop_absent_states()`) are internal. `fast_group_bootstrap()` gives
-each copy of a patient drawn more than once its own character `new_id`
+each copy of a participant drawn more than once its own character `new_id`
 (`"<id>_1"`, `"<id>_2"`), numbered by sampled position so that factor,
 character, and integer IDs give the same resamples; refits and the averaged
-cohort use `new_id` as the patient ID.
+cohort use `new_id` as the participant ID.
 
 A resample can lack a state as an outcome, as a previous state, or both.
 `drop_absent_states()` (in `R/states.R`) treats the two roles
@@ -491,10 +507,10 @@ It returns the labels of the outcome states and absorbing states present
 (`ylevels`, `absorb`), the missing outcome labels, and `levels_dropped`, which
 says whether a column lost a level that the original data hold (the original
 coefficients then cannot start the refit). A state that only a
-previous-state column holds, for example a state some patients start in
+previous-state column holds, for example a state some participants start in
 but nobody in the resample moves into, is a starting state of the refit and
 not an outcome state, as in `mostm()` on the full data: first-order
-prediction starts those patients from it and the zero-padding below gives it
+prediction starts those participants from it and the zero-padding below gives it
 probability 0. Pooling the columns instead kept such a state among the
 refit's states while the refit had one outcome state fewer, so the draw
 failed, and the bootstrap lost exactly the draws in which the probability of
@@ -514,15 +530,8 @@ level order, or sorted values). The state columns come from
 `bootstrap_state_columns()` in `R/bootstrap_helpers.R`: the response column
 read from the model formula (`bootstrap_response_column()`, so
 `ordered(state) ~ ...` handles `state`), plus `p_var` and `p2_var` in the SOP,
-comparison, and time-benefit bootstrap paths and in
-`bootstrap_model_coefs()`. Factor covariates are never treated as states.
-In `bootstrap_model_coefs()`, a resample whose previous-state column lacks
-its reference (first observed) level refits the contrasts against another
-level, so that row's intercepts and the coefficients of every term involving
-the column are set to `NA` (positions from the fit's term information,
-`bootstrap_coef_positions()`: rms `$assign` after the `non.slopes`
-intercepts, vglm `@assign` through the constraint-matrix widths), and one
-warning counts the rows. The SOP paths pass the present labels to
+comparison, and time-benefit bootstrap paths. Factor covariates are never
+treated as states. The SOP paths pass the present labels to
 `predict_markov_sops()` in the refit's settings
 (`markov_settings_update(settings, y_levels = state_factor(ylevels))`), a
 factor that keeps the state order (`factor()` would sort text labels), and pad the missing states with
@@ -545,7 +554,7 @@ A refit without a state cannot predict for a profile that starts in it. With
 supplied `newdata`, the same profiles are predicted in every draw, so
 `check_bootstrap_starting_states()` in `R/sops-bootstrap-inference.R`
 compares each resample's sampled IDs (`fast_group_bootstrap()`) with the
-patients holding each starting state in a previous-state column of the refit
+participants holding each starting state in a previous-state column of the refit
 data (a profile needs the state as a previous state, to estimate leaving
 it), before any refit, and stops with the states, their resample counts, and
 a pointer to FWB, in the style of `check_bootstrap_by_groups()`. The
@@ -559,15 +568,14 @@ that is not (#55). `check_bootstrap_constraint_outcomes()`
 (`R/bootstrap_helpers.R`) refuses a `vglm` fit with explicit `constraints`
 (`bootstrap_has_explicit_constraints()`) when a resample lacks an outcome
 state: the constraint matrices have one row per cut-point of the full fit.
-`bootstrap_model_coefs()` runs this check too, with advice that does not
-mention FWB. The starting
+The starting
 states come from `bootstrap_starting_states()`: the `p_var` and `p2_var`
 values of the stored prediction rows when `newdata` was supplied, plus any
 values that `variables` sets for those columns (which `sets_starting_state()`
 already refuses for the bootstrap). Stored-profile averages predict each
-resample's own patients, whose starting states are present by construction.
+resample's own participants, whose starting states are present by construction.
 The check runs in `inferences_bootstrap()` and in the time-benefit
-bootstrap; FWB keeps every patient and needs none. A target state missing
+bootstrap; FWB keeps every participant and needs none. A target state missing
 from a resample keeps probability 0.
 
 A draw fails when its analysis function returns `NULL` after a warning
@@ -581,7 +589,7 @@ in a `"failure_reasons"` attribute. The callers then use
 number of failed draws and the first reason, and stops with "All bootstrap
 iterations failed." and that reason when every draw failed.
 
-The ordinary bootstrap refits each resample on all of its patients, so a state
+The ordinary bootstrap refits each resample on all of its participants, so a state
 missing from one `by` group but present elsewhere still has its coefficients.
 A whole group can, however, be absent from a resample, leaving that draw
 without an estimate for the group. For stored-profile averages with `by`,
@@ -593,7 +601,7 @@ the SOP and time-in-state estimands of `avg_comparisons()`) and in the
 time-benefit bootstrap. Supplied `newdata` profiles are fixed, so every group
 is always present.
 
-Without `newdata`, each bootstrap or FWB draw predicts for its own patients,
+Without `newdata`, each bootstrap or FWB draw predicts for its own participants,
 starting each from their row at the model's stored `first_followup_time`.
 `markov_bootstrap_starting_rows()` (`R/markov-model-data.R`) picks these rows
 by matching `as.character(time)`, the same match `markov_prepare_stored_data()`
@@ -603,9 +611,9 @@ uses to store the point estimate's starting profiles. It serves the draws of
 (`resolve_markov_prediction_data()`) would start from the wrong visit when
 time is character (alphabetical order) or a factor whose levels are out of
 visit order or include a visit before `first_followup_time`, whose rows stay
-in the stored refit data although the fit drops them (#47). Patients come out
+in the stored refit data although the fit drops them (#47). Participants come out
 in the level order of `factor(id)`, as with that sort, so numeric-time draws
-are identical. A patient with no row, or several, at that visit is an
+are identical. A participant with no row, or several, at that visit is an
 internal error, because the point estimate has already required exactly one.
 
 Refits evaluate the fitted model's stored `mostm()` call
@@ -617,7 +625,7 @@ the coefficients: `update_bootstrap_model()` evaluates the refit inside
 `R/mostr-constants.R` to set `mostr_state("refit_coefficients_only")` to
 `TRUE` so that `markov_refit_coefficients_only()` is `TRUE` while
 the refit runs. `mostm()` then skips the duplicate ID-time warning, the starting
-profiles, and the patient-clustered covariance, so a `"vglm"` refit is a plain
+profiles, and the participant-clustered covariance, so a `"vglm"` refit is a plain
 `vglm` fit. The flag is restored on exit, also in parallel workers, where the
 refit runs in the worker's own session. `suppress_orm_weights_warning()`
 (`R/bootstrap_helpers.R`) hides rms's orm warning that its own validation and
@@ -640,7 +648,7 @@ original coefficients (`use_coefstart = TRUE`) or the stored
 out). When states are missing, the refit has fewer intercepts, so it
 is fitted without any `coefstart`, including the stored one. Only `vglm`
 refits take starting coefficients, so `check_use_coefstart()` (called once by
-`inferences()` and `bootstrap_model_coefs()`, before any work) refuses
+`inferences()` before any work) refuses
 `use_coefstart = TRUE` for any other model and for `inferences()` methods that
 do not refit (`"mvn"`, `"delta"`); internal callers such as
 `inferences_internal()` pass the already checked value on.
@@ -676,9 +684,9 @@ from the fitted family object (`family@infos()`, `vglm_family_reverse()`), not
 from the model call, so it holds however the family was supplied.
 
 Conditional variance accounts for coefficient estimation with prediction
-profiles held given. Unconditional variance also accounts for sampled patients
+profiles held given. Unconditional variance also accounts for sampled participants
 and their contribution to coefficient estimation. It is available for supported
-averaged results using stored patient profiles; supplied `newdata` requires
+averaged results using stored participant profiles; supplied `newdata` requires
 conditional variance. Individual results support conditional variance only.
 
 Fits with case weights other than 1 (`mostm(weights = )`) support
@@ -696,17 +704,18 @@ Penalized orm fits are refused separately
 
 Case weights are used only to fit the model. `avg_sops()`, `avg_state_time()`,
 and `avg_comparisons()` average over profiles with equal weight per profile,
-so results differ from duplicating patients according to their weights; their
+so results differ from duplicating participants according to their weights; their
 help pages and `mostm()`'s `weights` say so.
 
-`inferences()` offers `method = "mvn"`, `"delta"`, `"bootstrap"`, and `"fwb"`
-(`inferences_public_methods()`) and refuses `"score_bootstrap"`, which was
-removed from the package, with an error that names the remaining methods.
+`inferences()` offers `method = "mvn"` (default), `"delta"`, `"bootstrap"`, and
+`"fwb"` (`inferences_public_methods()`) and refuses `"score_bootstrap"`, which
+was removed from the package, with an error that names the remaining methods.
 `inferences()` hands every call to the unexported `inferences_internal()`,
 which runs `inferences_impl()` inside the seed and fallback-notification
 scopes. Internal replays that pass the outer method on,
 `inferences_avg_time()` and `inferences_avg_comparisons_linear()`, call
-`inferences_internal()` directly.
+`inferences_internal()` directly. Post-delta covariance extraction
+(`delta_vcov()`, `vcov.markov_*()`) is internal.
 
 `include_re = TRUE` is meaningful only for `rmsb::blrm()` fits, the only fits
 with random effects. `stop_include_re_without_blrm()` (`R/mostr-abort.R`) is
@@ -732,16 +741,16 @@ Which random intercept a prediction row gets is decided by name, in two steps
 - `blrm_random_effect_matrix()` matches each prediction row to a column by
   name: the row's value of the variable inside `cluster()`, which rmsb records
   as `clusterInfo$name` (`blrm_cluster_var()`; `id_var` only when the fit does
-  not record it). For `cluster(id)` that is the patient ID; for a fit with,
+  not record it). For `cluster(id)` that is the participant ID; for a fit with,
   say, `cluster(site)` it is the site, so the prediction rows must contain
   that column. A value that was not among the fitted clusters is an error. A
-  row is never matched against Stan's cluster number: doing so gave patients
-  whose IDs look like whole numbers the intercepts of other patients (#39).
+  row is never matched against Stan's cluster number: doing so gave participants
+  whose IDs look like whole numbers the intercepts of other participants (#39).
 
 The prediction rows keep every column of `newdata` or of the stored starting
 profiles on the way to `predict_blrm_response_markov()`, including through the
 stacked copies that `variables` makes, so a cluster column other than the
-patient ID arrives there without further handling.
+participant ID arrives there without further handling.
 
 ### Settings
 
@@ -752,7 +761,7 @@ result attributes.
 
 ```mermaid
 flowchart LR
-    A["mostm()"] -->|markov_settings, from_fit| B[(fit attribute markov_settings)]
+    A["mostm()"] -->|markov_settings, from_fit| B[(fit$settings)]
     B --> C["resolve_markov_settings(model)"]
     P["Plots: also id_var, time_var, p_var, p2_var, y_levels"] -.->|checked against the fit| C
     C --> E["internal functions: settings argument"]
@@ -768,13 +777,11 @@ flowchart LR
   `markov_settings_update()` replaces fields and validates again, for example
   for the states present in a bootstrap resample.
 - Built once: `mostm()` stores the settings of every fit, including
-  coefficient-only bootstrap refits, with `markov_set_settings()` in the
-  `markov_settings` attribute. `engine`, `id_var`, `time_var`, `p_var`,
+  coefficient-only bootstrap refits, in `fit$settings`. `engine`, `id_var`, `time_var`, `p_var`,
   `p2_var`, `y_levels` (`markov_model_ylevels()` of the engine fit), `absorb`
-  and `gap_var` are fixed. `robcov_vglm()` and derived models
-  (`bootstrap_refit_model()`,
-  `update_bootstrap_model()`) copy them through `markov_inherit_engine()`.
-  `markov_model_settings()` reads them, from the inner `vglm_fit` when needed.
+  and `gap_var` are fixed. `markov_model_settings()` reads `model$settings`
+  on `mostm` objects and falls back to the legacy `markov_settings` attribute
+  on derived or test objects.
   The hand-made fits of the tests record settings the same way:
   `with_fit_settings()` in `tests/testthat/helper-mocks.R` attaches a
   `markov_settings` object with every field fixed, and `fake_blrm()` and the
@@ -918,7 +925,7 @@ records the old rule, which filled in every whole number from 1.
 
 ### Starting states
 
-A patient cannot start in an absorbing state. When the fit records absorbing
+A participant cannot start in an absorbing state. When the fit records absorbing
 states (`mostm(absorb = )`, which also refuses fitted rows that start in
 one), `stop_absorbing_start()` in `R/mostr-abort.R` refuses starting rows whose
 previous state (`p_var`) is absorbing and, for second-order calls, rows whose
@@ -934,8 +941,8 @@ It runs at two places, before anything is predicted:
   `comparisons()`, `avg_comparisons()`, `state_time()`, and `avg_state_time()`
   through `comparison_setup()` or `avg_sops()`. Here the rows are the
   user's profiles, before `variables` stacks copies of them, so the count is
-  of patients. Supplied `newdata` and the starting profiles stored by `mostm()`
-  get different advice; the latter lists the patient IDs.
+  of participants. Supplied `newdata` and the starting profiles stored by `mostm()`
+  get different advice; the latter lists the participant IDs.
 - `soprob_markov()`, for direct calls, internal callers such as inference
   replays, and `variables` that set the previous state to an absorbing state.
   Its rows are prediction rows, which may hold several copies of a profile.
@@ -947,10 +954,10 @@ start: the first-order recursion predicts the first visit from the starting
 row, and the second-order engines (`soprob_markov_second_order_run()` in
 `R/sops-engine.R`, `run_second_order_execution_plan()` in
 `R/sops-execution-plan.R`, and the test reference
-`reference_second_order_plan_sops()`) put each patient's predicted first-visit
+`reference_second_order_plan_sops()`) put each participant's predicted first-visit
 probabilities next to their most recent starting state. Before the check, a
 first-order start in an absorbing state was predicted from a previous state the
-model never saw, and the second-order engines kept such a patient in the
+model never saw, and the second-order engines kept such a participant in the
 absorbing state.
 
 ### Prediction rows
@@ -1118,10 +1125,10 @@ including `interpolate_sops()` and SOP and time-in-state comparisons reduced
 from average SOPs, passes its point estimates as `point_estimates`.
 
 `R/sops-delta-avg-time.R` propagates weighted sums of the original SOP coefficient
-derivatives or patient contributions using the shared analytical operators.
+derivatives or participant contributions using the shared analytical operators.
 `delta_real_time_weights()` returns visit and baseline weights. The baseline
 contributes no coefficient derivative under conditional variance; unconditional
-variance adds each aligned patient's starting-state deviation times the baseline
+variance adds each aligned participant's starting-state deviation times the baseline
 weight before forming covariance. This preserves baseline/follow-up covariance.
 Average comparisons cancel the shared observed baseline only when their
 scenarios do not set the starting state. When `variables` sets `p_var`,
@@ -1135,7 +1142,7 @@ cohort, `sets_starting_state()` makes `delta_resolve_vcov()` reject
 unconditional variance and `inferences_impl()` reject bootstrap and FWB for
 such averages; conditional delta and MVN remain
 available. Only `p_var` defines the anchor; `p2_var` does not. A scenario
-that sets `p2_var` still fixes every patient's history, so
+that sets `p2_var` still fixes every participant's history, so
 `sets_starting_state()` treats it like one that sets `p_var` and the same
 methods are refused.
 Time inference uses Wald intervals and the existing memory guards and covariance
@@ -1206,7 +1213,7 @@ from `resolve_markov_prediction_data()`, so a missing value at a later visit
 of the fitted data does not matter. In `avg_sops()` and `avg_state_time()`,
 `stop_by_names_set_variable()` runs first. Because the user's call refuses missing groups up front, inference
 replays and bootstrap refits only see complete `by` values: resamples draw
-from those same patients, and the omission of missing keys by the grouping
+from those same participants, and the omission of missing keys by the grouping
 helpers below never drops a profile from an average.
 
 Grouping therefore exists only on averaged results, in `avg_args$by`. A
@@ -1216,10 +1223,10 @@ this: `sops()` and `sops_blrm()` (`R/sops-api.R`) and
 `array_to_df_individual()` (`R/sops-result-helpers.R`) build per-profile rows
 only; `inferences_simulation()` (`R/sops-inference.R`) and
 `inferences_bootstrap_sops_fwb()` (`R/sops-bootstrap-inference.R`) match draws
-to rows by `rowid`, `time`, and `state`, attach FWB patient weights for stored
+to rows by `rowid`, `time`, and `state`, attach FWB participant weights for stored
 profiles, and build no baseline-anchor draws, because each profile's anchor is
 its own fixed starting state. MVN draws (`generate_sop_coefficient_draws()` in
-`R/sops-inference-draws.R`) carry no patient weights.
+`R/sops-inference-draws.R`) carry no participant weights.
 In `R/sops-interpolate.R`, `empirical_baseline_anchor()` anchors per-profile
 SOPs at each row's `p_var` value and errors if that column is missing, while
 `empirical_baseline_anchor_from_data()` and `baseline_rows_for_anchor()` serve
@@ -1266,8 +1273,8 @@ from `delta_real_time_weights()` with `time_map`) plus a starting-state term, so
 its delta-method variance follows from what the result stores:
 `delta_propagate_comparison_state()`, shared with `avg_comparisons()`, applies
 the weights to how each SOP changes with each coefficient (conditional
-variance) and to the patient influence values (unconditional variance), and the
-starting-state term adds each patient's influence as in
+variance) and to the participant influence values (unconditional variance), and the
+starting-state term adds each participant's influence as in
 `inferences_delta_avg_time()`. No covariance for every pair of SOPs is formed.
 Rows are matched to the stored derivatives by row key (`delta_row_key()`, one
 string per row from the result's columns other than the inference columns; a
@@ -1315,7 +1322,7 @@ would be discarded.
 `sops(variables = ...)` predicts each profile once per combination of values,
 as marginaleffects' `predictions()`: `stack_prediction_profiles()` stacks the
 copies, renumbers `rowid` over them, and records the profile in `rowidcf`.
-FWB draw weights are drawn and validated on one row per patient
+FWB draw weights are drawn and validated on one row per participant
 (`prediction_weight_profiles()`) and given to every copy by `rowidcf`.
 
 Bare variable names are resolved before other validation, with values read
@@ -1399,7 +1406,7 @@ flowchart TD
   are dropped too, as they are from every result: `sops_impl()` removes them
   from the prediction rows (`drop_markov_internal_columns()`), so they never
   reach estimates, recomputations in `inferences()`, or draws. Results match
-  profiles to patients through the ID column and `rowid`; no code reads
+  profiles to participants through the ID column and `rowid`; no code reads
   `.markov_source_row`.
 - For `blrm`, every posterior draw is reduced to the same rows, and
   `summarize_posterior_draw_matrix()` summarizes them column by column, so
@@ -1423,15 +1430,15 @@ unchanged and sends frequentist ones to `inferences_profile_results()`
   refit data and predicts the same stacked profiles. The ordinary resampling
   bootstrap is rejected, as for individual `sops()`. `sets_starting_state()`
   covers only averaged classes, so a set starting state keeps these methods:
-  no patient average is formed.
-- The comparisons are not averaged, but for stored profiles the FWB patient
+  no participant average is formed.
+- The comparisons are not averaged, but for stored profiles the FWB participant
   weights of each draw are kept (`fwb_baseline_weights()` per refit) and
   returned with the draws as `fwb_weight`, matched to rows by profile
   (`profile_index()`: `rowidcf` when present, else `rowid`), with the same
   `draw_weights_attached`, `draw_weight_col`, and
   `draw_weight_omission_reason` metadata as `sops()`. The weighted mean of a
   draw's rows equals the averaged function's draw. Supplied profiles cannot
-  be matched to bootstrap patients, so they get no weights and the same
+  be matched to bootstrap participants, so they get no weights and the same
   warning as `sops()`.
 - `profile_draw_reducer()` turns each draw's stacked array into the result
   rows immediately: visit-scale results reshape it
@@ -1474,8 +1481,8 @@ full proportional-odds models, and for comparisons, differences with
   scenario block's row (`delta_time_row_index()`). The same weights reproduce
   the stored estimates, which are checked before `delta_coefficient_state()`
   forms the standard errors. The coefficient representation is stored, so
-  `vcov.markov_comparisons()` and `vcov.markov_state_time()` return
-  covariance blocks through `delta_vcov()`.
+  internal `delta_vcov()` (and internal `vcov.markov_comparisons()` /
+  `vcov.markov_state_time()`) return covariance blocks.
 
 `plot_comparisons()` (`R/viz-comparisons.R`) draws one estimate per time,
 state set, and contrast, so `plot_comparisons_validate_data()` accepts
@@ -1500,15 +1507,15 @@ sdprisk, survival, and ordinal are not required.
 `sim_markov()` is the only exported generator. `preset` has no default: a
 string selects a published model from the internal registry `markov_preset()`,
 and `NULL` means the caller supplies `baseline_data`, `intercepts`, and
-`lp_function`. Each registry entry provides a patient sampler, thresholds in
+`lp_function`. Each registry entry provides a participant sampler, thresholds in
 the engine's order (worst state first), a linear-predictor function, its
 coefficients, the covariates passed to it, and the default treatment effect.
 Any non-`NULL` model argument replaces that part of the preset and keeps the
-rest, so a preset with changed thresholds or user-supplied patients needs no
-new code. `n_patients` and `treatment_prob` only drive the preset's patient
+rest, so a preset with changed thresholds or user-supplied participants needs no
+new code. `n_participants` and `treatment_prob` only drive the preset's participant
 sampler: combining them with `baseline_data`, or using them with
 `preset = NULL`, is an error rather than being ignored. With a preset, the
-random-number order is seed, patient sampling, treatment assignment, then
+random-number order is seed, participant sampling, treatment assignment, then
 trajectories; the removed per-trial wrappers used the same order, so their
 outputs are reproduced exactly.
 
@@ -1539,13 +1546,13 @@ the engine sets the resulting tiny negative probabilities to zero before
 The package linear predictors, `actt2_markov_lp()` (used by `"actt1"` and
 `"actt2"`) and `violet_markov_lp()`, carry the internal attribute
 `mostr_vectorized_lp`. The engine then calls them once per day with all active
-patients' values, and `normalize_vectorized_markov_lp()` accepts one value per
-patient or a matrix with one row per patient and one column per threshold. Any
+participants' values, and `normalize_vectorized_markov_lp()` accepts one value per
+participant or a matrix with one row per participant and one column per threshold. Any
 other function, including every user-supplied `lp_function`, is called once
-per active patient through `mapply()`, and `normalize_markov_lp()` validates
+per active participant through `mapply()`, and `normalize_markov_lp()` validates
 each result. Both paths give the same linear predictors, so the attribute
 changes only speed, not the trajectories or the random-number stream; a test
-compares the ACTT presets with a per-patient wrapper of `actt2_markov_lp()`.
+compares the ACTT presets with a per-participant wrapper of `actt2_markov_lp()`.
 
 The `"actt2"` preset uses coefficients from a fit with states 1 and 2 merged;
 an added lowest threshold splits them again, with `yprev = 1` and `yprev = 2`
@@ -1565,11 +1572,11 @@ partial proportional-odds Markov fit to VIOLET whose time spline (knot at day
 printed coefficients with signs flipped, because mostr numbers states from
 best (home) to worst (dead). The age coefficient is 0.0105 rather than the
 printed (rounded) 0.011, because refitting the model to `simlongord` recovers
-0.0105 and only that value reproduces its state proportions. Patients are
+0.0105 and only that value reproduces its state proportions. Participants are
 drawn jointly, which keeps the correlation of the three characteristics,
 from `violet_baseline`: internal data in `R/sysdata.rda` (not exported), an
 858-row table of distinct starting state, age, and SOFA combinations with
-counts `n` summing to the 1,351 VIOLET patients. `data-raw/violet_baseline.R`
+counts `n` summing to the 1,351 VIOLET participants. `data-raw/violet_baseline.R`
 recovers these counts from `simlongord`, checks them against Harrell's
 published summaries, and writes them with `usethis::use_data(internal =
 TRUE)`. The ACTT presets have one baseline characteristic each and keep its
@@ -1594,7 +1601,7 @@ their existing data-frame subsetting semantics.
 | Treatment state-set sums, unweighted averages, time-in-state draw totals | `sops-comparisons-reduce.R`: `aggregate_value` groups observed rows without constructing formulas. It preserves aggregate's missing-value omission, factor levels, and ordering with the first grouping column varying fastest; `keep_na_groups = TRUE` keeps missing grouping values as their own groups. |
 | Weighted averages | `sops-result-helpers.R`: `aggregate_sops_estimates` groups through data.table and retains `weighted_sop_mean`, including missing estimates and zero-total-weight groups. |
 | Percentile and Wald intervals | `sops-draws.R`: `compute_ci_from_draws` groups through data.table and retains R's quantile and standard-deviation calculations and point-estimate centering. |
-| Patient bootstrap materialization | `bootstrap_helpers.R`: the existing cached row plan still determines sampled copies and row order; data.table extracts the rows without constructing data-frame row names. |
+| Participant bootstrap materialization | `bootstrap_helpers.R`: the existing cached row plan still determines sampled copies and row order; data.table extracts the rows without constructing data-frame row names. |
 | Repeated-ID prediction data | `markov-model-data.R`: sort a private row-index table by factor-coded ID and visit, then select the first row per ID. This preserves factor ID order, earliest visits, first-row ties, and missing visits ordered last. Bootstrap and FWB draws do not use it to choose starting rows; see `markov_bootstrap_starting_rows()` under the refit bootstrap. |
 
 The package-wide review also covered simulation output, model-frame preparation,
@@ -1653,7 +1660,7 @@ meet the R error. Warnings still use `warning()`.
 Vignettes and roxygen descriptions use the same symbols, defined locally so each
 page can be read independently:
 
-- `i = 1,...,n` indexes patients or independent clusters; `r = 1,...,m` indexes
+- `i = 1,...,n` indexes participants or independent clusters; `r = 1,...,m` indexes
   fitting rows. `p` counts all model coefficients. HC1 uses `(m-1)/(m-p)`;
   the finite-cluster correction uses `n/(n-1)`.
 - `t = 1,...,d` indexes follow-up visits, with supplied starting states at 0
@@ -1666,7 +1673,7 @@ page can be read independently:
 - Coefficients are `beta`, fitted coefficients `beta-hat`, their estimated
   covariance `V_beta`, and prediction derivatives `G` (`G-bar` for an average).
   Use `\top` for transpose. Scores are column vectors: `psi_r` for a fitting
-  row and `s_i` for their sum within a patient. The sandwich uses inverse total
+  row and `s_i` for their sum within a participant. The sandwich uses inverse total
   information `B`; unconditional inference uses `A^{-1} = n B`.
 - `L` counts linear predictors (`K-1` for ordinal models) and `q` counts small
   design-matrix columns. `Gamma` is `L x q`; it is distinct from the coefficient
@@ -1690,7 +1697,7 @@ so they cannot see a bug in how those designs are made.
 `vglm` fits with `Hmisc::soprobMarkovOrdm()`, which shares no `mostr` code.
 Hmisc is only suggested, so these tests are skipped without it.
 
-`tests/testthat/helper-slow-loop.R` closes that gap. It holds plain per-patient,
+`tests/testthat/helper-slow-loop.R` closes that gap. It holds plain per-participant,
 per-visit, per-previous-state loops for first- and second-order recursion, which
 call no package code and take transition probabilities only from the fitting
 package's `predict()`. `tests/testthat/test-sops-native-slow-loop.R` compares
@@ -1716,7 +1723,7 @@ such as the three-state `vglm` fit of `make_comparisons_case()`, are made once
 per test run through `grid_fixture()` in `tests/testthat/helper-grid.R`, which
 keeps them with the grid's fits.
 
-Consistency checks run on the same grid, with patient-ID type (numeric,
+Consistency checks run on the same grid, with participant-ID type (numeric,
 character, factor) as a further axis. They need no known answer: each computes
 one number by two public routes, checks a limit that holds for any model, or
 checks that a change which should not matter leaves the result alone.
@@ -1731,7 +1738,7 @@ real time, overall and within `by` groups. On CRAN only one set-up per engine
 and Markov order runs. `tests/testthat/test-grid-data-changes.R` refits base
 set-ups after changes to the data (row order, ID labels and types, treatment
 coding, covariate units, an unused column with missing values, case weights
-against duplicated patients) using the checks in
+against duplicated participants) using the checks in
 `tests/testthat/helper-grid-changes.R`; `tests/testthat/test-slow-grid-data-changes.R`
 runs them on the remaining set-ups with `MOSTR_RUN_SLOW=true`.
 
@@ -1768,9 +1775,9 @@ Unconditional variance has an exact check that needs no draws.
 `tests/testthat/test-sops-delta-unconditional-identity.R` rebuilds it from
 three parts on the first-order orm and vglm grid fits, for `avg_sops()`, an
 `avg_comparisons()` contrast and `avg_state_time()` in real time: the
-conditional variance, the sample covariance of the patients' own predictions
+conditional variance, the sample covariance of the participants' own predictions
 divided by `n`, and twice their covariance with the coefficient influence
-`n B s_i` carried through the Jacobian. The per-patient predictions come from
+`n B s_i` carried through the Jacobian. The per-participant predictions come from
 public `sops()` and `state_time()`, the scores and bread from
 `compute_scores_orm()`, `compute_scores_vglm()`, `orm_model_bread()` and
 `compute_observed_bread_vglm()`, and the Jacobian from the conditional result,

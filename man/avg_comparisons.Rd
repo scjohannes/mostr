@@ -71,10 +71,10 @@ profiles. A character vector of column names averages within the groups
 those columns define, using each profile's values as observed. A \code{by}
 column must have no missing values among the averaged profiles, because
 a profile without a group would be left out of every average; drop or
-impute those patients first, in \code{newdata} or in the data given to
+impute those participants first, in \code{newdata} or in the data given to
 \code{\link[=mostm]{mostm()}}. Naming the
 compared variable itself, for example \code{by = "tx"} with
-\code{variables = list(tx = c(0, 1))}, groups the patients by the treatment
+\code{variables = list(tx = c(0, 1))}, groups the participants by the treatment
 they actually received: the result has a \code{tx} column holding that
 observed value, and gives the average effect of treatment among the
 untreated (\code{tx = 0}) and among the treated (\code{tx = 1}). Each group's
@@ -84,8 +84,8 @@ the group's averaged summaries. Intervals from \code{\link[=inferences]{inferenc
 \code{method = "mvn"}, \code{"bootstrap"}, or \code{"fwb"} follow
 the same groups; analytical intervals (\code{method = "delta"}) are not
 available with \code{by}. \code{FALSE} or \code{NULL} does not average and returns the
-\code{\link[=comparisons]{comparisons()}} result, one comparison per profile; analytical intervals
-for it use conditional variance only, and the ordinary bootstrap is not
+\code{\link[=comparisons]{comparisons()}} result, one comparison per profile, where analytical
+intervals use conditional variance only and the ordinary bootstrap is not
 available.}
 
 \item{times}{Required. The consecutive visits to include, in increasing
@@ -97,7 +97,7 @@ and \code{\link[=avg_sops]{avg_sops()}}.}
 labels to real elapsed times. Used by \code{"time_in_state"} and
 \code{"time_benefit"}.}
 
-\item{baseline_time}{Real time at which patients are in their starting state,
+\item{baseline_time}{Real time at which participants are in their starting state,
 used with \code{time_map}. The default \code{0} means that real-time totals start
 from the starting state at time 0. Set to \code{NULL} to start at the first
 mapped visit instead. See \code{\link[=interpolate_sops]{interpolate_sops()}}.}
@@ -116,7 +116,7 @@ only.}
 the estimated random effects in posterior predictions. Only \code{blrm} fits
 have random effects, so \code{TRUE} gives an error for other fits. Each
 profile gets the estimated random effect of its value of the variable
-inside \code{cluster()} of the model formula, usually the patient ID, so
+inside \code{cluster()} of the model formula, usually the participant ID, so
 \code{newdata} must contain that column, with values that were in the fitted
 data.}
 
@@ -149,27 +149,22 @@ value is compared to it. Reverse the order of values to reverse the contrast.
 \details{
 \code{estimand = "sop"} and \code{estimand = "time_in_state"} are computed from marginal
 SOPs. \code{estimand = "time_benefit"} is computed before marginalization from
-paired patient/profile-level counterfactual state distributions, because it
+paired participant/profile-level counterfactual state distributions, because it
 is nonlinear in the two state distributions.
 
 The average gives every profile the same weight. Case weights given to
 \code{\link[=mostm]{mostm()}} with \code{weights} are used only to fit the model, not in this
-average, so the result is not the same as repeating each patient according
+average, so the result is not the same as repeating each participant according
 to their weight.
 
 Frequentist uncertainty follows the existing package workflow:
-\code{avg_comparisons(...) |> inferences(...)}. Bayesian \code{blrm} models use their
-posterior SOP draws directly and therefore return uncertainty from
-\code{avg_comparisons()}.
-
-For supported frequentist models, \code{inferences(method = "delta")} provides
-analytical intervals for differences in SOPs or time in state. The default
-\code{vcov = "unconditional"} accounts for coefficient estimation and sampling
-the patients used in the averages. Use \code{vcov = "conditional"} to treat
-those patients' starting states and covariates as given and account only
-for coefficient estimation. User-supplied \code{newdata}, and models fitted with
-case weights, require the conditional choice. See \code{\link[=inferences]{inferences()}} for model
-restrictions.
+\code{avg_comparisons(...) |> inferences(...)}. For first-order full
+proportional-odds frequentist models, \code{inferences(method = "delta")} also
+provides analytical intervals for differences in SOPs or time in state (with
+\code{vcov = "unconditional"} by default for averages, or \code{vcov = "conditional"}
+when \code{newdata} is supplied or models use case weights). Bayesian \code{blrm}
+models use their posterior SOP draws directly and therefore return
+uncertainty from \code{avg_comparisons()}.
 }
 \section{Choosing visits}{
 
@@ -192,7 +187,7 @@ first requested time itself, the time since time 0. With
 spaced unevenly. When \code{newdata} starts at a later visit, the first gap is
 still the first requested time, not the time since that visit.
 
-When \code{newdata} is omitted, each patient starts from their state before the
+When \code{newdata} is omitted, each participant starts from their state before the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}), so
 \code{times} must begin at that visit. Each row of a supplied \code{newdata} starts
 from its previous state at the first requested visit, which may be a later
@@ -208,7 +203,7 @@ visits may be spaced unevenly.
 
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -218,17 +213,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -238,7 +233,8 @@ fit <- mostm(
 )
 
 # Average effect of treatment on the expected days outside hospital and in
-# hospital over days 1 to 14, with delta-method confidence intervals
+# hospital over days 1 to 14, with intervals from 20 draws of the
+# coefficients; use 1000 or more in an analysis
 days_difference <- avg_comparisons(
   fit,
   variables = list(tx = c(0, 1)),
@@ -246,7 +242,7 @@ days_difference <- avg_comparisons(
   state_sets = list(home = c("1", "2"), hospital = as.character(3:7)),
   times = 1:14
 )
-inferences(days_difference, method = "delta")
+inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 
 # Effect on the probability of death on each day
 death_difference <- avg_comparisons(
@@ -255,7 +251,7 @@ death_difference <- avg_comparisons(
   state_sets = list(dead = "8"),
   times = 1:14
 )
-inferences(death_difference, method = "delta")
+inferences(death_difference, method = "mvn", n_draws = 20, seed = 1)
 
 # Time benefit: for each day, the probability that a state drawn from the
 # treatment distribution is better than one drawn independently from the

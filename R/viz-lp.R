@@ -2,7 +2,7 @@
 
 #' Plot Treatment Differences in the Linear Predictor
 #'
-#' `plot_lp_difference()` evaluates a fitted ordinal Markov model at one patient
+#' `plot_lp_difference()` evaluates a fitted ordinal Markov model at one participant
 #' profile and plots differences in the model linear predictor between
 #' counterfactual levels of one variable over time. The plot is conditional on
 #' the supplied profile and faceted by previous state.
@@ -10,7 +10,7 @@
 #' @details
 #' `plot_lp_difference()` is model-based only. At minimum, supply `model`, a
 #' one-row `newdata`, `variables`, and `times`. `newdata` should contain the
-#' model covariates for the patient or scenario being plotted; `times` and
+#' model covariates for the participant or scenario being plotted; `times` and
 #' `previous_states` define the plotting grid.
 #'
 #' The time column, the previous-state column and the states are those of the
@@ -37,9 +37,9 @@
 #' @return A ggplot object.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days; state 8, death, is
+#' # 200 simulated participants followed for 14 days; state 8, death, is
 #' # absorbing
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #'
 #' # A model in which the treatment effect changes linearly with time
@@ -192,7 +192,7 @@ plot_lp_previous_states <- function(
       "` in the data the model was fitted to: ",
       paste(unfitted, collapse = ", "),
       ". The model has no linear predictor for a previous state it was ",
-      "not fitted on; an absorbing state, which a patient never leaves, is ",
+      "not fitted on; an absorbing state, which a participant never leaves, is ",
       "never a previous state. Use only: ",
       paste(intersect(ylevel_names, fitted), collapse = ", "),
       "."

@@ -3,10 +3,11 @@
 #' Inference for State Occupancy Probabilities and Time Summaries
 #'
 #' Adds confidence intervals to SOP, average-time, and comparison objects using
-#' simulation-based or bootstrap methods. The default is multivariate-normal
-#' coefficient simulation (`method = "mvn"`). Objects produced from
-#' `rmsb::blrm()` models already contain posterior uncertainty, so
-#' `inferences()` returns them unchanged.
+#' simulation-based, analytical delta, or bootstrap methods. The default is
+#' multivariate-normal coefficient simulation (`method = "mvn"`). Objects
+#' produced from `rmsb::blrm()` models already contain posterior uncertainty, so
+#' non-delta calls return them unchanged. `method = "delta"` is frequentist-only
+#' and errors for `blrm` objects.
 #'
 #' @param x A result with one row per profile, from [sops()] (`markov_sops`),
 #'   [state_time()] (`markov_state_time`), or [comparisons()]
@@ -19,18 +20,42 @@
 #' @param method Character. Inference method:
 #'   \itemize{
 #'     \item `"mvn"`: Multivariate-normal coefficient draws (the default).
-#'     \item `"bootstrap"`: Ordinary patient-level refit bootstrap.
+#'     \item `"delta"`: Deterministic analytical delta-method inference.
+#'     \item `"bootstrap"`: Ordinary participant-level refit bootstrap.
 #'     \item `"fwb"`: Fractional weighted refits using fixed exponential
-#'       patient weights.
+#'       participant weights.
 #'   }
 #' @param n_draws Number of simulation draws (for `method = "mvn"`) or
 #'   bootstrap iterations (for `"bootstrap"` and `"fwb"`). Default is 1000.
-#'   Must be a single whole number of at least 2. For `blrm` SOP objects this
+#'   Must be a single whole number of at least 2; `method = "delta"` does not
+#'   use it. For `blrm` SOP objects this
 #'   argument is ignored; rerun `sops()`/`avg_sops()` with `n_draws` and `seed`
 #'   to change posterior draws.
-#' @param vcov Optional named coefficient covariance matrix for
-#'   `method = "mvn"`, overriding the model's patient-cluster robust covariance
-#'   matrix. `NULL` (the default) uses the model's stored robust covariance.
+#' @param vcov For `method = "delta"`, `"conditional"` treats prediction or
+#'   standardization covariates as fixed; `"unconditional"` includes their
+#'   sampling variability and its cross-term with coefficient estimation.
+#'   `NULL` (the default) selects unconditional inference for averages and
+#'   conditional inference for results with one row per profile. Results for
+#'   each profile, from `sops()`, [state_time()], or [comparisons()], support
+#'   only conditional inference, because they do not average over sampled
+#'   participants. A complete, named
+#'   coefficient covariance matrix selects conditional inference and overrides
+#'   the model covariance. Character choices are available only for delta
+#'   inference; for `method = "mvn"`, supply `NULL` (uses the model's stored
+#'   participant-cluster robust covariance) or a named coefficient covariance
+#'   matrix. Averages whose `variables` set the starting state (the
+#'   previous-state variable, usually `yprev`) support only conditional
+#'   variance; see Details.
+#' @param cluster Optional participant-cluster specification. For analytical
+#'   conditional and unconditional variance estimates (`method = "delta"`),
+#'   supply a vector aligned with the fitting rows or a one-sided formula
+#'   selecting a stored fitting-data column. Otherwise the model's stored
+#'   `id_var` is used; fitting rows are never treated as implicit clusters. The
+#'   clusters must be the participants: each fitting row gets its participant,
+#'   in the order the rows were fitted. When the fit stores its participant-ID
+#'   column, a `cluster` that groups the rows differently, such as sites or one
+#'   cluster per row, is an error. For unconditional inference, the cluster
+#'   labels must match the stored starting-profile participant IDs exactly.
 #' @param workers Number of parallel workers. If NULL (default) or 1, uses
 #'   sequential processing. If > 1, uses parallel processing with that many
 #'   workers.
@@ -40,13 +65,17 @@
 #' @param seed Optional integer seed. The caller's complete RNG state is
 #'   restored on exit.
 #' @param conf_type Type of frequentist confidence interval. `"auto"` uses
-#'   percentile intervals:
+#'   percentile intervals for draw-based methods, componentwise logit-delta
+#'   intervals for SOP probabilities, and identity-scale Wald intervals for
+#'   analytical comparisons and average times:
 #'   \itemize{
-#'     \item `"auto"`: Method-appropriate default (`"perc"`).
+#'     \item `"auto"`: Method-appropriate default.
 #'     \item `"perc"`: Percentile-based intervals from the simulation or
 #'       bootstrap distribution.
-#'     \item `"wald"`: Uses simulation or bootstrap standard errors with normal
-#'       quantiles.
+#'     \item `"wald"`: Uses analytical, simulation, or bootstrap standard errors
+#'       with normal quantiles.
+#'     \item `"logit"`: Componentwise logit-delta limits for probabilities;
+#'       available only with `method = "delta"` on SOP objects.
 #'   }
 #' @param null The value each estimate is tested against. A test adds three
 #'   columns: the Wald `statistic`; its two-sided normal `p.value`; and the
@@ -65,9 +94,17 @@
 #'   The test is on the scale of the interval, so that p < 0.05 exactly when
 #'   the 95% interval excludes the null:
 #'   \itemize{
-#'     \item Wald intervals (`conf_type = "wald"`): the statistic is
+#'     \item Wald intervals (`conf_type = "wald"`, and the delta method for
+#'       comparisons and average times): the statistic is
 #'       (estimate - `null`) / `std.error`. A ratio is tested on the ratio
 #'       scale with its own standard error.
+#'     \item Logit intervals (the default for SOPs with `method = "delta"`):
+#'       the statistic is \eqn{(\mathrm{logit}(p) - \mathrm{logit}(p_0)) / s},
+#'       where \eqn{p} is the estimate, \eqn{p_0} the null, and
+#'       \eqn{s = \mathrm{SE}/(p(1 - p))} the standard error of
+#'       \eqn{\mathrm{logit}(p)}, the quantity the interval is built from.
+#'       `null` must be strictly between 0 and 1. `std.error` stays on the
+#'       probability scale.
 #'     \item Percentile intervals (the default for `method = "mvn"`,
 #'       `"bootstrap"` and `"fwb"`): no test, as in the marginaleffects
 #'       package. A test based on the draws' standard deviation can reject
@@ -79,22 +116,23 @@
 #'   Bayesian `blrm` results are never tested; supplying a number for them
 #'   gives a warning.
 #' @param return_draws Logical. If `TRUE`, stores individual simulation or
-#'   bootstrap draws as an attribute. Extract with [get_draws()]. Default is
-#'   `TRUE`.
+#'   bootstrap draws as an attribute. Extract with [get_draws()]. Delta
+#'   inference never stores draws. Default is `TRUE`.
 #' @param use_coefstart Logical. If `TRUE`, each refit of
 #'   `method = "bootstrap"` or `"fwb"` starts from the original fit's
 #'   coefficients, which can speed up convergence. Only models fitted with
 #'   `engine = "vglm"` accept starting coefficients, so `TRUE` is an error for
-#'   other models and for `method = "mvn"`, which does not refit.
+#'   other models and for `method = "mvn"` or `"delta"`, which do not refit.
 #'   Default is `FALSE`. See "Starting values in refits" in Details.
 #'
 #' @return The input object with added columns:
 #'   \item{conf.low}{Lower confidence bound}
 #'   \item{conf.high}{Upper confidence bound}
-#'   \item{std.error}{Standard error from simulation or bootstrap}
+#'   \item{std.error}{Standard error from analytical delta propagation,
+#'     simulation, or bootstrap}
 #'
 #'   When a null value is tested (by default, for [comparisons()] and
-#'   [avg_comparisons()] results with `conf_type = "wald"`),
+#'   [avg_comparisons()] results with a Wald interval),
 #'   the object also has `statistic`, `p.value`, and `s.value` columns; see
 #'   `null`.
 #'
@@ -103,7 +141,7 @@
 #'   interval, so `conf.high` can be `Inf`, and the standard error of such an
 #'   estimate is `NA`. Undefined draws are left out of the interval, with a
 #'   warning that gives their number. They occur in the ordinary bootstrap
-#'   when a resample has no patient in a rare state, such as death in a small
+#'   when a resample has no participant in a rare state, such as death in a small
 #'   trial.
 #'
 #'   A comparison of a variable that the model doesn't use (see `variables`
@@ -114,13 +152,67 @@
 #'   [sops()], [avg_sops()], [state_time()], or [avg_state_time()], are
 #'   ordinary predictions and keep their standard errors.
 #'
-#'   With `return_draws = TRUE`, the object also stores a `"draws"` attribute
-#'   containing all individual draws. For
+#'   For simulation and bootstrap methods, `return_draws = TRUE` also stores a
+#'   `"draws"` attribute containing all individual draws. Delta results instead
+#'   store internal analytical metadata and never store draws. For
 #'   per-profile results from `sops()`, [state_time()], and [comparisons()]
 #'   evaluated on the stored prediction cohort, FWB draws include the
 #'   draw-specific `fwb_weight` column.
 #'
 #' @details
+#' ## Analytical Delta Method
+#'
+#' `method = "delta"` differentiates the first-order full
+#' proportional-odds SOP recursion on the model's complete raw-coefficient
+#' scale. With `vcov = "conditional"`, covariance is propagated as
+#' \eqn{G V_\beta G^\top}, where \eqn{\beta} contains all model coefficients,
+#' \eqn{G} contains derivatives of the reported estimates with respect to
+#' \eqn{\beta^\top}, evaluated at the fitted coefficients \eqn{\hat\beta},
+#' and \eqn{V_\beta} is their estimated covariance matrix. Rows of \eqn{G}
+#' correspond to estimates and columns to coefficients. For a simple
+#' participant average, \eqn{G = \bar G = n^{-1}\sum_{i=1}^n G_i}, where
+#' \eqn{G_i} contains participant \eqn{i}'s prediction derivatives and \eqn{n}
+#' is the number of participants. An explicit covariance matrix passed
+#' as `vcov` overrides the model covariance for conditional inference.
+#'
+#' `vcov = "conditional"` accounts for uncertainty in the estimated model
+#' coefficients while treating the participants' starting states and covariates
+#' used for prediction or averaging as given.
+#' `vcov = "unconditional"` is the default for averaged results and is available
+#' only for the participants stored with the fitted model. It also accounts for
+#' variation in which participants are sampled from the population, including
+#' its association with coefficient estimation from those same participants.
+#' Thus it estimates uncertainty in the population average. The calculation
+#' combines each participant's deviation from the average prediction with their
+#' contribution to coefficient estimation, then divides the sample covariance
+#' of these combined contributions by the number of participants. The sample
+#' covariance uses the usual divisor of one less than the number of
+#' participants; the model's `type` and `cadjust` corrections are not applied
+#' again. User-supplied prediction cohorts require `vcov = "conditional"`;
+#' unavailable unconditional inference errors rather than silently falling back.
+#' A custom covariance matrix always selects conditional inference because
+#' unconditional inference requires fitted-model scores and sensitivity.
+#' Every included participant must contribute at least one usable likelihood
+#' transition and have exactly one complete model-stored starting profile. The
+#' starting profile may have a missing first transition response; its ID,
+#' predictors, scheduled starting time, and previous state must be observed.
+#' Unconditional variance is not available for models fitted with case weights
+#' (`weights` in [mostm()]) with any engine, because its calculation has not
+#' been checked with weights; this includes the default `vcov = NULL` for
+#' averages. Nor is it available for penalized `orm` fits, because their
+#' participants' contributions to coefficient estimation have not been shown to
+#' account for the penalty. Both kinds of fit still give conditional variance
+#' with `vcov = "conditional"`.
+#'
+#' Analytical covariance is participant-cluster robust: it groups the fitting
+#' rows by the `id_var` column named in [mostm()], or by the participant IDs
+#' given in `cluster`. Multiway or otherwise non-participant cluster structures
+#' are not currently supported. Participant-cluster robustness protects
+#' variance estimation against within-participant score correlation; it does
+#' not remove bias from a misspecified transition model, informative
+#' observation process, or Markov assumption. `blrm` models are not supported
+#' by the analytical method.
+#'
 #' ## Simulation Method
 #'
 #' The simulation method works as follows:
@@ -137,10 +229,10 @@
 #' ## Bootstrap Method
 #'
 #' The bootstrap method refits the model on bootstrap-weighted data:
-#' 1. Sample patient IDs with replacement (`method = "bootstrap"`) or draw
-#'    exponential patient weights normalized to mean 1 (`method = "fwb"`)
+#' 1. Sample participant IDs with replacement (`method = "bootstrap"`) or draw
+#'    exponential participant weights normalized to mean 1 (`method = "fwb"`)
 #' 2. Refit the model on the bootstrap sample by calling [mostm()] again with
-#'    the original engine and arguments. A state that no sampled patient was
+#'    the original engine and arguments. A state that no sampled participant was
 #'    ever in is left out of that refit, and the other states keep their
 #'    labels (see below)
 #' 3. Compute SOPs using G-computation
@@ -151,20 +243,20 @@
 #' fitting weights, so every refit uses the same data rules as the original
 #' fit. Models not fitted with [mostm()] cannot be
 #' used for refit bootstraps. The prediction rows are separate: supplying
-#' `newdata` to `sops()` or `avg_sops()` changes which patient profiles are
+#' `newdata` to `sops()` or `avg_sops()` changes which participant profiles are
 #' predicted, not which data are refitted.
 #' Standard bootstrap is intentionally limited to marginal `avg_sops()` objects
 #' because ordinary resampling can drop outcome-state support needed by fixed
 #' individual prediction rows. For averages within `by` groups, a resample can
-#' also leave out every patient of a small group, and that resample would then
+#' also leave out every participant of a small group, and that resample would then
 #' have no estimate for the group. `inferences()` checks the resamples before
 #' refitting and stops if any resample lacks a group; the fractional weighted
-#' bootstrap keeps every patient in every refit and has no such gaps.
+#' bootstrap keeps every participant in every refit and has no such gaps.
 #'
-#' In the same way, an ordinary resample can leave out every patient who was
+#' In the same way, an ordinary resample can leave out every participant who was
 #' ever in a rare state. The refit of that resample doesn't know the state, so
 #' in that draw the state's occupancy probability is 0, as it is in a resample
-#' where no patient visits it. The refit also has no estimate for moving out
+#' where no participant visits it. The refit also has no estimate for moving out
 #' of the state, so it cannot predict for a profile that starts there. With
 #' `newdata`, each draw predicts the same supplied profiles, so
 #' before refitting `inferences()` checks that every resample holds every
@@ -172,14 +264,14 @@
 #' second-order models also the state two visits back). If one does not, it
 #' stops, naming the state and the number of resamples that lack it. Use
 #' `method = "fwb"` then, or remove those profiles from `newdata`. Without
-#' `newdata`, each draw predicts its own resampled patients, so their starting
-#' states are always present. Each of these patients starts from their row at
+#' `newdata`, each draw predicts its own resampled participants, so their starting
+#' states are always present. Each of these participants starts from their row at
 #' the `first_followup_time` of [mostm()], as in the point estimate, whether
 #' time is numeric, a factor or character.
 #'
-#' A resample can also hold patients who start in a state while nobody in it
+#' A resample can also hold participants who start in a state while nobody in it
 #' moves into that state. The refit's outcome states are those that occur as
-#' outcomes in the resample, so the refit still predicts the patients who
+#' outcomes in the resample, so the refit still predicts the participants who
 #' start in the state, and the state's occupancy probability is 0 in that
 #' draw. This is the estimate from that resample, and keeping such draws
 #' matters: leaving them out would remove exactly the draws in which the
@@ -198,12 +290,12 @@
 #' confidence intervals rest on the remaining draws only.
 #'
 #' Fractional weighted bootstrap keeps every row in
-#' the refit data with positive patient-level weights, so it is available for
+#' the refit data with positive participant-level weights, so it is available for
 #' individual `sops()` objects. The same holds for [comparisons()] results,
 #' which also support `method = "mvn"`. For
-#' FWB, the same patient weights used for
+#' FWB, the same participant weights used for
 #' refitting are used for marginal or subgroup averaging. Stored-data
-#' `sops()` draws and stored-data [comparisons()] draws expose the patient
+#' `sops()` draws and stored-data [comparisons()] draws expose the participant
 #' weight as `fwb_weight`;
 #' averaging each draw's comparisons with these weights reproduces the
 #' [avg_comparisons()] draws. `avg_sops()` uses the weights internally and
@@ -213,29 +305,29 @@
 #' weights.
 #'
 #' For marginal `avg_sops()` objects built from user-supplied `newdata`, the
-#' supplied patients' starting states and covariates are treated as given.
+#' supplied participants' starting states and covariates are treated as given.
 #' This also applies to `sops(newdata = ...)`. FWB uses the
 #' data stored on the fitted model for refit uncertainty, but does
 #' not attach or apply draw weights to the supplied prediction profiles because
-#' those rows cannot be assumed to align with the bootstrap patients.
+#' those rows cannot be assumed to align with the bootstrap participants.
 #'
-#' This holds even when `newdata` holds the very patients the model was
+#' This holds even when `newdata` holds the very participants the model was
 #' fitted to. Both calls below refit the model to resamples of the stored
 #' data, so both reflect the uncertainty of the coefficients; they differ in
 #' whom each draw predicts for:
 #'
-#' * `avg_sops(fit)` predicts, in each draw, the patients of that resample,
+#' * `avg_sops(fit)` predicts, in each draw, the participants of that resample,
 #'   so the draws also vary in which starting states and covariates are
 #'   averaged over. Its intervals match unconditional variance.
 #' * `avg_sops(fit, newdata = profiles)` predicts the same profiles in every
 #'   draw, so their starting states and covariates are held fixed. Its
 #'   intervals match conditional variance and are narrower.
 #'
-#' In one simulated trial (200 patients, 400 draws) with `newdata` set to the
-#' fitted patients' own starting rows, the standard errors with `newdata` were
+#' In one simulated trial (200 participants, 400 draws) with `newdata` set to the
+#' fitted participants' own starting rows, the standard errors with `newdata` were
 #' a median of 0.82 times those without it, and 0.23 times for an early visit
 #' whose probability depends mostly on the starting state. Leave out `newdata`
-#' to include the variation between patients; supply it to describe fixed
+#' to include the variation between participants; supply it to describe fixed
 #' profiles. A profile that starts in a state that some resample lacks has
 #' no prediction in that draw, so `inferences()` then stops and suggests
 #' `method = "fwb"`.
@@ -256,29 +348,35 @@
 #' Refits do not use an rms `datadist`. A `datadist` you have set with
 #' `options(datadist = ...)` is ignored during the refits and left as it is.
 #'
+#' Choosing conditional or unconditional analytical variance changes the
+#' standard errors and confidence intervals, not the point estimates.
+#'
 #' ## Setting the Starting State
 #'
 #' When `variables` in [avg_sops()], [avg_state_time()], or [avg_comparisons()] sets
 #' the previous-state variable, for example
-#' `variables = list(yprev = c("1", "2"))`, every patient starts in the set
+#' `variables = list(yprev = c("1", "2"))`, every participant starts in the set
 #' state in each scenario. The same holds for a second-order model when
 #' `variables` sets the state two visits back (the `p2_var` column, for
 #' example `variables = list(ypprev = c("1", "2"))`). Real-time summaries then start from that state
-#' rather than from the patients' observed starting states. Such results
-#' support only conditional variance: use `method = "mvn"`. The bootstrap and
-#' FWB methods error, because they also account for which
-#' patients were sampled, and that calculation is not supported once the
+#' rather than from the participants' observed starting states. Such results
+#' support only conditional variance: use `method = "delta"` with
+#' `vcov = "conditional"` (or a coefficient covariance matrix), or
+#' `method = "mvn"`. Unconditional delta inference and the bootstrap and FWB
+#' methods error, because they also account for which
+#' participants were sampled, and that calculation is not supported once the
 #' starting state is set. [state_time()] and [comparisons()] results are not
 #' averaged over
-#' patients, so with a set starting state they keep the MVN and FWB methods.
+#' participants, so with a set starting state they keep the conditional delta,
+#' MVN, and FWB methods.
 #'
 #' @seealso [avg_sops()], [sops()], [get_draws()] to extract individual draws
 #'   from any inference method.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -298,12 +396,21 @@
 #' )
 #'
 #' # 20 draws of the coefficients from their multivariate normal
-#' # distribution; use 1000 or more in an analysis
+#' # distribution (the default method); use 1000 or more in an analysis
 #' inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
+#'
+#' # Delta method with unconditional variance (the default for averages):
+#' # accounts for the estimated coefficients and for which participants were
+#' # sampled
+#' inferences(days_home, method = "delta")
+#'
+#' # Conditional variance treats the participants' starting states and
+#' # treatments as given, so its interval is usually narrower
+#' inferences(days_home, method = "delta", vcov = "conditional")
 #'
 #' \donttest{
 #' # Fractional weighted bootstrap: refits the model 10 times with random
-#' # weights for the patients
+#' # weights for the participants
 #' inferences(days_home, method = "fwb", n_draws = 10, seed = 1)
 #' }
 #'
@@ -313,6 +420,7 @@ inferences <- function(
   method = "mvn",
   n_draws = 1000,
   vcov = NULL,
+  cluster = NULL,
   workers = NULL,
   seed = NULL,
   conf_level = 0.95,
@@ -328,7 +436,7 @@ inferences <- function(
     method = method,
     n_draws = n_draws,
     vcov = vcov,
-    cluster = NULL,
+    cluster = cluster,
     workers = workers,
     seed = seed,
     conf_level = conf_level,
@@ -340,11 +448,10 @@ inferences <- function(
 }
 
 inferences_public_methods <- function() {
-  c("mvn", "bootstrap", "fwb")
+  c("mvn", "delta", "bootstrap", "fwb")
 }
 
-# Internal entry point for analytical delta-method inference (hidden from the
-# public `inferences()` API for v1.0 while keeping the engine and tests intact).
+# Internal shorthand for analytical delta-method inference.
 inferences_delta <- function(
   x,
   vcov = NULL,
@@ -492,12 +599,12 @@ inferences_impl <- function(
 
   if (!identical(method, "delta") && is.character(vcov)) {
     mostr_abort(
-      "`vcov` must be NULL or a numeric coefficient covariance matrix."
+      "Character `vcov` choices are only available with `method = \"delta\"`."
     )
   }
   if (!identical(method, "delta") && identical(conf_type, "logit")) {
     mostr_abort(
-      '`conf_type` must be "auto", "perc", or "wald".'
+      "`conf_type = \"logit\"` is only available with `method = \"delta\"`."
     )
   }
 

@@ -1,13 +1,13 @@
 #' Calculate State Occupancy Probabilities
 #'
-#' Computes patient-level state occupancy probabilities from a supported
+#' Computes participant-level state occupancy probabilities from a supported
 #' Markov transition model. Frequentist first-order models use the optimized
 #' native engine; other supported workflows use an engine written in R.
 #'
 #' @param model A Markov transition model fitted by [mostm()]. Models
 #'   fitted directly with rms, VGAM, or rmsb are not supported.
 #' @param newdata A data frame containing one baseline prediction row per
-#'   patient or profile.
+#'   participant or profile.
 #' @param times Required consecutive visits, in increasing order. The
 #'   recursion takes one transition per value, so leaving out visits does not
 #'   skip time; see [sops()]. Unlike [sops()], this function does not warn
@@ -15,21 +15,21 @@
 #' @param include_re For `blrm` fits with `cluster()`, include the estimated
 #'   random effects. Each row of `newdata` gets the estimated random effect of
 #'   its value of the variable inside `cluster()` of the model formula,
-#'   usually the patient ID column (`id_var` of [mostm()]); the value must be
+#'   usually the participant ID column (`id_var` of [mostm()]); the value must be
 #'   one that was in the fitted data. Only `blrm` fits have random effects, so
 #'   `TRUE` gives an error for other fits.
 #' @param n_draws Number of `blrm` posterior draws, or `NULL` for all draws.
 #' @param seed Optional seed used when selecting posterior draws.
 #' @param ... Reserved for internal posterior draw batching.
 #' @return An array of state probabilities. Frequentist fits return
-#'   `[patient, time, state]`; Bayesian fits return
-#'   `[draw, patient, time, state]`. The state dimension is named by the
+#'   `[participant, time, state]`; Bayesian fits return
+#'   `[draw, participant, time, state]`. The state dimension is named by the
 #'   fitted states.
 #' @inheritSection sops Settings taken from the fit
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -38,14 +38,14 @@
 #'   absorb = "8"
 #' )
 #'
-#' # The first visit of three patients, with different starting states
-#' patients <- model_data[model_data$time == 1, ][1:3, ]
+#' # The first visit of three participants, with different starting states
+#' participants <- model_data[model_data$time == 1, ][1:3, ]
 #'
-#' # An array of probabilities: patient by day by state
-#' probabilities <- soprob_markov(fit, newdata = patients, times = 1:14)
+#' # An array of probabilities: participant by day by state
+#' probabilities <- soprob_markov(fit, newdata = participants, times = 1:14)
 #' dim(probabilities)
 #'
-#' # Probability of each state on day 14 for each patient; each row sums to 1
+#' # Probability of each state on day 14 for each participant; each row sums to 1
 #' round(probabilities[, "14", ], 3)
 #' rowSums(probabilities[, "14", ])
 #' @export

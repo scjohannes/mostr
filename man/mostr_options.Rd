@@ -30,7 +30,7 @@ as in the example. Sizes in bytes are easiest to write as multiples of
 \describe{
 \item{\code{mostr.max_batched_design_rows}}{Default \code{5e4} rows. For each visit,
 the state occupancy probabilities need one design row for every profile
-and every state a patient can be in before the visit. Up to this many
+and every state a participant can be in before the visit. Up to this many
 rows per visit, mostr builds them in one batch; above it, one previous
 state at a time, which is faster and needs less memory for large
 problems. The results are identical either way.}
@@ -65,12 +65,11 @@ inference stops with an error.}
 \item{\code{mostr.delta_max_bytes}}{Default \code{256 * 1024^2} (256 MiB). The
 largest single block of memory that delta-method inference
 (\code{\link[=inferences]{inferences()}} with \code{method = "delta"}) may request: the derivatives
-of each estimate with respect to each model coefficient, their
-workspaces, and covariance blocks requested with \code{\link[stats:vcov]{stats::vcov()}}. A
-calculation that would need more stops with an error that gives the
-size it needs. Requesting fewer rows, for example fewer \code{times}, or
-averaging with \code{\link[=avg_sops]{avg_sops()}} instead of keeping one row per profile,
-reduces this memory.}
+of each estimate with respect to each model coefficient and their
+workspaces. A calculation that would need more stops with an error that
+gives the size it needs. Requesting fewer rows, for example fewer
+\code{times}, or averaging with \code{\link[=avg_sops]{avg_sops()}} instead of keeping one row per
+profile, reduces this memory.}
 \item{\code{mostr.posterior_working_bytes}}{Default \code{256 * 1024^2} (256 MiB).
 For \code{rmsb::blrm()} fits, posterior draws are processed in groups whose
 working memory stays below this value. Smaller values use less memory
@@ -90,9 +89,9 @@ size fits comfortably in the available memory.
 }
 
 \examples{
-# Allow delta-method inference to use up to 512 MiB, then restore the
+# Allow posterior draw batching to use up to 512 MiB, then restore the
 # previous setting.
-old_options <- options(mostr.delta_max_bytes = 512 * 1024^2)
+old_options <- options(mostr.posterior_working_bytes = 512 * 1024^2)
 options(old_options)
 }
 \seealso{

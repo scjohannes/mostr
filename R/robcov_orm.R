@@ -34,7 +34,7 @@ markov_sandwich_adjustment <- function(
 }
 
 markov_assemble_sandwich <- function(
-  sandwich_scores, # scores summed within patients
+  sandwich_scores, # scores summed within participants
   bread,
   n,
   p,
@@ -50,7 +50,7 @@ markov_assemble_sandwich <- function(
     type = type,
     cadjust = cadjust
   )
-  # `sandwich_scores` (G x p) holds each patient's summed log-likelihood
+  # `sandwich_scores` (G x p) holds each participant's summed log-likelihood
   # gradient (score) for each parameter. Every column sums to 0 at the MLE.
   #
   # Interpreting a score contribution (holding all parameters at beta_hat):
@@ -60,39 +60,39 @@ markov_assemble_sandwich <- function(
   #
   # The meat M = c * S'S estimates how much the total score varies and covaries
   # across samples:
-  # - Diagonal (j, j): square each patient's score for parameter j and sum.
-  #   With strong intra-patient correlation, a patient's daily scores tend to
-  #   point in the same direction, so summing within patient before squaring
-  #   gives a large number. With weak intra-patient correlation, daily scores
+  # - Diagonal (j, j): square each participant's score for parameter j and sum.
+  #   With strong intra-participant correlation, a participant's daily scores tend to
+  #   point in the same direction, so summing within participant before squaring
+  #   gives a large number. With weak intra-participant correlation, daily scores
   #   partly cancel out toward 0 before squaring, giving a smaller number.
-  # - Off-diagonal (j, k): multiply each patient's scores for parameters j and
-  #   k (e.g. time and tx) and sum across all G patients.
+  # - Off-diagonal (j, k): multiply each participant's scores for parameters j and
+  #   k (e.g. time and tx) and sum across all G participants.
   meat <- crossprod(sandwich_scores) * adjustment_factor
 
   # Bread B = I^-1 is the inverse of the observed information matrix, which
   # measures the curvature (steepness) of the log-likelihood peak:
-  # - Steep peak -> large I -> small B: a patient's score barely moves beta_hat.
+  # - Steep peak -> large I -> small B: a participant's score barely moves beta_hat.
   # - Flat hill  -> small I -> large B: the same score moves beta_hat further.
   #
-  # Why `sandwich_scores %*% bread` gives each patient's influence on beta_hat:
-  # At the MLE all patient scores sum to 0. Dropping patient g leaves the
-  # remaining patients' scores at -s_g. One Newton step back to a zero score
+  # Why `sandwich_scores %*% bread` gives each participant's influence on beta_hat:
+  # At the MLE all participant scores sum to 0. Dropping participant g leaves the
+  # remaining participants' scores at -s_g. One Newton step back to a zero score
   # solves I * (beta_hat - beta_hat_(-g)) ~= s_g, giving:
   #   beta_hat - beta_hat_(-g) ~= I^-1 %*% s_g = B %*% s_g.
   #
   # With multiple parameters, multiplying row s_g by the full matrix B combines
-  # patient g's direct pull on a parameter (e.g., s_alpha * Var(alpha)) with
+  # participant g's direct pull on a parameter (e.g., s_alpha * Var(alpha)) with
   # spillover from every other parameter through their covariances (e.g.,
-  # s_tx * Cov(alpha, tx)). That is why even a control patient with s_tx = 0
+  # s_tx * Cov(alpha, tx)). That is why even a control participant with s_tx = 0
   # still influences beta_hat_tx via the intercepts.
   #
-  # Result (G x p): one row per patient, one column per estimated coefficient.
-  # - A positive entry +d means dropping that patient and refitting would lower
+  # Result (G x p): one row per participant, one column per estimated coefficient.
+  # - A positive entry +d means dropping that participant and refitting would lower
   #   that estimated coefficient by roughly d.
   # - Every column still sums to 0 (at the unpenalized MLE).
   transformed_scores <- sandwich_scores %*% bread
 
-  # Because beta_hat - beta* ~= sum_g t_g over independent patients and each
+  # Because beta_hat - beta* ~= sum_g t_g over independent participants and each
   # t_g = B %*% s_g already scales like 1/G (just like (x_g - mean(x)) / G for
   # a sample mean, where Var(mean) = (G / (G - 1)) * sum(((x_g - xbar) / G)^2)),
   # squaring and summing `transformed_scores` gives Var(beta_hat) = B M B
@@ -428,10 +428,10 @@ robcov_orm_components <- function(
   # The scores are log-likelihood gradients. A penalized fit maximizes
   # loglik - 0.5 * beta' P beta, so at its estimate the scores sum to the
   # penalty gradient P beta rather than to zero, and leaving it in adds
-  # (P beta)(P beta)' / G to the meat. Each sandwich unit (patient, or row
+  # (P beta)(P beta)' / G to the meat. Each sandwich unit (participant, or row
   # without a cluster) therefore gives up an equal share P beta / G of it;
   # zero-weight rows have zero scores, so the represented units still sum to
-  # P beta. In simulated ACTT-2 fits with 250 patients, leaving the share in
+  # P beta. In simulated ACTT-2 fits with 250 participants, leaving the share in
   # inflated coefficient SEs by up to 1.6 times at penalty 10 and 2 times at
   # penalty 100; with it removed, the SEs were within 0.89 to 1.10 of the
   # Monte Carlo SD over 200 data sets (#49). The explicit gradient is
@@ -445,8 +445,8 @@ robcov_orm_components <- function(
       penalty_gradient / nrow(sandwich_scores)
     )
   }
-  # By default a patient-clustered variance is multiplied by G / (G - 1), with
-  # G the number of patients, as sandwich::vcovCL() does (`cadjust = TRUE`,
+  # By default a participant-clustered variance is multiplied by G / (G - 1), with
+  # G the number of participants, as sandwich::vcovCL() does (`cadjust = TRUE`,
   # HC0 for models other than lm); rms::robcov() applies no factor. With HC0
   # this also makes the variance equal cov(influence) / G, the convention of
   # the unconditional variance. Without a cluster no factor is applied.
@@ -683,6 +683,6 @@ align_cluster_orm <- function(model, cluster, n_scores) {
     length(cluster),
     ") does not match the number of orm score rows (",
     n_scores,
-    "). Supply the row-level patient ID vector used to fit the model."
+    "). Supply the row-level participant ID vector used to fit the model."
   )
 }

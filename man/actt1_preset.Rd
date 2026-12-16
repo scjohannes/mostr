@@ -11,30 +11,30 @@ which compared Remdesivir with placebo in adults hospitalized with COVID-19
 (Beigel et al., 2020). It uses the ACTT-2 transition model described in
 \link{actt2_preset}, with the same eight states, and changes two things:
 \itemize{
-\item the patients' starting states follow the distribution reported for
-ACTT-1, which had more patients on ventilation than ACTT-2; and
-\item the threshold for death is raised so that 18\% of control patients have
+\item the participants' starting states follow the distribution reported for
+ACTT-1, which had more participants on ventilation than ACTT-2; and
+\item the threshold for death is raised so that 18\% of control participants have
 died by day 28.
 }
 
-The output has 28 rows per patient by default, and dead patients stay in
+The output has 28 rows per participant by default, and dead participants stay in
 state 8.
 }
 \details{
-\strong{Patients.} Each patient's state on the day before follow-up (\code{yprev}) is
+\strong{Participants.} Each participant's state on the day before follow-up (\code{yprev}) is
 drawn from states 4 to 7 in proportion to the 138, 435, 193, and 285
-ACTT-1 patients reported in these states at enrollment (13.1\%, 41.4\%,
-18.4\%, and 27.1\% of the 1,051 patients with a reported state). In ACTT-2
+ACTT-1 participants reported in these states at enrollment (13.1\%, 41.4\%,
+18.4\%, and 27.1\% of the 1,051 participants with a reported state). In ACTT-2
 these proportions were 13.7\%, 54.6\%, 20.9\%, and 10.7\%. Treatment is
 assigned independently with probability \code{treatment_prob}: \code{tx = 1} for
-treated and \code{tx = 0} for control patients.
+treated and \code{tx = 0} for control participants.
 
 \strong{Death threshold.} With these starting states and the unchanged ACTT-2
-model, 11.1\% of control patients would die by day 28. The threshold for
+model, 11.1\% of control participants would die by day 28. The threshold for
 death, \eqn{\alpha_8}, is therefore raised from -22.0693 to -21.4071. On
-each day, this multiplies every patient's odds of dying by
+each day, this multiplies every participant's odds of dying by
 \eqn{\exp(0.6622) = 1.94} and leaves their probability of being in state 7
-or worse unchanged, so the additional deaths come from patients who would
+or worse unchanged, so the additional deaths come from participants who would
 otherwise have needed invasive ventilation (state 7). The value was found by calculating the
 control arm's state probabilities exactly, multiplying the 28 daily
 transition matrices, and solving for 18\% in state 8 on day 28. All other
@@ -59,7 +59,7 @@ Supply them reversed as \code{intercepts} in \code{\link[=sim_markov]{sim_markov
 as shown in \link{actt2_preset}.
 }
 \examples{
-actt1 <- sim_markov("actt1", n_patients = 20, seed = 123)
+actt1 <- sim_markov("actt1", n_participants = 20, seed = 123)
 head(actt1)
 
 }

@@ -2,11 +2,11 @@
 % Please edit documentation in R/simulate-markov.R
 \name{sim_markov}
 \alias{sim_markov}
-\title{Simulate ordinal patient trajectories from a Markov model}
+\title{Simulate ordinal participant trajectories from a Markov model}
 \usage{
 sim_markov(
   preset,
-  n_patients = 1000,
+  n_participants = 1000,
   treatment_prob = 0.5,
   treatment_effect = NULL,
   treatment_effect_decay = 0,
@@ -25,16 +25,16 @@ sim_markov(
 \code{"violet"}, or \code{NULL} to supply your own model through \code{baseline_data},
 \code{intercepts}, and \code{lp_function}. There is no default.}
 
-\item{n_patients}{Number of patients to sample from the preset's population.
+\item{n_participants}{Number of participants to sample from the preset's population.
 Must be a positive integer (default: 1000). Cannot be combined with
 \code{baseline_data}.}
 
-\item{treatment_prob}{Probability that a sampled patient is assigned to
-treatment (\code{tx = 1}); the other patients are controls (\code{tx = 0}). Must be
+\item{treatment_prob}{Probability that a sampled participant is assigned to
+treatment (\code{tx = 1}); the other participants are controls (\code{tx = 0}). Must be
 between 0 and 1 (default: 0.5). Cannot be combined with \code{baseline_data}.}
 
 \item{treatment_effect}{Log odds ratio of being in a worse state on day 1
-for treated (\code{tx = 1}) versus control (\code{tx = 0}) patients. Values below 0
+for treated (\code{tx = 1}) versus control (\code{tx = 0}) participants. Values below 0
 mean that treatment helps. \code{NULL} (the default) uses the preset's value:
 -0.0730 for \code{"actt1"} and \code{"actt2"}, and \code{log(0.75)} for \code{"violet"}. With
 \code{preset = NULL} it means 0, no effect.}
@@ -50,15 +50,15 @@ transition, from the state at the previous value (or, for the first, from
 \code{\link[=sops]{sops()}}, leaving out days does not skip time: \code{times = c(1, 7, 14)}
 simulates three transitions, not two weeks.}
 
-\item{baseline_data}{A data frame with one row per patient, replacing the
-patients that a preset would sample. It must contain \code{id}, \code{yprev} (the
+\item{baseline_data}{A data frame with one row per participant, replacing the
+participants that a preset would sample. It must contain \code{id}, \code{yprev} (the
 state on the day before the first simulated day), and every covariate
 that the model uses: \code{tx} for \code{"actt1"} and \code{"actt2"}, and \code{age}, \code{sofa},
 and \code{tx} for \code{"violet"}. \code{yprev} holds state numbers from 1 to \code{K}, the
 number of states. It may be numeric, character, or a factor; a factor is
 read by its labels, not its level positions, so a factor with levels 4
-to 7 starts patients in states 4 to 7. Missing, fractional, and
-out-of-range starting states are refused. Patients may start in an
+to 7 starts participants in states 4 to 7. Missing, fractional, and
+out-of-range starting states are refused. Participants may start in an
 absorbing state; they then stay there. \code{baseline_data} must not contain
 a \code{time} or a \code{y} column, because \code{sim_markov()} creates these itself.
 Required when \code{preset = NULL}.}
@@ -82,7 +82,7 @@ is added to the thresholds. It is called with these named arguments:
 \item \code{extra_params}: the value of \code{extra_params}
 }
 
-Each argument holds one patient's value. The function must return either
+Each argument holds one participant's value. The function must return either
 one number, added to every threshold (a proportional-odds model), or a
 numeric vector with \code{length(intercepts)} elements, added to the
 corresponding thresholds (a partial proportional-odds model). Larger
@@ -92,7 +92,7 @@ values make worse states more likely. Required when \code{preset = NULL}.}
 coefficients, passed unchanged to \code{lp_function}. \code{NULL} uses the preset's
 coefficients.}
 
-\item{absorb}{Integer vector of states that patients cannot leave
+\item{absorb}{Integer vector of states that participants cannot leave
 once they enter them. \code{NULL} (the default) means the worst state,
 \code{length(intercepts) + 1}, which is death in every preset. Use \code{integer()}
 when no state is absorbing.}
@@ -106,14 +106,14 @@ preset's covariates, or, with \code{preset = NULL}, every column except \code{id
 and \code{yprev}.}
 
 \item{seed}{Integer. Random seed for reproducibility (default: \code{NULL}, no
-seed set). The seed is set once, before patients and treatment are
+seed set). The seed is set once, before participants and treatment are
 sampled, and the trajectories continue from the same random-number
 stream.}
 }
 \value{
-A data frame with one row per patient and day and columns:
+A data frame with one row per participant and day and columns:
 \itemize{
-\item \code{id}: patient identifier
+\item \code{id}: participant identifier
 \item \code{time}: day, the values of \code{times}
 \item \code{y}: state on this day
 \item \code{yprev}: state on the previous day
@@ -121,9 +121,9 @@ A data frame with one row per patient and day and columns:
 }
 }
 \description{
-Generates daily ordinal states for each patient from a first-order Markov
+Generates daily ordinal states for each participant from a first-order Markov
 model: the state on day \code{t} depends on the state on day \code{t - 1}, the
-patient's covariates, and the day, through a proportional-odds or partial
+participant's covariates, and the day, through a proportional-odds or partial
 proportional-odds model. Choose a ready-made model of a published trial with
 \code{preset}, or describe your own model with \code{preset = NULL}.
 
@@ -139,19 +139,19 @@ Frank Harrell's model of the VIOLET trial of vitamin D3 in critically ill
 adults (see \link{violet_preset}).
 }
 
-With a preset, \code{n_patients} sets the sample size and \code{treatment_effect} the
+With a preset, \code{n_participants} sets the sample size and \code{treatment_effect} the
 treatment effect. Any model argument you supply, such as \code{intercepts} or
 \code{baseline_data}, replaces that part of the preset and keeps the rest.
 }
 \details{
 On each day the function:
 \enumerate{
-\item calculates the linear predictor for each patient not in an absorbing
+\item calculates the linear predictor for each participant not in an absorbing
 state,
 \item adds it to the thresholds to get the probability of each state or worse,
 \item converts these to the probability of each state,
-\item samples the next state for each patient, and
-\item keeps patients in absorbing states where they are.
+\item samples the next state for each participant, and
+\item keeps participants in absorbing states where they are.
 }
 
 States must be consecutive integers from 1 (best) to \code{K} (worst). If
@@ -164,27 +164,27 @@ Each preset's thresholds follow the order described under \code{intercepts}. To
 change one of them, start from the preset's help page, which lists them.
 }
 \examples{
-# 50 patients from the ACTT-2 model
-actt2 <- sim_markov("actt2", n_patients = 50, seed = 123)
+# 50 participants from the ACTT-2 model
+actt2 <- sim_markov("actt2", n_participants = 50, seed = 123)
 head(actt2)
 
 # A treatment effect that fades to 1\% of its day-1 size by day 15
 decaying <- sim_markov(
   "actt2",
-  n_patients = 50,
+  n_participants = 50,
   treatment_effect = log(0.8),
   treatment_effect_decay = -log(0.01) / 14,
   seed = 123
 )
 
-# Your own patients with the ACTT-1 model
-patients <- data.frame(id = 1:4, yprev = c(5, 5, 7, 7), tx = c(0, 1, 0, 1))
-sim_markov("actt1", baseline_data = patients, times = 1:7, seed = 1)
+# Your own participants with the ACTT-1 model
+participants <- data.frame(id = 1:4, yprev = c(5, 5, 7, 7), tx = c(0, 1, 0, 1))
+sim_markov("actt1", baseline_data = participants, times = 1:7, seed = 1)
 
 # Your own model with three states: 1 = home, 2 = in hospital, 3 = dead
 baseline <- data.frame(id = 1:20, yprev = 2, tx = rep(0:1, 10))
 hospital_lp <- function(yprev, t, tx, treatment_effect, extra_params) {
-  # Hospitalized patients are more likely to stay in hospital or die
+  # Hospitalized participants are more likely to stay in hospital or die
   5 * (yprev == "2") - 0.1 * t + treatment_effect * tx
 }
 trajectories <- sim_markov(

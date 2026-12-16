@@ -225,10 +225,10 @@ time_in_state_is_delta <- function(x) {
 # state of group g and 0 otherwise, b is the weight of `baseline_time`, and a_g
 # is the probability that group g starts in a target state. The weights are
 # applied to what the SOPs store: their derivatives with respect to the
-# coefficients (conditional variance, w J V J' w') or their per-patient
+# coefficients (conditional variance, w J V J' w') or their per-participant
 # influence values (unconditional variance), so the covariance of every pair of
 # SOP rows is never formed. Under unconditional variance, a_g is the share of
-# sampled patients starting in a target state, whose influence is added.
+# sampled participants starting in a target state, whose influence is added.
 time_in_state_delta <- function(
   x,
   state_sets,
@@ -401,7 +401,7 @@ time_in_state_delta <- function(
     index <- match(profile_ids, ids)
     if (anyNA(index) || length(ids) != length(profile_ids)) {
       mostr_abort(
-        "Baseline-anchor patients do not align with the analytical patient influences."
+        "Baseline-anchor participants do not align with the analytical participant influences."
       )
     }
     indicator <- as.numeric(start[index] %in% targets)
@@ -555,10 +555,10 @@ time_in_state <- function(
   dnames <- dimnames(sops)
 
   if (ndim == 3) {
-    # Frequentist: [Patients, Time, States]
+    # Frequentist: [Participants, Time, States]
     state_dim <- 3
   } else if (ndim == 4) {
-    # Bayesian: [Draws, Patients, Time, States]
+    # Bayesian: [Draws, Participants, Time, States]
     state_dim <- 4
   } else {
     mostr_abort("Input array must be 3D or 4D.")

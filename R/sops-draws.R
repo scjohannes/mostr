@@ -191,7 +191,7 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
 #'     \item draw: Draw-specific estimate of the requested quantity
 #'     \item estimate: The original point estimate from the model
 #'     \item conf.low, conf.high, std.error: Summary statistics from the point estimate object
-#'     \item fwb_weight: Optional draw-specific patient weight
+#'     \item fwb_weight: Optional draw-specific participant weight
 #'       for eligible stored-data `sops()` or [comparisons()] draws
 #'     \item Additional columns from the original object (covariates, etc.)
 #'   }
@@ -203,11 +203,11 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
 #' that all metadata is preserved. To avoid conflict, the `estimate` column from
 #' the draws is renamed to `draw`.
 #'
-#' Draw-specific patient weights are included only when they are meaningful for
+#' Draw-specific participant weights are included only when they are meaningful for
 #' manual downstream averaging: `sops()` and [comparisons()] output
 #' from FWB on the stored empirical prediction cohort. For
 #' [comparisons()] draws, the weighted mean of a draw's comparisons,
-#' \eqn{\sum_i w_i x_i / \sum_i w_i} over patients \eqn{i} with weights
+#' \eqn{\sum_i w_i x_i / \sum_i w_i} over participants \eqn{i} with weights
 #' \eqn{w_i} and draw values \eqn{x_i}, reproduces the corresponding
 #' [avg_comparisons()] draw. They are not included for
 #' `avg_sops()` because its draws are already averaged, and
@@ -216,9 +216,9 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
 #' weights when they are attached.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days; state 8, death, is
+#' # 200 simulated participants followed for 14 days; state 8, death, is
 #' # absorbing
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,

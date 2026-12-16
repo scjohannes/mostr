@@ -23,11 +23,11 @@ oxygenation (ECMO)
 \item dead
 }
 
-The output has 28 rows per patient by default, and dead patients stay in
+The output has 28 rows per participant by default, and dead participants stay in
 state 8.
 }
 \details{
-\strong{Patients.} Each patient's state on the day before follow-up (\code{yprev}) is
+\strong{Participants.} Each participant's state on the day before follow-up (\code{yprev}) is
 drawn from states 4 to 7 with probabilities 0.1374637, 0.5459826,
 0.2090997, and 0.1074540. Treatment is assigned independently with
 probability \code{treatment_prob}: \code{tx = 1} stands for Baricitinib plus
@@ -54,7 +54,7 @@ and the previous-state effects are\tabular{llllllll}{
 }
 
 
-The large previous-state effects mean that patients usually stay in, or
+The large previous-state effects mean that participants usually stay in, or
 move close to, their previous state. The day enters through a restricted
 cubic spline, \eqn{f(t) = -0.3084\,t + 2.5186\,t' - 5.0276\,t'' +
 3.1714\,t''' - 1.0672\,t''''}{f(t) = -0.3084 t + 2.5186 t' - 5.0276 t'' +
@@ -79,14 +79,14 @@ worst state down, so \code{intercepts = rev(alpha)} with \code{alpha} the
 an element of \code{alpha} before reversing it to move one threshold.
 }
 \examples{
-actt2 <- sim_markov("actt2", n_patients = 20, seed = 123)
+actt2 <- sim_markov("actt2", n_participants = 20, seed = 123)
 head(actt2)
 
 # The same model with a higher threshold for death
 alpha <- c(-0.6465, -4.9314, -5.2230, -7.4169, -11.5321, -15.2262, -21.5)
 sicker <- sim_markov(
   "actt2",
-  n_patients = 20,
+  n_participants = 20,
   intercepts = rev(alpha),
   seed = 123
 )

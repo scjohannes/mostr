@@ -76,7 +76,7 @@ plot_transition_model_setup <- function(
   ylevel_names <- as_state_labels(y_levels)
   plot_indices <- match(as.character(plot_times), as.character(recursion_times))
 
-  # The trace uses the patient-ID column and the state labels resolved here.
+  # The trace uses the participant-ID column and the state labels resolved here.
   list(
     data = baseline_data,
     times = recursion_times,

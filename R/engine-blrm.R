@@ -195,10 +195,10 @@ blrm_cluster_numbering <- function(model) {
 #
 # Stan names the draws `gamma[1]`, ..., `gamma[Nc]`, and `gamma[k]` belongs to
 # the `k`-th factor level of the fitted cluster values, not to the cluster
-# whose value is `k`. Matching patient IDs against the number in the brackets
-# gave patients the draws of other patients without any message (#39):
+# whose value is `k`. Matching participant IDs against the number in the brackets
+# gave participants the draws of other participants without any message (#39):
 # character IDs "1" to "10" sort as "1", "10", "2", ..., so `gamma[2]` is
-# patient "10", and with numeric IDs 2 to 11 `gamma[2]` is patient 3.
+# participant "10", and with numeric IDs 2 to 11 `gamma[2]` is participant 3.
 #
 # - Columns named as Stan names them are renamed through the number in the
 #   brackets, not through their position.
@@ -270,9 +270,9 @@ subset_cached_draw_matrix <- function(x, all_draw_indices, draw_indices) {
 
 # The column of the prediction rows that holds each row's cluster value: the
 # variable inside `cluster()` of the fitted formula, which rmsb records as
-# `clusterInfo$name`. It is usually the patient ID, but for a fit with, say,
+# `clusterInfo$name`. It is usually the participant ID, but for a fit with, say,
 # `cluster(site)` the random intercepts belong to sites, and looking them up
-# by patient ID would give wrong intercepts or none. `id_var` is used only
+# by participant ID would give wrong intercepts or none. `id_var` is used only
 # when the fit does not record the name.
 blrm_cluster_var <- function(model, id_var = NULL) {
   model <- unwrap_blrm_fit(model)

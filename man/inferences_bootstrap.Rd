@@ -19,7 +19,7 @@ inferences_bootstrap(
 \item{object}{A \code{markov_avg_sops} object, or a \code{markov_sops} object when
 \code{method = "fwb"}.}
 
-\item{method}{\code{"bootstrap"}, which resamples patients, or \code{"fwb"}, which
+\item{method}{\code{"bootstrap"}, which resamples participants, or \code{"fwb"}, which
 reweights them.}
 
 \item{n_boot}{Number of bootstrap iterations.}
@@ -38,7 +38,7 @@ The input object with added confidence intervals.
 }
 \description{
 Internal function that implements bootstrap inference for SOPs. Resamples
-patients with replacement, refits the model, and computes SOPs for each
+participants with replacement, refits the model, and computes SOPs for each
 bootstrap sample.
 }
 \keyword{internal}

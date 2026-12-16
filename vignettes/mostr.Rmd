@@ -12,7 +12,7 @@ source("_setup.R", local = TRUE)
 ```
 
 mostr analyses outcomes that are recorded repeatedly on an ordered scale, such
-as a hospitalized patient's condition on each day, from "at home" to "dead".
+as a hospitalized participant's condition on each day, from "at home" to "dead".
 It fits a *transition model*, an ordinal regression that predicts each day's
 state from the previous day's state, time, treatment, and other covariates.
 From the fitted model it calculates quantities that are easy to report:
@@ -38,16 +38,16 @@ COVID-19 and uses its eight-point scale:
 | 3 to 7 | In hospital, from no oxygen needed (3) to invasive ventilation (7) |
 | 8 | Dead |
 
-We simulate 250 patients followed for 28 days. `treatment_effect = log(0.7)`
-means that, on any day, treated patients have 0.7 times the odds of being in
-a worse state than control patients who started the day in the same state.
+We simulate 250 participants followed for 28 days. `treatment_effect = log(0.7)`
+means that, on any day, treated participants have 0.7 times the odds of being in
+a worse state than control participants who started the day in the same state.
 
 ```{r data}
 library(mostr)
 
 trial <- sim_markov(
   "actt2",
-  n_patients = 250,
+  n_participants = 250,
   times = 1:28,
   treatment_effect = log(0.7),
   seed = 2026
@@ -55,12 +55,12 @@ trial <- sim_markov(
 head(trial, 4)
 ```
 
-The data have one row per patient and day: the patient (`id`), the day
+The data have one row per participant and day: the participant (`id`), the day
 (`time`), the state on that day (`y`), the state on the previous day
 (`yprev`), and the treatment (`tx`, 0 for control and 1 for treatment). These
 are the column names that mostr's functions expect by default.
 
-Death is an *absorbing* state: a patient who dies stays dead.
+Death is an *absorbing* state: a participant who dies stays dead.
 `prepare_markov_data()` removes the rows after death, which carry no
 information about transitions, and turns `y` and `yprev` into factors so that
 each previous state gets its own coefficient.
@@ -74,11 +74,11 @@ model_data <- prepare_markov_data(trial, absorb = 8)
 `mostm()` fits the model. The formula predicts the state from the previous
 state, a smooth function of time (a restricted cubic spline with three knots,
 `rms::rcs(time, 3)`), and treatment. `id_var = "id"` tells mostr which rows
-belong to the same patient: it uses this to compute standard errors that
-allow for the correlation between one patient's transitions, and to store
-each patient's starting state for later predictions. `absorb = "8"` names
+belong to the same participant: it uses this to compute standard errors that
+allow for the correlation between one participant's transitions, and to store
+each participant's starting state for later predictions. `absorb = "8"` names
 the absorbing state. The fit records it, and every later prediction keeps a
-patient who reaches state 8 there. If a state occurs as an outcome but never
+participant who reaches state 8 there. If a state occurs as an outcome but never
 as a previous state and is not named in `absorb`, `mostm()` warns that it
 may be absorbing.
 
@@ -93,21 +93,23 @@ fit <- mostm(
 exp(coef(fit)["tx"])
 ```
 
-By default `mostm()` fits a proportional-odds model with `rms::orm()`. The
+By default `mostm()` fits a proportional-odds model with `rms::orm()` and
+returns a `mostm` object supporting standard `coef()`, `vcov(fit, type = c("robust", "model"))`,
+`summary()`, `print()`, `logLik()`, and `formula()` methods. The
 treatment coefficient, shown here as an odds ratio, is close to the simulated
-0.7. It describes a single day's transition for patients who start that day
+0.7. It describes a single day's transition for participants who start that day
 in the same state, which is hard to communicate. The quantities below
-translate the model into the probabilities and times that patients and
+translate the model into the probabilities and times that participants and
 clinicians care about.
 
 ## State occupancy probabilities
 
 `avg_sops()` asks: what would the probability of each state be on each day if
-every patient had received control, and if every patient had received
-treatment? For each patient it sets `tx` to each value in `variables`, starts
-from the patient's observed state before day 1, and chains the model's
-one-day predictions forward. It then averages over the patients. Because both
-arms are averaged over the same patients, the difference between them is due
+every participant had received control, and if every participant had received
+treatment? For each participant it sets `tx` to each value in `variables`, starts
+from the participant's observed state before day 1, and chains the model's
+one-day predictions forward. It then averages over the participants. Because both
+arms are averaged over the same participants, the difference between them is due
 to treatment alone.
 
 - `variables = list(tx = c(0, 1))` gives the values to set;
@@ -125,11 +127,11 @@ probabilities[probabilities$time == 28, ]
 
 The result has one row per day, state, and treatment value; `estimate` is the
 probability. On day 28, `r day28 <- probabilities[probabilities$time == 28 & probabilities$state == "1", ]; round(100 * day28$estimate[day28$tx == 0])`% of
-patients would be outside hospital with no limitation of activities (state 1)
+participants would be outside hospital with no limitation of activities (state 1)
 under control, and `r round(100 * day28$estimate[day28$tx == 1])`% under
 treatment. The probabilities of the eight states add up to 1 on each day and
 in each arm. `sops()` takes the same arguments and gives the probabilities of
-each patient instead of their average.
+each participant instead of their average.
 
 ## Compare treatments
 
@@ -158,8 +160,11 @@ instead of differences.
 ## Confidence intervals
 
 `inferences()` adds standard errors and confidence intervals to any of these
-results. `method = "delta"` calculates them from formulas (the delta method),
-without random draws, so it is fast and gives the same answer every time.
+results. By default it uses multivariate-normal coefficient simulation
+(`method = "mvn"`), which works for every frequentist model. For first-order,
+proportional-odds models fitted with `engine = "orm"` or `"vglm"`,
+`method = "delta"` calculates them from formulas (the delta method), without
+random draws, so it is fast and gives the same answer every time.
 
 ```{r intervals}
 days_outside_ci <- inferences(days_outside, method = "delta")
@@ -170,22 +175,22 @@ days_outside_ci[, c("estimate", "std.error", "conf.low", "conf.high", "p.value")
 comparisons, `inferences()` also tests whether the difference is 0 and
 reports the p-value.
 
-The `vcov` argument of `inferences()` chooses which uncertainty the interval
-describes:
+The `vcov` argument of `inferences(method = "delta")` chooses which uncertainty
+the interval describes:
 
 - **Unconditional variance**, `vcov = "unconditional"`, is the default for
   averages. It accounts for the uncertainty in the estimated model
-  coefficients and also for which patients happened to be sampled, and for
+  coefficients and also for which participants happened to be sampled, and for
   their role in estimating the coefficients. The interval describes the
-  average in the population that the patients come from.
+  average in the population that the participants come from.
 - **Conditional variance**, `vcov = "conditional"`, accounts for the
-  uncertainty in the coefficients but treats the patients' starting states
+  uncertainty in the coefficients but treats the participants' starting states
   and covariates as given. The interval describes the average for these
-  particular patients.
+  particular participants.
 
 The point estimate is the same either way. Here the two intervals are almost
 identical; they differ more for SOPs early in follow-up, which depend
-strongly on the patients' starting states.
+strongly on the participants' starting states.
 
 ```{r conditional}
 inferences(days_outside, method = "delta", vcov = "conditional")[
@@ -204,8 +209,9 @@ plot_sops(probabilities_ci, facet_var = "state", linetype_var = "tx") +
 ```
 
 The delta method is available for first-order, proportional-odds models
-fitted with `engine = "orm"` or `"vglm"`. For other models, `inferences()`
-offers simulation (`method = "mvn"`, the default) and two kinds of bootstrap
+fitted with `engine = "orm"` or `"vglm"`. For any frequentist model,
+including partial proportional-odds and second-order models, `inferences()`
+provides simulation (`method = "mvn"`, the default) and two kinds of bootstrap
 (`method = "bootstrap"` and `method = "fwb"`).
 
 These methods recompute the result many times, once per draw. By default,
@@ -241,14 +247,14 @@ effect on the odds of being in hospital.
 [The article on many outcome levels](https://scjohannes.github.io/mostr/articles/many-levels-previous-state-spline.html) models the previous state with
 a spline and compares arms by time benefit.
 
-**What if patients are seen at scheduled visits rather than every day?**
+**What if participants are seen at scheduled visits rather than every day?**
 [The article on time as a factor](https://scjohannes.github.io/mostr/articles/factor-time-orm-sops.html) treats each visit as a category of time and
 converts the results to days with `interpolate_sops()`.
 
 **Which confidence intervals should I use, and how are they calculated?**
 [The analytical confidence intervals article](https://scjohannes.github.io/mostr/articles/analytical-confidence-intervals.html) explains conditional and
-unconditional variance, compares treatments for each patient with
-`comparisons()`, and extracts covariances with `vcov()`.
+unconditional variance and compares treatments for each participant with
+`comparisons()`.
 [The article comparing MVN simulation and the bootstrap](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html) and
 [the fractional weighted bootstrap article](https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html) cover simulation and the
 bootstrap, including comparisons within subgroups.

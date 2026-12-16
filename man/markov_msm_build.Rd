@@ -9,7 +9,7 @@ markov_msm_build(model, newdata, times = NULL, settings)
 \arguments{
 \item{model}{Fitted vglm or orm model}
 
-\item{newdata}{Baseline data frame (one row per patient)}
+\item{newdata}{Baseline data frame (one row per participant)}
 
 \item{times}{Time points to predict}
 
@@ -28,12 +28,12 @@ Pre-calculates design matrices for fast Markov simulation. This is the
 simulation draws.
 }
 \details{
-The first visit is predicted from each patient's own previous state(s).
+The first visit is predicted from each participant's own previous state(s).
 Every later visit needs the transition probabilities from each previous
-state a patient may be in: each non-absorbing state for a first-order model,
+state a participant may be in: each non-absorbing state for a first-order model,
 and each pair of non-absorbing states (two visits back, one visit back) for
 a second-order model (\code{settings$p2_var}). The design of a later visit stacks
-one block of patient rows per such combination, in the order of
+one block of participant rows per such combination, in the order of
 \code{previous_states}.
 }
 \keyword{internal}

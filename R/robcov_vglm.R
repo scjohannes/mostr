@@ -111,7 +111,7 @@
 #' meat matrix:
 #' \deqn{s_i = \sum_{r \in \mathcal{I}_i} \psi_r, \qquad
 #'       M = \sum_{i=1}^{n} s_i s_i^\top}
-#' where \eqn{i = 1,\ldots,n} indexes patients (or other independent clusters)
+#' where \eqn{i = 1,\ldots,n} indexes participants (or other independent clusters)
 #' and \eqn{\mathcal{I}_i} contains the fitting-row indices for cluster \eqn{i}.
 #'
 #' The `type` and `cadjust` corrections are separate, matching the controls used
@@ -137,8 +137,8 @@
 #' weights, bread choice, and missing-data handling.
 #'
 #' @examples
-#' # 100 simulated patients followed for 10 days, one row per patient and day
-#' trajectories <- sim_markov("actt2", n_patients = 100, times = 1:10, seed = 1)
+#' # 100 simulated participants followed for 10 days, one row per participant and day
+#' trajectories <- sim_markov("actt2", n_participants = 100, times = 1:10, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #'
 #' # A proportional-odds transition model fitted directly with VGAM
@@ -149,7 +149,7 @@
 #' )
 #'
 #' # Standard errors that allow for the correlation between the days of one
-#' # patient, with the n / (n - 1) correction for 100 patients
+#' # participant, with the n / (n - 1) correction for 100 participants
 #' robust <- robcov_vglm(fit, cluster = model_data$id)
 #'
 #' # Model-based and robust standard errors of the slopes
@@ -921,33 +921,7 @@ align_cluster_vglm <- function(fit, cluster, n) {
 }
 
 
-#' Summary Method for robcov_vglm Objects
-#'
-#' Prints a comprehensive summary of the robust covariance estimation results,
-#' including coefficients, robust standard errors, z-statistics, and p-values.
-#'
-#' @param object A robcov_vglm object.
-#' @param ... Additional arguments (ignored).
-#'
-#' @return Invisibly returns a list containing the coefficient table and
-#'   summary statistics.
-#'
-#' @examples
-#' # 100 simulated patients followed for 10 days; state 8, death, is
-#' # absorbing
-#' trial <- sim_markov("actt2", n_patients = 100, times = 1:10, seed = 1)
-#' markov_data <- prepare_markov_data(trial, absorb = 8)
-#' # The vglm engine of mostm() returns a robcov_vglm object
-#' robust_fit <- mostm(
-#'   ordered(y) ~ time + tx + yprev,
-#'   data = markov_data,
-#'   id_var = "id",
-#'   absorb = "8",
-#'   engine = "vglm"
-#' )
-#' summary(robust_fit)
-#'
-#' @noRd
+# Internal summary, print, coef, and vcov methods for `robcov_vglm` objects.
 summary.robcov_vglm <- function(object, ...) {
   cat("Robust (Sandwich) Covariance Estimation for vglm\n")
   cat("================================================\n\n")
@@ -1024,7 +998,6 @@ summary.robcov_vglm <- function(object, ...) {
 }
 
 
-#' @noRd
 print.robcov_vglm <- function(x, ...) {
   cat("Robust (Sandwich) Covariance Estimation for vglm\n")
   cat("================================================\n\n")
@@ -1060,13 +1033,11 @@ print.robcov_vglm <- function(x, ...) {
 }
 
 
-#' @noRd
 coef.robcov_vglm <- function(object, ...) {
   object$coefficients
 }
 
 
-#' @noRd
 vcov.robcov_vglm <- function(object, ...) {
   object$var
 }

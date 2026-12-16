@@ -116,9 +116,9 @@ markov_transition_trace <- function(
       )
     )
   }
-  # [draw, patient, time, state]
+  # [draw, participant, time, state]
   P <- trace_array(1L)
-  # [draw, patient, time, previous state, state]
+  # [draw, participant, time, previous state, state]
   transitions <- trace_array(2L)
   # As `transitions`; a second-order model has the state before the previous
   # one in front of the previous state.
@@ -155,7 +155,7 @@ markov_transition_trace <- function(
       transitions[, row, 1L, prev_idx[row], ] <- p_t1[, pos, ]
     }
   }
-  # A patient who starts in an absorbing state stays there.
+  # A participant who starts in an absorbing state stays there.
   for (row in which(!predict_rows)) {
     state <- prev_idx[row]
     P[, row, 1L, state] <- 1
@@ -267,7 +267,7 @@ markov_transition_trace_first_order <- function(
     )
     trans_probs <- trace_draw_layers(trans_probs, nd)
 
-    # [draw, patient, previous state, state]
+    # [draw, participant, previous state, state]
     transition_current <- array(
       0,
       dim = c(dim(P)[1L], n_pat, n_states, n_states)
@@ -327,7 +327,7 @@ markov_transition_trace_second_order <- function(
     return(markov_transition_trace_result(P, transitions, kernels, nd))
   }
 
-  # [draw, patient, state before the previous one, previous state]
+  # [draw, participant, state before the previous one, previous state]
   joint_dim <- c(dim(P)[1L], n_pat, n_states, n_states)
   joint_prev <- array(transitions[,, 1, , ], dim = joint_dim)
 

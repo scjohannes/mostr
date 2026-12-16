@@ -28,7 +28,7 @@
 #' to replace the coefficients - not any stored linear predictors.
 #'
 #' @examplesIf rlang::is_installed("rms")
-#' trial <- sim_markov("actt2", n_patients = 40, times = 1:6, seed = 1)
+#' trial <- sim_markov("actt2", n_participants = 40, times = 1:6, seed = 1)
 #' markov_data <- prepare_markov_data(trial, absorb = 8)
 #' fit <- rms::orm(y ~ time + tx + yprev, data = markov_data, x = TRUE, y = TRUE)
 #'
@@ -37,7 +37,7 @@
 #' fit_shifted <- set_coef(fit, new_coefs)
 #' coef(fit_shifted)["tx"]
 #'
-#' @seealso [get_vcov_robust()] for obtaining robust covariance matrices
+#' @seealso `get_vcov_robust()` for obtaining robust covariance matrices
 #'
 #' @noRd
 set_coef <- function(model, new_coefs) {
@@ -186,22 +186,22 @@ set_coef.vglm <- function(model, new_coefs) {
 #' This function handles several cases:
 #'
 #' **1. Pre-computed robust vcov (`robcov_vglm` object):**
-#' If the model is already a `robcov_vglm` object (from [robcov_vglm()] or
+#' If the model is already a `robcov_vglm` object (from `robcov_vglm()` or
 #' `mostm(engine = "vglm")`) and none of `cluster`, `type`, `cadjust` and
 #' `bread` is supplied, its stored robust vcov is returned unchanged. If any of
-#' them is supplied, the covariance is recomputed with [robcov_vglm()] from
+#' them is supplied, the covariance is recomputed with `robcov_vglm()` from
 #' the underlying `vglm` fit, as described in the cases below.
 #'
 #' Without `cluster`, a `type` or `cadjust` override (or a `bread` override
 #' for VGLM) treats every fitting row as independent, for ORM and VGLM models
 #' alike: the stored
-#' covariance from [mostm()] is clustered by patient, but the recomputed one
-#' is not. To keep the patient clusters, also pass `cluster = ~id` (with your
-#' patient-ID column).
+#' covariance from [mostm()] is clustered by participant, but the recomputed one
+#' is not. To keep the participant clusters, also pass `cluster = ~id` (with your
+#' participant-ID column).
 #'
 #' **2. No clustering requested:**
 #' If `cluster = NULL`, returns the robust sandwich covariance. VGLM models use
-#' [robcov_vglm()], while ORM models use the package-internal analytic-score
+#' `robcov_vglm()`, while ORM models use the package-internal analytic-score
 #' sandwich. A stored package-owned ORM covariance is reused only when its
 #' provenance and covariance identity remain valid and no correction override
 #' is requested.
@@ -227,9 +227,9 @@ set_coef.vglm <- function(model, new_coefs) {
 #' [mostm()] is returned unchanged.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days; state 8, death, is
+#' # 200 simulated participants followed for 14 days; state 8, death, is
 #' # absorbing
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -238,7 +238,7 @@ set_coef.vglm <- function(model, new_coefs) {
 #'   absorb = "8"
 #' )
 #'
-#' # The robust covariance stored by mostm(), clustered by patient. The
+#' # The robust covariance stored by mostm(), clustered by participant. The
 #' # square roots of its diagonal entries are the robust standard errors.
 #' robust <- get_vcov_robust(fit)
 #' sqrt(diag(robust))[c("time", "tx")]
@@ -247,7 +247,7 @@ set_coef.vglm <- function(model, new_coefs) {
 #' robust_hc1 <- get_vcov_robust(fit, cluster = ~id, type = "HC1")
 #' sqrt(diag(robust_hc1))[c("time", "tx")]
 #'
-#' @seealso [mostm()], [robcov_vglm()], [set_coef()]
+#' @seealso [mostm()], `robcov_vglm()`, `set_coef()`
 #'
 #' @noRd
 get_vcov_robust <- function(

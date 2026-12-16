@@ -7,12 +7,12 @@
 #' Bootstrap-Based Inference for SOPs
 #'
 #' Internal function that implements bootstrap inference for SOPs. Resamples
-#' patients with replacement, refits the model, and computes SOPs for each
+#' participants with replacement, refits the model, and computes SOPs for each
 #' bootstrap sample.
 #'
 #' @param object A `markov_avg_sops` object, or a `markov_sops` object when
 #'   `method = "fwb"`.
-#' @param method `"bootstrap"`, which resamples patients, or `"fwb"`, which
+#' @param method `"bootstrap"`, which resamples participants, or `"fwb"`, which
 #'   reweights them.
 #' @param n_boot Number of bootstrap iterations.
 #' @param workers Number of parallel workers. If NULL or 1, uses sequential
@@ -70,7 +70,7 @@ inferences_bootstrap <- function(
 
   refit_data <- stored_refit_bootstrap_data(object, model)
   validate_refit_bootstrap_data(refit_data, id_var, settings$time_var)
-  # Without `newdata`, each draw starts every patient at this visit, as the
+  # Without `newdata`, each draw starts every participant at this visit, as the
   # point estimate does.
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
@@ -95,8 +95,8 @@ inferences_bootstrap <- function(
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
     baseline_anchor <- NULL
     if (method == "bootstrap") {
-      # A patient sampled more than once represents distinct bootstrap
-      # patients, so the ID column takes the unique bootstrap identifier
+      # A participant sampled more than once represents distinct bootstrap
+      # participants, so the ID column takes the unique bootstrap identifier
       # instead of the repeated source identifier.
       boot_data[[id_var]] <- boot_data$new_id
     }
@@ -146,7 +146,7 @@ inferences_bootstrap <- function(
       baseline_weights <- NULL
     } else {
       # B. Compute standardized SOPs using G-computation on bootstrap data
-      # Extract baseline data (one row per patient, at `first_followup_time`
+      # Extract baseline data (one row per participant, at `first_followup_time`
       # as in the point estimate)
       if (method == "bootstrap") {
         baseline_boot <- markov_bootstrap_starting_rows(
@@ -212,7 +212,7 @@ inferences_bootstrap <- function(
       return(NULL)
     }
 
-    # C. Marginalize (average) across patients for each counterfactual
+    # C. Marginalize (average) across participants for each counterfactual
     # sops_array is [n_pat, n_times, n_boot_states]
     n_cf <- nrow(grid)
     n_each <- nrow(newdata_cf) / n_cf
@@ -433,7 +433,7 @@ inferences_bootstrap_sops_fwb <- function(
 
   prediction_data <- assign_markov_rowid(prediction_data)
   if (!newdata_supplied) {
-    # Copies of a profile from `variables` share their patient's weight.
+    # Copies of a profile from `variables` share their participant's weight.
     validate_prediction_weight_ids(
       prediction_weight_profiles(prediction_data),
       id_var
@@ -646,7 +646,7 @@ stored_refit_bootstrap_data <- function(object, model) {
   refit_data
 }
 
-# The ordinary bootstrap resamples patients, so a small `by` group can be
+# The ordinary bootstrap resamples participants, so a small `by` group can be
 # absent from a resample. That resample then has no estimate for the group,
 # and the group's interval would rest on fewer resamples without notice. The
 # sampled IDs are checked against the stored starting profiles before any
@@ -685,7 +685,7 @@ check_bootstrap_by_groups <- function(boot_ids, baseline_data, id_var, by) {
   }
   shown <- utils::head(missing_counts, 5L)
   mostr_abort(
-    "The ordinary bootstrap left out every patient of ",
+    "The ordinary bootstrap left out every participant of ",
     paste0(
       "`",
       names(shown),
@@ -698,20 +698,20 @@ check_bootstrap_by_groups <- function(boot_ids, baseline_data, id_var, by) {
     ),
     if (length(missing_counts) > length(shown)) "; and other groups",
     ", so those groups' intervals would rest on fewer resamples. Use ",
-    "`method = \"fwb\"`, which keeps every patient in every refit, or ",
+    "`method = \"fwb\"`, which keeps every participant in every refit, or ",
     "combine small groups."
   )
 }
 
-# The ordinary bootstrap can also leave out every patient who was ever
+# The ordinary bootstrap can also leave out every participant who was ever
 # observed after being in a rare state. That resample's refit has no estimate
 # for leaving the state, so it can't predict for a prediction profile that
 # starts there; with supplied `newdata`, such a profile is in every resample's
 # predictions. The sampled IDs are checked against the refit data before any
 # refit, as in `check_bootstrap_by_groups()`. A state counts as present when a
-# sampled patient holds it in a previous-state column (`state_cols`: `p_var`,
+# sampled participant holds it in a previous-state column (`state_cols`: `p_var`,
 # and `p2_var` for a second-order fit). The response does not count: a
-# patient who only enters the state at the last visit shows nothing about
+# participant who only enters the state at the last visit shows nothing about
 # leaving it, and the refit's previous-state column lacks that level. A state
 # that no profile starts from may be missing: it gets probability 0 in that
 # draw.
@@ -761,16 +761,16 @@ check_bootstrap_starting_states <- function(
   columns <- columns[!is.na(columns)]
   one <- length(states) == 1L
   mostr_abort(
-    "The ordinary bootstrap left out every patient who was ever in ",
+    "The ordinary bootstrap left out every participant who was ever in ",
     bootstrap_count_text(missing_counts, length(boot_ids)),
-    " (counting a visit in a state only when the patient's next visit is ",
+    " (counting a visit in a state only when the participant's next visit is ",
     "observed), but some prediction profiles start from ",
     if (one) "that state" else "those states",
     " (",
     paste(columns, collapse = "; "),
     "). The refit of such a resample has no estimate for leaving the ",
     "state, so it can't predict for those profiles. Use `method = \"fwb\"`, ",
-    "which keeps every patient in every refit, or remove those profiles ",
+    "which keeps every participant in every refit, or remove those profiles ",
     "from `newdata`."
   )
 }
@@ -778,12 +778,12 @@ check_bootstrap_starting_states <- function(
 # A second-order model predicts each later visit from pairs of previous
 # states that are outcome states of the fit, so it can't predict from a
 # starting state that is not an outcome state (issue #55; this holds for the
-# original fit too). An ordinary bootstrap resample can hold patients who
-# start in a state (their previous state at the first visit) while no patient
+# original fit too). An ordinary bootstrap resample can hold participants who
+# start in a state (their previous state at the first visit) while no participant
 # of the resample moves into it: its refit's outcome states then lack that
-# state, and every prediction for those patients would fail. Rather than lose
+# state, and every prediction for those participants would fail. Rather than lose
 # exactly those draws, which would bias the intervals, such resamples are
-# refused before any refit. A first-order refit predicts these patients and
+# refused before any refit. A first-order refit predicts these participants and
 # gives the state probability 0, so the check applies only with `p2_var`.
 check_bootstrap_second_order_outcomes <- function(
   boot_ids,
@@ -826,20 +826,20 @@ check_bootstrap_second_order_outcomes <- function(
   }
   one <- length(counts) == 1L
   mostr_abort(
-    "The ordinary bootstrap drew resamples with patients who start in a ",
-    "state that no patient of the resample moves into: ",
+    "The ordinary bootstrap drew resamples with participants who start in a ",
+    "state that no participant of the resample moves into: ",
     bootstrap_count_text(counts, length(boot_ids)),
     ". The refit of such a resample has ",
     if (one) "that state" else "those states",
     " only as starting states, not as outcomes, and a second-order model ",
     "can't predict from a starting state that is not an outcome. Use ",
-    "`method = \"fwb\"`, which keeps every patient in every refit."
+    "`method = \"fwb\"`, which keeps every participant in every refit."
   )
 }
 
 # The states that prediction starts from, for each previous-state column in
 # `state_vars`: the values of supplied prediction `profiles` (NULL when the
-# profiles come from each resample's own patients). `variables` never sets a
+# profiles come from each resample's own participants). `variables` never sets a
 # previous-state column here: `inferences()` refuses that for the bootstrap.
 bootstrap_starting_states <- function(profiles, state_vars) {
   out <- list()
@@ -863,16 +863,16 @@ validate_refit_bootstrap_data <- function(refit_data, id_var, time_var) {
   )
 
   if (!is.null(time_var) && time_var %in% names(refit_data)) {
-    rows_per_patient <- tabulate(match(
+    rows_per_participant <- tabulate(match(
       refit_data[[id_var]],
       unique(refit_data[[id_var]])
     ))
 
-    if (all(rows_per_patient == 1)) {
+    if (all(rows_per_participant == 1)) {
       mostr_abort(
         "Bootstrap inference requires full longitudinal data (all time ",
         "points), but the refit data stored on the fitted model contain one ",
-        "row per patient. Fit the model to the full longitudinal data.\n",
+        "row per participant. Fit the model to the full longitudinal data.\n",
         "For simulation: baseline-only prediction profiles are supported."
       )
     }

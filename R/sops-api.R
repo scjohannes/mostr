@@ -3,15 +3,16 @@
 #' Calculate Individual State Occupancy Probabilities
 #'
 #' Computes state occupancy probabilities (SOPs) for each prediction profile,
-#' by default each fitted patient's starting state and covariates. With
+#' by default each fitted participant's starting state and covariates. With
 #' `variables`, each profile is predicted once for every requested value.
 #' [avg_sops()] averages these SOPs over the profiles.
 #'
 #' For frequentist models, pass the result to [inferences()] for confidence
-#' intervals (`method = "mvn"` or `method = "fwb"`). Because each profile's
+#' intervals (`method = "mvn"`, `"delta"`, or `"fwb"`). Because each profile's
 #' starting state and covariates are held as given, these intervals reflect
-#' uncertainty in the estimated model coefficients. See [inferences()] for
-#' details.
+#' uncertainty in the estimated model coefficients (conditional variance);
+#' `sops()` does not support unconditional analytical variance. See
+#' [inferences()] for model restrictions and details.
 #'
 #' @param model A Markov transition model fitted with [mostm()] (using
 #'   `engine = "orm"`, `"vglm"`, or `"blrm"`). Models fitted directly with
@@ -22,7 +23,7 @@
 #' @param newdata Optional. A data frame of prediction profiles. When supplied,
 #'   every row supplies a separate starting state and set of covariates.
 #'   If `NULL`, uses the data stored by [mostm()] and requires exactly one
-#'   complete designated starting profile per fitted patient.
+#'   complete designated starting profile per fitted participant.
 #'   Every column the model uses needs a value in every
 #'   row, except the time and `gap_var` columns, which are set at each visit,
 #'   and columns that `variables` sets; other columns may have missing values.
@@ -48,13 +49,13 @@
 #'   vector of column names averages within the groups those columns define;
 #'   both return the result of [avg_sops()] with the same arguments. A `by`
 #'   column must have no missing values among the averaged profiles; drop or
-#'   impute those patients first.
+#'   impute those participants first.
 #' @param include_re Logical. For `rmsb::blrm()` fits with `cluster()`, include
 #'   the estimated random effects in posterior predictions. `newdata`
 #'   must then contain the variable inside `cluster()` of the model formula,
-#'   usually the patient ID column (`id_var` of [mostm()]). Each row gets the
+#'   usually the participant ID column (`id_var` of [mostm()]). Each row gets the
 #'   estimated random effect of its value of that variable, so with
-#'   `cluster(id)` each patient gets their own, and with `cluster(site)` each
+#'   `cluster(id)` each participant gets their own, and with `cluster(site)` each
 #'   row gets that of its site. Values that were not in the fitted data have
 #'   no estimated random effect and give an error.
 #' @param n_draws Integer number of posterior draws to sample for `blrm`, or
@@ -93,7 +94,7 @@
 #' designated `first_followup_time` retained before response-driven model-frame
 #' omission. The transition response is not required on that row, but ID,
 #' modeled predictors, time information, and previous state must be complete.
-#' Each included patient must contribute at least one usable fitted transition
+#' Each included participant must contribute at least one usable fitted transition
 #' somewhere; later rows are not substituted for a missing starting profile.
 #'
 #' For `rmsb::blrm()` models, SOPs are computed on sampled posterior draws and
@@ -106,7 +107,7 @@
 #'
 #' **Model Requirements:**
 #'
-#' Pass a fit created with [mostm()], which stores the patient data, state
+#' Pass a fit created with [mostm()], which stores the participant data, state
 #' ordering, and column settings that `sops()` requires; models fitted directly
 #' with `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. By
 #' default, [mostm()] fits a cumulative-logit model with reverse cumulative
@@ -142,7 +143,7 @@
 #' spaced unevenly. When `newdata` starts at a later visit, the first gap is
 #' still the first requested time, not the time since that visit.
 #'
-#' When `newdata` is omitted, each patient starts from their state before the
+#' When `newdata` is omitted, each participant starts from their state before the
 #' first follow-up visit (`first_followup_time` of [mostm()]), so
 #' `times` must begin at that visit. Each row of a supplied `newdata` starts
 #' from its previous state at the first requested visit, which may be a later
@@ -156,7 +157,7 @@
 #' visits may be spaced unevenly.
 #'
 #' @section Settings taken from the fit:
-#' The patient ID column, the time column, the previous-state column, the
+#' The participant ID column, the time column, the previous-state column, the
 #' column with the state two visits back, the column with the time since the
 #' previous visit, the states and the absorbing states are those of the
 #' fitted model: the `id_var`, `time_var`, `p_var`, `p2_var`, `gap_var` and
@@ -166,19 +167,19 @@
 #' state labels. To predict with other columns or other absorbing states,
 #' refit the model with [mostm()].
 #'
-#' A patient who is in an absorbing state stays there, so every profile must
+#' A participant who is in an absorbing state stays there, so every profile must
 #' start outside the absorbing states: a profile whose previous state (the
 #' `p_var` column) is absorbing, or, for a second-order model, whose state two
-#' visits back (the `p2_var` column) is, gives an error. Remove those patients
+#' visits back (the `p2_var` column) is, gives an error. Remove those participants
 #' from `newdata` first.
 #'
 #' @seealso [avg_sops()] for averaged SOPs, [soprob_markov()] for the
 #'   underlying computation.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -187,21 +188,21 @@
 #'   absorb = "8"
 #' )
 #'
-#' # The first visit of three patients: their starting state (yprev) and
+#' # The first visit of three participants: their starting state (yprev) and
 #' # their treatment
-#' patients <- model_data[model_data$time == 1, ][1:3, ]
-#' patients[, c("id", "yprev", "tx")]
+#' participants <- model_data[model_data$time == 1, ][1:3, ]
+#' participants[, c("id", "yprev", "tx")]
 #'
-#' # Probability of each state on days 1 to 14 for each patient
-#' patient_sops <- sops(fit, newdata = patients, times = 1:14)
-#' patient_sops[patient_sops$time == 14, ]
+#' # Probability of each state on days 1 to 14 for each participant
+#' participant_sops <- sops(fit, newdata = participants, times = 1:14)
+#' participant_sops[participant_sops$time == 14, ]
 #'
-#' # Each patient under control and under treatment, with confidence
+#' # Each participant under control and under treatment, with confidence
 #' # intervals from 20 draws of the coefficients; use 1000 or more in an
 #' # analysis
 #' sops_by_arm <- sops(
 #'   fit,
-#'   newdata = patients,
+#'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   times = 1:14
 #' )
@@ -213,7 +214,7 @@
 #' )
 #' sops_by_arm[sops_by_arm$time == 14 & sops_by_arm$state == "1", ]
 #'
-#' # SOPs of all fitted patients, averaged within each treatment arm; the same
+#' # SOPs of all fitted participants, averaged within each treatment arm; the same
 #' # as avg_sops(fit, by = "tx", times = 1:14)
 #' arm_sops <- sops(fit, times = 1:14, by = "tx")
 #' arm_sops[arm_sops$time == 14, ]
@@ -444,7 +445,7 @@ sops_blrm <- function(
       " posterior draw cells, above the current limit of ",
       format(max_draw_cells, scientific = FALSE),
       ". This limit protects memory because individual-level `sops()` stores ",
-      "draw x patient x time x state values. Lower `n_draws`, use ",
+      "draw x participant x time x state values. Lower `n_draws`, use ",
       "`avg_sops()` for marginal summaries, or increase option ",
       "`mostr.max_sops_draw_cells` if this allocation is intentional."
     )
@@ -664,8 +665,8 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 
 #' Calculate Averaged State Occupancy Probabilities (Marginal Effects)
 #'
-#' Averages state occupancy probabilities over patients' starting states and
-#' covariates. With `variables = NULL`, uses each patient's observed covariates.
+#' Averages state occupancy probabilities over participants' starting states and
+#' covariates. With `variables = NULL`, uses each participant's observed covariates.
 #' Supply `variables` to set the specified covariates to common values before
 #' averaging, for example to estimate probabilities under each treatment.
 #'
@@ -679,7 +680,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   supplied, every row supplies a separate starting state and set of
 #'   covariates. The internal `rowid` column is regenerated. If `NULL`, uses
 #'   data stored by [mostm()] and requires exactly one complete designated
-#'   starting profile per fitted patient. Every column the model uses needs a
+#'   starting profile per fitted participant. Every column the model uses needs a
 #'   value in every row, except the time and `gap_var` columns, which are set
 #'   at each visit, and columns that `variables` sets; other columns may have
 #'   missing values.
@@ -688,7 +689,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   used as a factor may also hold numbers or text, as long as they are
 #'   among the fitted levels.
 #' @param variables Optional covariates to set before averaging: a named list
-#'   of values, such as `list(tx = c(0, 1))` for probabilities if every patient
+#'   of values, such as `list(tx = c(0, 1))` for probabilities if every participant
 #'   received control or treatment, or bare names, such as `"tx"`. As in
 #'   marginaleffects' `predictions()`, a bare name uses every observed value:
 #'   factor levels in level order, character values in sorted order, `FALSE`
@@ -696,7 +697,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   variables use their five-number summary (minimum, lower quartile,
 #'   median, upper quartile, maximum). Values are read from the data stored
 #'   with the model, or from `newdata` for a model without stored data. The
-#'   default, `NULL`, averages with each patient's observed covariates,
+#'   default, `NULL`, averages with each participant's observed covariates,
 #'   including their observed treatment. The model's time column and its
 #'   `gap_var` column cannot be set: they are set at each visit from `times`.
 #' @param by How to average, as in the marginaleffects package. `TRUE` (the
@@ -704,7 +705,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   averages within the groups those columns define after standardization.
 #'   A `by` column must have no missing values among the averaged profiles,
 #'   because a profile without a group would be left out of every average;
-#'   drop or impute those patients first, in `newdata` or in the data given to
+#'   drop or impute those participants first, in `newdata` or in the data given to
 #'   [mostm()]. Without `variables`, groups use each profile's observed
 #'   values, so `by = "tx"` averages separately among the untreated and the
 #'   treated. `by` cannot name a variable that `variables` also sets: the
@@ -740,7 +741,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'     uncertainty summaries computed directly from marginalized SOP draws}
 #'
 #' @details
-#' With `variables = NULL`, this function averages patients' SOPs using their
+#' With `variables = NULL`, this function averages participants' SOPs using their
 #' observed covariates, returning one estimate per time and state. Supply `by`
 #' to average separately within groups.
 #'
@@ -750,9 +751,9 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'    copy of `newdata` with that variable set to the specified value.
 #'
 #' 2. **Individual Prediction**: Calls `sops()` to compute individual-level
-#'    SOPs for each patient under each counterfactual scenario.
+#'    SOPs for each participant under each counterfactual scenario.
 #'
-#' 3. **Marginalization**: Averages individual SOPs across patients within
+#' 3. **Marginalization**: Averages individual SOPs across participants within
 #'    each time-state-treatment combination, yielding population-average
 #'    (marginal) probabilities.
 #'
@@ -760,19 +761,19 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' if the entire population received treatment or control, averaged over the
 #' observed covariate distribution.
 #' When `newdata` is omitted, the average uses the starting profiles stored by
-#' [mostm()]: exactly the fitted patients with a complete designated starting
+#' [mostm()]: exactly the fitted participants with a complete designated starting
 #' profile and
 #' at least one usable likelihood transition. A missing response at the
-#' designated row alone does not exclude a patient who contributes a later
-#' transition. Patients with no usable fitted transition are excluded, and a
-#' fitted patient without a complete designated profile is an error.
+#' designated row alone does not exclude a participant who contributes a later
+#' transition. Participants with no usable fitted transition are excluded, and a
+#' fitted participant without a complete designated profile is an error.
 #'
 #' The average gives every profile the same weight. Case weights given to
 #' [mostm()] with `weights` are used only to fit the model, not in this
-#' average, so the result is not the same as repeating each patient according
+#' average, so the result is not the same as repeating each participant according
 #' to their weight.
 #'
-#' For `rmsb::blrm()` models, patient-level posterior arrays are chunked and
+#' For `rmsb::blrm()` models, participant-level posterior arrays are chunked and
 #' marginalized by draw before summarizing to reduce memory use.
 #' State-wise medians and interval bounds are not constrained to sum to one
 #' across states; use `posterior_summary = "mean"` when the displayed estimates
@@ -791,9 +792,9 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   estimands.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -802,12 +803,12 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   absorb = "8"
 #' )
 #'
-#' # Probability of each state on day 14, averaged over the fitted patients'
+#' # Probability of each state on day 14, averaged over the fitted participants'
 #' # own starting states and treatments
 #' observed <- avg_sops(fit, times = 1:14)
 #' observed[observed$time == 14, ]
 #'
-#' # All patients under control, then all under treatment. Intervals come
+#' # All participants under control, then all under treatment. Intervals come
 #' # from 20 draws of the coefficients; use 1000 or more in an analysis.
 #' sops_by_arm <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14)
 #' sops_by_arm <- inferences(
@@ -819,7 +820,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' sops_by_arm[sops_by_arm$time == 14, ]
 #'
 #' \donttest{
-#' # A bootstrap that resamples the patients and refits the model to each of
+#' # A bootstrap that resamples the participants and refits the model to each of
 #' # 10 resamples
 #' sops_boot <- inferences(
 #'   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
@@ -944,8 +945,8 @@ avg_sops_impl <- function(
     mostr_abort("Variables not in data: ", paste(missing_vars, collapse = ", "))
   }
 
-  # --- 2. Extract Baseline Data (One Row Per Patient) ---
-  # For standardization, we need unique patient baseline covariates
+  # --- 2. Extract Baseline Data (One Row Per Participant) ---
+  # For standardization, we need unique participant baseline covariates
   # Average the counterfactual SOP predictions over the target population.
   baseline_data <- if (newdata_supplied) {
     newdata_orig

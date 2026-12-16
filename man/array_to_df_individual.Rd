@@ -22,7 +22,7 @@ array_to_df_individual(
 
 \item{newdata}{Original data with rowid.}
 
-\item{weights}{Optional patient-level weights aligned to \code{newdata}.}
+\item{weights}{Optional participant-level weights aligned to \code{newdata}.}
 
 \item{weight_col}{Optional output column name for draw-specific weights.}
 }

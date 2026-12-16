@@ -32,7 +32,7 @@ comparisons(
 \item{newdata}{Optional data frame of prediction profiles. Each row is one
 profile with its own starting state and covariates, and receives its own
 comparisons. If \code{NULL}, uses the starting profiles stored by \code{\link[=mostm]{mostm()}},
-one per fitted patient.}
+one per fitted participant.}
 
 \item{variables}{The variable to compare: a bare name such as \code{"tx"}, or a
 named list giving its values, such as \code{list(tx = c(0, 1))}. Each profile
@@ -62,11 +62,10 @@ profile. \code{TRUE} averages the comparisons over all profiles, and a
 character vector of column names averages them within the groups those
 columns define. Both return the result of \code{\link[=avg_comparisons]{avg_comparisons()}} with the
 same arguments. A \code{by} column must have no missing values among the
-averaged profiles; drop or impute those patients first. Groups use each
+averaged profiles; drop or impute those participants first. Groups use each
 profile's observed values, so naming the
 compared variable, for example \code{by = "tx"}, gives the average effect among
-the untreated and among the treated; analytical intervals
-(\code{method = "delta"}) are not available with \code{by}. For
+the untreated and among the treated. For
 \code{comparison = "ratio"}, that average is the ratio of the averaged
 summaries, not the average of the profiles' ratios.}
 
@@ -79,7 +78,7 @@ and \code{\link[=avg_sops]{avg_sops()}}.}
 labels to real elapsed times. Used by \code{"time_in_state"} and
 \code{"time_benefit"}.}
 
-\item{baseline_time}{Real time at which patients are in their starting state,
+\item{baseline_time}{Real time at which participants are in their starting state,
 used with \code{time_map}. The default \code{0} means that real-time totals start
 from the starting state at time 0. Set to \code{NULL} to start at the first
 mapped visit instead. See \code{\link[=interpolate_sops]{interpolate_sops()}}.}
@@ -98,7 +97,7 @@ only.}
 the estimated random effects in posterior predictions. Only \code{blrm} fits
 have random effects, so \code{TRUE} gives an error for other fits. Each
 profile gets the estimated random effect of its value of the variable
-inside \code{cluster()} of the model formula, usually the patient ID, so
+inside \code{cluster()} of the model formula, usually the participant ID, so
 \code{newdata} must contain that column, with values that were in the fitted
 data.}
 
@@ -123,7 +122,7 @@ section "Settings taken from the fit".}
 A data frame of class \code{markov_comparisons} with one row per profile,
 comparison level, state set, and (for \code{estimand = "sop"}) visit:
 \item{rowid}{Profile number: the row of \code{newdata}, or the position of the
-patient among the stored starting profiles.}
+participant among the stored starting profiles.}
 \item{estimand}{\code{"sop"}, \code{"time_in_state"}, or \code{"time_benefit"}.}
 \item{time}{Visit, for \code{estimand = "sop"}.}
 \item{state_set}{Name of the state set. Not used for time benefit.}
@@ -133,14 +132,14 @@ reference value, and the value compared with it.}
 contrast is a \code{"difference"} or a \code{"ratio"}.}
 \item{(profile columns)}{The profile's covariates and starting state as
 observed. The compared variable keeps the profile's observed value, so
-results can be summarized, for example, among treated patients.}
+results can be summarized, for example, among treated participants.}
 \item{estimate}{The comparison for this profile.}
 \item{conf.low, conf.high, std.error}{For \code{blrm} fits, posterior
 summaries of the comparison.}
 }
 \description{
 Computes a separate contrast for every prediction profile. Each profile, by
-default each fitted patient's starting state and covariates, is predicted
+default each fitted participant's starting state and covariates, is predicted
 once with the variable in \code{variables} set to each requested value. Every
 later value is then compared with the first value for that same profile.
 \code{\link[=avg_comparisons]{avg_comparisons()}} averages these contrasts over the profiles.
@@ -163,24 +162,16 @@ because \code{\link[=avg_comparisons]{avg_comparisons()}} divides averaged proba
 
 For frequentist models, pass the result to \code{\link[=inferences]{inferences()}}. Because each
 profile's starting state and covariates are held as given, every method
-reflects uncertainty in the model coefficients only:
-\itemize{
-\item \code{method = "delta"} uses conditional variance. For one profile, the
-derivative of a difference with respect to the coefficients is the
-derivative of the comparison scenario's summary minus that of the
-reference scenario, and its variance is \eqn{G V_\beta G^\top}, where
-\eqn{G} holds these derivatives and \eqn{V_\beta} is the coefficient
-covariance. It supports differences of SOPs and of time in states for
-first-order full proportional-odds \code{orm}, \code{vglm}, and \code{robcov_vglm}
-fits; \code{\link[stats:vcov]{stats::vcov()}} then returns the covariance between rows.
-\item \code{method = "mvn"} or \code{"fwb"} predict every
-profile under each compared value within each coefficient draw or
-weighted refit, and compute the comparisons within that draw before
-forming the intervals. For the stored profiles, FWB
-draws also carry each patient's weight in that draw
-(\code{fwb_weight}); averaging a draw's comparisons with these weights
-reproduces the \code{\link[=avg_comparisons]{avg_comparisons()}} draw. See \code{\link[=get_draws]{get_draws()}}.
-}
+reflects uncertainty in the model coefficients only (conditional variance):
+\code{method = "mvn"} (the default) and \code{method = "fwb"} predict every profile
+under each compared value within each coefficient draw or weighted refit,
+and compute the comparisons within that draw before forming the intervals;
+\code{method = "delta"} propagates analytical derivatives for differences in
+SOPs or time in state from first-order full proportional-odds models. For
+the stored profiles, FWB draws also
+carry each participant's weight in that draw (\code{fwb_weight}); averaging a draw's
+comparisons with these weights reproduces the \code{\link[=avg_comparisons]{avg_comparisons()}} draw. See
+\code{\link[=get_draws]{get_draws()}}.
 The ordinary resampling bootstrap (\code{method = "bootstrap"}) is not
 available, because a resampled data set can lack outcome states that the
 fixed profiles need.
@@ -218,7 +209,7 @@ first requested time itself, the time since time 0. With
 spaced unevenly. When \code{newdata} starts at a later visit, the first gap is
 still the first requested time, not the time since that visit.
 
-When \code{newdata} is omitted, each patient starts from their state before the
+When \code{newdata} is omitted, each participant starts from their state before the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}), so
 \code{times} must begin at that visit. Each row of a supplied \code{newdata} starts
 from its previous state at the first requested visit, which may be a later
@@ -234,7 +225,7 @@ visits may be spaced unevenly.
 
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -244,17 +235,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -263,34 +254,40 @@ fit <- mostm(
   absorb = "8"
 )
 
-# The first visit of three patients, with different starting states
-patients <- model_data[model_data$time == 1, ][1:3, ]
+# The first visit of three participants, with different starting states
+participants <- model_data[model_data$time == 1, ][1:3, ]
 
-# For each patient, treatment minus control in the probability of being
-# outside hospital on each day, with delta-method confidence intervals
+# For each participant, treatment minus control in the probability of being
+# outside hospital on each day, with intervals from 20 draws of the
+# coefficients; use 1000 or more in an analysis
 home_difference <- comparisons(
   fit,
-  newdata = patients,
+  newdata = participants,
   variables = list(tx = c(0, 1)),
   state_sets = list(home = c("1", "2")),
   times = 1:14
 )
-home_difference <- inferences(home_difference, method = "delta")
+home_difference <- inferences(
+  home_difference,
+  method = "mvn",
+  n_draws = 20,
+  seed = 1
+)
 home_difference[home_difference$time == 14, ]
 
 # The difference in expected days outside hospital over days 1 to 14
 days_difference <- comparisons(
   fit,
-  newdata = patients,
+  newdata = participants,
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
   state_sets = list(home = c("1", "2")),
   times = 1:14
 )
-inferences(days_difference, method = "delta")
+inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 
-# The same difference for every fitted patient, averaged within groups of
-# patients with the same starting state
+# The same difference for every fitted participant, averaged within groups of
+# participants with the same starting state
 comparisons(
   fit,
   variables = list(tx = c(0, 1)),

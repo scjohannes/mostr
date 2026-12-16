@@ -3,10 +3,10 @@
 #' Fit a Markov ordinal state transition model
 #'
 #' `mostm()` fits a model for the transitions between ordinal states, such as
-#' daily health states of hospitalized patients, and stores the data that
+#' daily health states of hospitalized participants, and stores the data that
 #' [sops()], [avg_sops()], [state_time()], [avg_comparisons()], [inferences()],
 #' and the plotting functions need. Each row of `data` is one transition: the
-#' response is a patient's state at one visit, and the predictors usually
+#' response is a participant's state at one visit, and the predictors usually
 #' include the state at the previous visit (`yprev`), time, and treatment.
 #'
 #' The model is a cumulative logit (proportional odds) model. `engine`
@@ -80,7 +80,7 @@
 #'   rms evaluates the latter again on the prediction rows, which gives a
 #'   different basis, so `mostm()` refuses them. For `"blrm"`, both rules
 #'   apply to the `ppo` formula as well.
-#' @param data A data frame with one row per patient and visit.
+#' @param data A data frame with one row per participant and visit.
 #' @param ... Arguments for the engine, given by name. Each must be an
 #'   argument of the chosen engine; an argument that belongs to a different
 #'   engine is an error that names the engine it belongs to.
@@ -113,40 +113,40 @@
 #'   `y.arg` for VGAM) are not accepted.
 #' @param engine The package that fits the model: `"orm"`, `"vglm"`, or
 #'   `"blrm"`. See the description above.
-#' @param id_var Name of the column in `data` that identifies patients, for
-#'   example `"id"`. It is required, because the rows of one patient belong
-#'   together: `mostm()` uses it to store each patient's starting row for
+#' @param id_var Name of the column in `data` that identifies participants, for
+#'   example `"id"`. It is required, because the rows of one participant belong
+#'   together: `mostm()` uses it to store each participant's starting row for
 #'   automatic predictions, the `"orm"` and `"vglm"` engines use it for
 #'   standard errors that allow for correlation between the transitions of one
-#'   patient, and the bootstrap resamples or reweights whole patients by it.
+#'   participant, and the bootstrap resamples or reweights whole participants by it.
 #' @param time_var Name of the time column in `data`. It is used to find each
-#'   patient's starting row, and [sops()] and the other prediction functions
+#'   participant's starting row, and [sops()] and the other prediction functions
 #'   set this column to each requested visit.
-#' @param p_var Name of the column in `data` that holds each patient's state at
+#' @param p_var Name of the column in `data` that holds each participant's state at
 #'   the previous visit, `"yprev"` by default. Like a supplied name, the
 #'   default must be a column of `data`. The prediction functions replace
 #'   it with each possible previous state as they move from visit to visit.
 #' @param p2_var For a second-order model, the name of the column that holds
-#'   each patient's state two visits back, for example `"ypprev"`. `NULL` (the
+#'   each participant's state two visits back, for example `"ypprev"`. `NULL` (the
 #'   default) fits a first-order model, in which the next state depends only on
 #'   the previous one. The prediction functions take it from the fit, as they
 #'   do `id_var`, `time_var` and `p_var`, and then use second-order
 #'   calculations. Without it, a column with the older state in the formula
-#'   would be held at each patient's starting value.
-#' @param absorb The absorbing states, such as death: states that a patient
+#'   would be held at each participant's starting value.
+#' @param absorb The absorbing states, such as death: states that a participant
 #'   never leaves, given as state labels, for example `absorb = "8"` or
-#'   `absorb = c("home", "dead")`. The prediction functions keep a patient who
+#'   `absorb = c("home", "dead")`. The prediction functions keep a participant who
 #'   reaches one of them there, and they never predict a transition out of
 #'   it. `NULL` (the default) means that no state is absorbing. See
 #'   "Absorbing states" below.
 #' @param gap_var Name of the column that holds the time since each
-#'   patient's previous visit, if the model includes it, for example `"gap"`.
+#'   participant's previous visit, if the model includes it, for example `"gap"`.
 #'   The prediction functions set this column to the difference between
 #'   consecutive requested times, so the visits in `times` may be spaced
 #'   unevenly. Time must be numeric. See "Time since the previous visit"
 #'   below.
 #' @param first_followup_time Time of the first visit after baseline. Each
-#'   patient's row at this time is their starting row for automatic
+#'   participant's row at this time is their starting row for automatic
 #'   predictions. For numeric time, `NULL` (the default) uses 1, time may not
 #'   be below 1, and a value you supply must be the earliest time in the data.
 #'   Factor and character time need an explicit value, such as `"day 1"`.
@@ -159,14 +159,14 @@
 #'   variance for a weighted fit.
 #' @param subset Optional selection of the rows of `data` to fit, as a logical
 #'   expression evaluated in `data`, for example `time <= 28`.
-#' @param type Small-sample correction of the patient-clustered standard
+#' @param type Small-sample correction of the participant-clustered standard
 #'   errors of the `"orm"` and `"vglm"` engines. `"HC0"` (the default) applies
 #'   none. `"HC1"` multiplies the variance by \eqn{(m - 1) / (m - p)}, where
 #'   \eqn{m} is the number of fitted rows with positive weight and \eqn{p} is
 #'   the number of model coefficients.
-#' @param cadjust Logical. Multiply the patient-clustered variance of the
+#' @param cadjust Logical. Multiply the participant-clustered variance of the
 #'   `"orm"` and `"vglm"` engines by \eqn{n / (n - 1)}, where \eqn{n} is the
-#'   number of patients? `NULL` (the default) applies this correction. It is
+#'   number of participants? `NULL` (the default) applies this correction. It is
 #'   independent of `type`, so `type = "HC1"` with `cadjust = TRUE` applies
 #'   both factors.
 #'
@@ -174,72 +174,72 @@
 #' ## Starting rows
 #'
 #' Functions such as [sops()] and [avg_sops()] predict, by default, from each
-#' fitted patient's row at `first_followup_time`. `mostm()` keeps these rows
-#' before rows with a missing response are dropped, so a patient whose first
-#' outcome is missing still has a starting row, as long as the patient has at
-#' least one fitted transition. The starting row needs the patient ID, every
+#' fitted participant's row at `first_followup_time`. `mostm()` keeps these rows
+#' before rows with a missing response are dropped, so a participant whose first
+#' outcome is missing still has a starting row, as long as the participant has at
+#' least one fitted transition. The starting row needs the participant ID, every
 #' predictor of the model, the time, and the previous state; the response may
-#' be missing. A fitted patient without a complete starting row is an error
-#' when predictions are made: a later row is never used instead. Patients
+#' be missing. A fitted participant without a complete starting row is an error
+#' when predictions are made: a later row is never used instead. Participants
 #' without any fitted transition are not part of the fitted cohort.
 #'
-#' ## Patients left out of the fit
+#' ## Participants left out of the fit
 #'
 #' The engine drops every row with a missing value in a model variable (the
-#' response, the previous state, or a predictor). A patient who loses only
-#' some rows stays in the fit. A patient who loses every row is not part of
+#' response, the previous state, or a predictor). A participant who loses only
+#' some rows stays in the fit. A participant who loses every row is not part of
 #' the fit, and `mostm()` warns and names them (a warning of class
-#' `mostr_warning_dropped_patients`, whose `ids` field holds all their IDs).
-#' These patients are left out of predictions from the stored starting rows
-#' and out of the patients that bootstrap and fractional weighted bootstrap
+#' `mostr_warning_dropped_participants`, whose `ids` field holds all their IDs).
+#' These participants are left out of predictions from the stored starting rows
+#' and out of the participants that bootstrap and fractional weighted bootstrap
 #' resample in [inferences()], so every draw standardises over the same
-#' patients as the estimate. Patients whose rows are all excluded by `subset`
+#' participants as the estimate. Participants whose rows are all excluded by `subset`
 #' are not named: you left them out on purpose.
 #'
 #' ## Absorbing states
 #'
-#' A patient who reaches an absorbing state, such as death, stays there. The
+#' A participant who reaches an absorbing state, such as death, stays there. The
 #' data therefore contain transitions into it but none out of it, and the
 #' model can't say what happens after it. Name such states in `absorb`: the
 #' prediction functions then keep the probability of being in them, and
 #' predict transitions only from the other states. `mostm()` never works out
 #' the absorbing states from the data, because a state that is seen only as
-#' an outcome, at a patient's last visit, need not be absorbing.
+#' an outcome, at a participant's last visit, need not be absorbing.
 #'
 #' `mostm()` checks `absorb` against the fitted rows of `data`:
 #'
 #' * Each label must be a state of the response.
 #' * No fitted row may have an absorbing state as its previous state
 #'   (`p_var`) or, for a second-order model, as the state two visits back
-#'   (`p2_var`): a patient in an absorbing state has no further transitions.
+#'   (`p2_var`): a participant in an absorbing state has no further transitions.
 #'   Remove such rows first; [prepare_markov_data()] does this for the
 #'   previous state.
 #' * A state that occurs as an outcome but never as a previous state, and is
 #'   not named in `absorb`, gives a warning: it may be absorbing. Without
 #'   `absorb`, a model with a numeric previous state, such as
 #'   `rms::rcs(yprev, 4)`, predicts transitions out of such a state from the
-#'   other states' transitions, so dead patients can come back to life. With
+#'   other states' transitions, so dead participants can come back to life. With
 #'   a factor previous state, the prediction functions stop instead, because
 #'   the model has no coefficient for that previous state.
 #'
 #' Bootstrap refits keep the absorbing states of the fit. A resample in which
-#' no patient reaches one of them has no transitions into it, so its refit
+#' no participant reaches one of them has no transitions into it, so its refit
 #' leaves that state out, and the state's probability is 0 in that resample.
 #'
 #' ## Time since the previous visit
 #'
 #' When visits are spaced unevenly, the model can include the time since each
-#' patient's previous visit as a predictor, in a column named by `gap_var`.
+#' participant's previous visit as a predictor, in a column named by `gap_var`.
 #' The prediction functions then set that column for every transition: to the
 #' difference between the requested time and the one before it, and, for the
 #' first requested time, to that time itself, that is, the time since time 0.
 #' So with numeric time and `times = c(1, 2, 4, 7)`, the gaps are 1, 1, 2 and
-#' 3. A patient's first visit after baseline in the fitted data should
+#' 3. A participant's first visit after baseline in the fitted data should
 #' therefore have a gap equal to its time.
 #'
 #' `mostm()` checks that the gap column is numeric, that time is numeric, and
-#' that on every row after a patient's first the gap equals the time since
-#' the patient's previous row, so that both columns use the same unit. Factor
+#' that on every row after a participant's first the gap equals the time since
+#' the participant's previous row, so that both columns use the same unit. Factor
 #' or character time can't be used with `gap_var`, because visit labels don't
 #' say how much time passes between visits.
 #'
@@ -257,8 +257,8 @@
 #'
 #' For the `"orm"` and `"vglm"` engines, the covariance matrix of the
 #' coefficients stored on the fit gives standard errors that remain valid when
-#' the transitions of one patient are correlated. It comes from a sandwich
-#' estimator that adds up the contributions of each patient, as identified by
+#' the transitions of one participant are correlated. It comes from a sandwich
+#' estimator that adds up the contributions of each participant, as identified by
 #' `id_var` (cluster-robust standard errors); `type` and `cadjust` set its
 #' small-sample corrections. Use `vcov(fit)` (the default `type = "robust"`)
 #' for this cluster-robust covariance, or `vcov(fit, type = "model")` for the
@@ -274,17 +274,17 @@
 #'
 #' ## Random effects
 #'
-#' A random effect is a shift on the log-odds scale that belongs to one patient
-#' and applies at all of that patient's visits. It describes patients who do
+#' A random effect is a shift on the log-odds scale that belongs to one participant
+#' and applies at all of that participant's visits. It describes participants who do
 #' better or worse throughout than their previous state and covariates predict.
 #'
 #' Only `engine = "blrm"` supports random effects. For a random intercept for
-#' each patient, add `cluster(id)` to the formula, where `id` is the column that
-#' identifies patients, and attach rms and rmsb with `library()` so that
+#' each participant, add `cluster(id)` to the formula, where `id` is the column that
+#' identifies participants, and attach rms and rmsb with `library()` so that
 #' `cluster()` can be found. Write the term without a package prefix:
 #' [rmsb::blrm()] would fit `rms::cluster(id)` as an ordinary predictor, a
 #' straight-line effect of the ID number, so `mostm()` stops with an error. To
-#' include each patient's estimated random effect in predictions, use
+#' include each participant's estimated random effect in predictions, use
 #' `include_re = TRUE` in [sops()] or [avg_sops()]; see
 #' [the Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html).
 #' With `cluster()` on another variable, such as `cluster(site)`, each value of
@@ -293,18 +293,18 @@
 #'
 #' With `engine = "orm"` or `"vglm"`, `cluster()` and `mix_re()` terms are
 #' errors, although [rms::orm()] can fit them from rms version 8.2 on. State
-#' occupancy probabilities from such a fit would describe only a patient whose
-#' random effect is 0, which is not the average over patients. With these
-#' engines, the patient-clustered standard errors described under "Standard
+#' occupancy probabilities from such a fit would describe only a participant whose
+#' random effect is 0, which is not the average over participants. With these
+#' engines, the participant-clustered standard errors described under "Standard
 #' errors" already allow for correlation between the transitions of one
-#' patient. `mix_re()`, which lets the
+#' participant. `mix_re()`, which lets the
 #' size of the random effect differ between the first follow-up and later visits,
 #' is not available for any engine.
 #'
 #' ## Refits
 #'
 #' Bootstrap inference (`inferences(method = "bootstrap")` and
-#' `method = "fwb"`) refits the model to resampled patients by calling `mostm()`
+#' `method = "fwb"`) refits the model to resampled participants by calling `mostm()`
 #' again with the same engine and arguments. The refits use the argument values
 #' from the original fit, so changing a variable after fitting does not change
 #' the refits.
@@ -320,7 +320,7 @@
 #'   * `settings`: a `markov_settings` object holding column names, Markov
 #'     order, state labels, absorbing states, and gap column.
 #'   * `call`: the matched `mostm()` call.
-#'   * `vcov`: a list with `robust` (the patient-clustered sandwich covariance
+#'   * `vcov`: a list with `robust` (the participant-clustered sandwich covariance
 #'     matrix), `model` (the model-based covariance matrix), and `info`
 #'     (sandwich metadata); all three are `NULL` for `"blrm"` fits. For a
 #'     penalized `"orm"` fit, `robust` is the sampling variance of the
@@ -329,21 +329,21 @@
 #'   * `data`: a list holding the fitted data, refit data, starting profiles,
 #'     and refit metadata.
 #'
-#'   Standard methods [coef()], [vcov()], [print()], [summary()], [logLik()],
-#'   and [formula()] work directly on `mostm` objects.
+#'   Standard methods [stats::coef()], [stats::vcov()], [print()], [summary()],
+#'   [stats::logLik()], and [stats::formula()] work directly on `mostm` objects.
 #'
 #' @examples
-#' # Daily states of 100 simulated patients over 10 days: 1 is the best state
+#' # Daily states of 100 simulated participants over 10 days: 1 is the best state
 #' # and 8 is death
 #' trajectories <- sim_markov(
 #'   "actt2",
-#'   n_patients = 100,
+#'   n_participants = 100,
 #'   times = 1:10,
 #'   seed = 1
 #' )
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #'
-#' # State 8, death, is absorbing: patients who reach it stay there.
+#' # State 8, death, is absorbing: participants who reach it stay there.
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
 #'   data = model_data,
@@ -380,7 +380,7 @@
 #'   # differ between thresholds, and `cppo` sets how: here it grows linearly
 #'   # with the state number of the threshold. Stan's sampling takes about a
 #'   # minute.
-#'   violet <- sim_markov("violet", n_patients = 60, times = 1:10, seed = 1)
+#'   violet <- sim_markov("violet", n_participants = 60, times = 1:10, seed = 1)
 #'   violet_data <- prepare_markov_data(violet, absorb = 4)
 #'   fit_blrm <- mostm(
 #'     ordered(y) ~ yprev + time + tx,
@@ -436,7 +436,7 @@ mostm <- function(
   if (engine == "blrm") {
     if (!missing(type) || !is.null(cadjust)) {
       mostr_abort(
-        "`type` and `cadjust` set the patient-clustered standard errors of the ",
+        "`type` and `cadjust` set the participant-clustered standard errors of the ",
         "\"orm\" and \"vglm\" engines. `engine = \"blrm\"` takes its ",
         "uncertainty from the posterior draws."
       )
@@ -505,10 +505,10 @@ mostm <- function(
   if (missing(id_var) || is.null(id_var)) {
     mostr_abort(
       "`mostm()` needs `id_var`, the name of the column in `data` that ",
-      "identifies patients, for example `id_var = \"id\"`. Standard errors that ",
-      "allow for correlation between the transitions of one patient, the ",
-      "stored starting row of each patient, and the bootstrap all need to know ",
-      "which rows belong to the same patient."
+      "identifies participants, for example `id_var = \"id\"`. Standard errors that ",
+      "allow for correlation between the transitions of one participant, the ",
+      "stored starting row of each participant, and the bootstrap all need to know ",
+      "which rows belong to the same participant."
     )
   }
   id_var <- validate_markov_id_var(id_var, data, "data")
@@ -522,12 +522,12 @@ mostm <- function(
       "The time column `",
       format(time_var),
       "` is not in `data`. Set `time_var` to the column that holds the ",
-      "visit time; `mostm()` uses it to find each patient's starting row."
+      "visit time; `mostm()` uses it to find each participant's starting row."
     )
   }
   validate_mostm_previous_state_vars(p_var, p2_var, data)
   # Bootstrap refits use only the coefficients, so they skip the duplicate
-  # check, the starting rows, and the patient-clustered covariance.
+  # check, the starting rows, and the participant-clustered covariance.
   coefficients_only <- markov_refit_coefficients_only()
   if (!coefficients_only) {
     warn_duplicate_markov_id_time(data, id_var, time_var = time_var)
@@ -620,9 +620,9 @@ mostm <- function(
     starting_profiles = !coefficients_only
   )
   # Bootstrap refits store no starting profiles, so they find no dropped
-  # patients and stay silent.
+  # participants and stay silent.
   if (length(stored$dropped_ids)) {
-    warn_dropped_patients(stored$dropped_ids, id_var)
+    warn_dropped_participants(stored$dropped_ids, id_var)
   }
   # The column names and model settings that every later call on the fit
   # reads, built once here. The engines record the states in fitted order
@@ -645,7 +645,7 @@ mostm <- function(
   raw_fit <- fitted$fit
   vcov_info <- list(robust = NULL, model = NULL, info = NULL)
   if (!coefficients_only && engine != "blrm") {
-    # The patient-clustered covariance of orm fits needs the logit link, which
+    # The participant-clustered covariance of orm fits needs the logit link, which
     # every state occupancy function also requires.
     if (engine == "orm" && !identical(raw_fit$family, "logistic")) {
       stop_unsupported_markov_link(raw_fit$family)
@@ -796,7 +796,7 @@ validate_mostm <- function(x) {
 #'
 #' @param object,x A `mostm` object returned by [mostm()].
 #' @param type Character string for `vcov()`: `"robust"` (the default) returns
-#'   the patient-clustered sandwich covariance matrix, and `"model"` returns
+#'   the participant-clustered sandwich covariance matrix, and `"model"` returns
 #'   the model-based covariance matrix. Not available for `engine = "blrm"`,
 #'   which represents uncertainty with posterior draws.
 #' @param digits Minimum number of significant digits to print in
@@ -1139,10 +1139,10 @@ print.summary.mostm <- function(
   invisible(x)
 }
 
-# Patients with no row left in the fit are silently absent from every result
+# Participants with no row left in the fit are silently absent from every result
 # otherwise, and a user who expects them in the standardised cohort would not
 # know. `$ids` holds every ID; the message shows at most ten.
-warn_dropped_patients <- function(ids, id_var, limit = 10L) {
+warn_dropped_participants <- function(ids, id_var, limit = 10L) {
   n <- length(ids)
   shown <- paste(utils::head(ids, limit), collapse = ", ")
   if (n > limit) {
@@ -1152,20 +1152,20 @@ warn_dropped_patients <- function(ids, id_var, limit = 10L) {
   warning(warningCondition(
     paste0(
       n,
-      if (several) " patients have" else " patient has",
+      if (several) " participants have" else " participant has",
       " a missing value in a model variable on every row, so ",
-      if (several) "they are" else "the patient is",
+      if (several) "they are" else "the participant is",
       " not part of the fit (`",
       id_var,
       "`: ",
       shown,
       "). ",
-      if (several) "They are" else "The patient is",
+      if (several) "They are" else "The participant is",
       " left out of predictions from the stored starting rows and out of ",
       "bootstrap resamples."
     ),
     ids = ids,
-    class = "mostr_warning_dropped_patients",
+    class = "mostr_warning_dropped_participants",
     call = NULL
   ))
 }
@@ -1485,7 +1485,7 @@ mostm_check_data_dependent_bases <- function(formula, engine, where = NULL) {
 # message. VGAM::vglm() and rmsb::blrm() would fit these terms as ordinary
 # predictors, except that rmsb::blrm() recognizes a bare `cluster(id)` as a
 # random intercept. mostm() therefore rejects them before fitting. The variable
-# in a bare `cluster()` need not be the patient ID: predictions look up random
+# in a bare `cluster()` need not be the participant ID: predictions look up random
 # intercepts by that variable (`blrm_cluster_var()`).
 mostm_check_random_effects <- function(formula, engine) {
   calls <- formula_rhs_calls(formula, c("cluster", "mix_re"))
@@ -1511,7 +1511,7 @@ mostm_check_random_effects <- function(formula, engine) {
       } else {
         " as an ordinary predictor rather than a random effect. "
       },
-      "For a random intercept for each patient, write `cluster(id)` without ",
+      "For a random intercept for each participant, write `cluster(id)` without ",
       "a package prefix and attach rms and rmsb with `library()`. Other ",
       "random-effect terms, such as `mix_re()`, are not available."
     )
@@ -1526,8 +1526,8 @@ mostm_check_random_effects <- function(formula, engine) {
     if (engine == "orm") {
       paste0(
         "State occupancy probabilities from such a fit would describe only a ",
-        "patient whose random effect is 0, which is not the average over ",
-        "patients. "
+        "participant whose random effect is 0, which is not the average over ",
+        "participants. "
       )
     } else if (several) {
       "`VGAM::vglm()` would fit such terms as ordinary predictors. "
@@ -1535,8 +1535,8 @@ mostm_check_random_effects <- function(formula, engine) {
       "`VGAM::vglm()` would fit such a term as an ordinary predictor. "
     },
     "`id_var` already gives standard errors that allow for correlation ",
-    "between the transitions of one patient. For a random intercept for each ",
-    "patient, use `engine = \"blrm\"` with `cluster(id)` in the formula."
+    "between the transitions of one participant. For a random intercept for each ",
+    "participant, use `engine = \"blrm\"` with `cluster(id)` in the formula."
   )
 }
 

@@ -17,9 +17,9 @@
 #' separate through the moment calculation and summarized only after
 #' correlations are computed for each draw.
 #'
-#' Spearman correlation is the default: it measures association between patients'
+#' Spearman correlation is the default: it measures association between participants'
 #' ranks at two times, assigning average ranks to tied states. Observed-data
-#' calculations use patients observed at both times and rank each pair separately.
+#' calculations use participants observed at both times and rank each pair separately.
 #' Model-based calculations use the corresponding ranks from each time's state
 #' probabilities, averaged over prediction profiles within each stratum. Ranks
 #' are calculated separately for each posterior draw before summarizing.
@@ -47,9 +47,9 @@
 #'   same states in the same order, otherwise it is an error. For trajectory
 #'   data, supplied states set the order of the state scores; with `NULL`, the
 #'   scores are factor codes or the integer state values.
-#' @param id_var Name of the patient ID column. For a fitted model, `NULL`
+#' @param id_var Name of the participant ID column. For a fitted model, `NULL`
 #'   (the default) uses the `id_var` given to [mostm()], which selects one
-#'   starting row per patient from the stored data; a different name is an
+#'   starting row per participant from the stored data; a different name is an
 #'   error. For trajectory data, `NULL` means `"id"`.
 #' @param time_var Name of the time column. For a fitted model, `NULL` (the
 #'   default) uses the `time_var` given to [mostm()]; a different name is an
@@ -83,9 +83,9 @@
 #' @return A ggplot object.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -94,8 +94,8 @@
 #'   absorb = "8"
 #' )
 #'
-#' # Rank correlation between each patient's states on any two of the first
-#' # seven days, in the simulated data, where dead patients stay in state 8
+#' # Rank correlation between each participant's states on any two of the first
+#' # seven days, in the simulated data, where dead participants stay in state 8
 #' plot_correlation(trajectories[trajectories$time <= 7, ])
 #'
 #' # The same correlations implied by the fitted model
@@ -175,11 +175,11 @@ plot_correlation <- function(
 #' @return A ggplot object.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days; dead patients stay in
+#' # 200 simulated participants followed for 14 days; dead participants stay in
 #' # state 8
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #'
-#' # Rank correlation between a patient's states on two days, against the
+#' # Rank correlation between a participant's states on two days, against the
 #' # number of days between them
 #' plot_variogram(trajectories)
 #'

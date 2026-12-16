@@ -1,23 +1,23 @@
 # Markov model data metadata helpers.
 #
 # `mostm()` stores three data frames in `$data` on a `mostm` object (all three
-# keep every column of the post-`subset` input data and only patients with at
+# keep every column of the post-`subset` input data and only participants with at
 # least one fitted row):
 #
 # - `$data$fit` (`markov_model_data()`): only the rows that entered the
 #   likelihood (after `subset` and `na.omit`), in fitted order. Kept strictly
-#   1-to-1 with the model's score matrix so patient-clustered sandwich and
+#   1-to-1 with the model's score matrix so participant-clustered sandwich and
 #   unconditional variance calculations align row-for-row.
 # - `$data$refit` (`markov_model_refit_data()`): all post-`subset` rows
-#   of the fitted patients, including rows dropped by `na.omit` during fitting
-#   (for example, a patient with `y = NA` on day 1 whose `yprev` and baseline
+#   of the fitted participants, including rows dropped by `na.omit` during fitting
+#   (for example, a participant with `y = NA` on day 1 whose `yprev` and baseline
 #   covariates on day 1 are observed and whose later days were fitted). Needed
 #   so starting profiles and bootstrap/FWB draws can both refit
 #   the model (dropping the `y = NA` row again) and still extract that
-#   patient's day-1 starting profile for standardization. Without it, such a
-#   patient would vanish from bootstrap standardization cohorts even though
+#   participant's day-1 starting profile for standardization. Without it, such a
+#   participant would vanish from bootstrap standardization cohorts even though
 #   they were in the point estimate.
-# - `$data$starting_profiles`: one row per fitted patient taken from
+# - `$data$starting_profiles`: one row per fitted participant taken from
 #   `$data$refit` at `first_followup_time` (without
 #   `.mostr_prior_weight`), used as default `newdata`.
 
@@ -194,7 +194,7 @@ markov_model_variables <- function(model) {
   }
   # rmsb::blrm() keeps `cluster(id)` out of its stored formula. The random
   # effect of each prediction row is looked up by that column, which need not
-  # be the patient ID (`blrm_cluster_var()`).
+  # be the participant ID (`blrm_cluster_var()`).
   cluster <- if (inherits(model_chk, "blrm")) model_chk$clusterInfo$name
   unique(c(variables, if (is.character(cluster)) cluster))
 }
@@ -210,7 +210,7 @@ markov_model_id_var <- function(model, id_var = NULL) {
   id_var %||% (if (inherits(model, "mostm")) model$settings$id_var else NULL)
 }
 
-# The patient-ID column: `id_var` when given, otherwise the column named in the
+# The participant-ID column: `id_var` when given, otherwise the column named in the
 # `mostm()` call. Every `mostm()` fit records one, so a model without it was
 # not made by `mostm()` or lost its metadata; no column is guessed.
 markov_require_id_var <- function(model, id_var = NULL) {
@@ -218,7 +218,7 @@ markov_require_id_var <- function(model, id_var = NULL) {
   if (is.null(id_var)) {
     mostr_abort(
       "The model does not record which column of its data identifies ",
-      "patients. Refit it with `mostm(..., id_var = ...)`."
+      "participants. Refit it with `mostm(..., id_var = ...)`."
     )
   }
   id_var
@@ -259,7 +259,7 @@ markov_model_prior_weight_column <- function(model) {
   NULL
 }
 
-# Returns `$data$refit` (all post-`subset` rows of fitted patients,
+# Returns `$data$refit` (all post-`subset` rows of fitted participants,
 # including unfitted `na.omit` rows such as a day-1 `y = NA` row needed for
 # bootstrap starting profiles), falling back to `$data$fit`. See file header.
 markov_model_refit_data <- function(model) {
@@ -283,7 +283,7 @@ markov_model_starting_profile_metadata <- function(model) {
   NULL
 }
 
-markov_format_patient_ids <- function(ids, limit = 5L) {
+markov_format_participant_ids <- function(ids, limit = 5L) {
   ids <- unique(as.character(ids))
   paste0(
     paste(utils::head(ids, limit), collapse = ", "),
@@ -300,7 +300,7 @@ markov_validate_starting_profiles <- function(
   if (is.null(profiles) || is.null(metadata)) {
     mostr_abort(
       "Provide newdata: the model has no stored starting row for each ",
-      "patient. Fits made by `mostm()` store these rows."
+      "participant. Fits made by `mostm()` store these rows."
     )
   }
 
@@ -313,17 +313,17 @@ markov_validate_starting_profiles <- function(
       any(fitted_ids == "") ||
       anyDuplicated(fitted_ids)
   ) {
-    mostr_abort("Stored starting-profile patient metadata is invalid.")
+    mostr_abort("Stored starting-profile participant metadata is invalid.")
   }
 
   profile_ids <- as.character(profiles[[id_var]])
   missing_ids <- setdiff(fitted_ids, profile_ids)
   if (length(missing_ids)) {
     mostr_abort(
-      "Fitted patient(s) lack a row at the designated starting visit `",
+      "Fitted participant(s) lack a row at the designated starting visit `",
       as.character(metadata$first_followup_time),
       "`: ",
-      markov_format_patient_ids(missing_ids),
+      markov_format_participant_ids(missing_ids),
       ". A later likelihood row is not substituted for the starting profile."
     )
   }
@@ -334,12 +334,12 @@ markov_validate_starting_profiles <- function(
   ])
   if (length(duplicated_ids)) {
     mostr_abort(
-      "Fitted patient(s) have multiple rows at the designated starting visit ",
+      "Fitted participant(s) have multiple rows at the designated starting visit ",
       "`",
       as.character(metadata$first_followup_time),
       "`: ",
-      markov_format_patient_ids(duplicated_ids),
-      ". Exactly one starting profile is required per fitted patient."
+      markov_format_participant_ids(duplicated_ids),
+      ". Exactly one starting profile is required per fitted participant."
     )
   }
 
@@ -355,8 +355,8 @@ markov_validate_starting_profiles <- function(
   incomplete <- !stats::complete.cases(profiles[, required, drop = FALSE])
   if (any(incomplete)) {
     mostr_abort(
-      "Fitted patient(s) have incomplete starting-profile predictors: ",
-      markov_format_patient_ids(profile_ids[incomplete]),
+      "Fitted participant(s) have incomplete starting-profile predictors: ",
+      markov_format_participant_ids(profile_ids[incomplete]),
       ". The transition response is not required, but ID, modeled predictors, ",
       "time metadata, and the previous state must be complete."
     )
@@ -375,11 +375,11 @@ markov_validate_starting_profiles <- function(
     unsupported <- !as.character(profiles[[variable]]) %in% supported
     if (any(unsupported)) {
       mostr_abort(
-        "Fitted patient(s) have unsupported factor value(s) for starting ",
+        "Fitted participant(s) have unsupported factor value(s) for starting ",
         "predictor `",
         variable,
         "`: ",
-        markov_format_patient_ids(profile_ids[unsupported]),
+        markov_format_participant_ids(profile_ids[unsupported]),
         "."
       )
     }
@@ -388,9 +388,9 @@ markov_validate_starting_profiles <- function(
   unexpected_ids <- setdiff(profile_ids, fitted_ids)
   if (length(unexpected_ids)) {
     mostr_abort(
-      "Stored starting profiles contain patient(s) with no usable likelihood ",
+      "Stored starting profiles contain participant(s) with no usable likelihood ",
       "transition: ",
-      markov_format_patient_ids(unexpected_ids),
+      markov_format_participant_ids(unexpected_ids),
       "."
     )
   }
@@ -522,14 +522,14 @@ markov_prepare_stored_data <- function(
 
   fitted_ids <- unique(as.character(fit_data[[id_var]]))
   if (anyNA(fitted_ids) || any(fitted_ids == "")) {
-    mostr_abort("Fitted patient IDs must be non-missing and non-empty.")
+    mostr_abort("Fitted participant IDs must be non-missing and non-empty.")
   }
-  # The fitted cohort is the patients with at least one row in the fit. A
-  # patient whose every row the engine dropped (a model variable is missing on
+  # The fitted cohort is the participants with at least one row in the fit. A
+  # participant whose every row the engine dropped (a model variable is missing on
   # each) is left out of the stored data as well, so that bootstrap resamples,
-  # and the cohort each draw standardises over, hold the same patients as the
+  # and the cohort each draw standardises over, hold the same participants as the
   # point estimate. Bootstrap refits are unchanged: the engine dropped these
-  # rows anyway. Patients excluded by `subset` were removed above and are not
+  # rows anyway. Participants excluded by `subset` were removed above and are not
   # counted as dropped.
   in_fit <- as.character(refit_data[[id_var]]) %in% fitted_ids
   dropped_ids <- unique(as.character(refit_data[[id_var]][!in_fit]))
@@ -568,9 +568,9 @@ markov_prepare_stored_data <- function(
 
 # Columns that mostr adds to the stored starting profiles for its own
 # bookkeeping start with `.markov_`, such as `.markov_source_row` (the row of
-# the source data each profile came from). They are not patient variables, so
+# the source data each profile came from). They are not participant variables, so
 # no result shows them, whichever function or inference method made it.
-# Results match profiles to patients through the ID column and `rowid`, not
+# Results match profiles to participants through the ID column and `rowid`, not
 # through these columns.
 markov_internal_column <- function(names) {
   startsWith(names, mostr_const("internal_column_prefix"))
@@ -678,9 +678,9 @@ resolve_markov_prediction_data <- function(
   data[!duplicated(id), , drop = FALSE]
 }
 
-# Each patient's starting row in a bootstrap or FWB draw: their row at
+# Each participant's starting row in a bootstrap or FWB draw: their row at
 # `first_followup_time`, matched as `markov_prepare_stored_data()` matches it,
-# so that every draw starts each patient where the point estimate does. Taking
+# so that every draw starts each participant where the point estimate does. Taking
 # the earliest row by sorting time, as `resolve_markov_prediction_data()`
 # does, starts from the wrong visit when time is character (alphabetical
 # order puts "Week 10" before "Week 2") or a factor whose levels are not in
@@ -688,7 +688,7 @@ resolve_markov_prediction_data <- function(
 # screening visit kept in the stored refit data but dropped from the fit
 # (issue #47).
 #
-# Patients come out in the level order of `factor(id)`, the order that
+# Participants come out in the level order of `factor(id)`, the order that
 # sorting by ID gave before; draws for numeric time are therefore unchanged,
 # since there the earliest row is the row at `first_followup_time`.
 markov_bootstrap_starting_rows <- function(
@@ -700,7 +700,7 @@ markov_bootstrap_starting_rows <- function(
   if (is.null(first_followup_time) || length(first_followup_time) != 1L) {
     mostr_abort(
       "Internal error: the model stores no `first_followup_time` to pick ",
-      "each resampled patient's starting row."
+      "each resampled participant's starting row."
     )
   }
   id <- data[[id_var]]
@@ -708,31 +708,31 @@ markov_bootstrap_starting_rows <- function(
     as.character(first_followup_time)
   at_start_ids <- as.character(id[at_start])
   all_ids <- unique(as.character(id))
-  # The stored refit data hold only fitted patients, and the point estimate
+  # The stored refit data hold only fitted participants, and the point estimate
   # has checked that each has exactly one row at `first_followup_time`, so a
   # miss here means a resample was built from other data.
   missing_ids <- setdiff(all_ids, at_start_ids)
   duplicated_ids <- unique(at_start_ids[duplicated(at_start_ids)])
   if (length(missing_ids) || length(duplicated_ids)) {
     mostr_abort(
-      "Internal error: each resampled patient needs exactly one row at ",
+      "Internal error: each resampled participant needs exactly one row at ",
       "`first_followup_time = ",
       as.character(first_followup_time),
       "`. ",
       if (length(missing_ids)) {
-        paste0("No row: ", markov_format_patient_ids(missing_ids), ". ")
+        paste0("No row: ", markov_format_participant_ids(missing_ids), ". ")
       },
       if (length(duplicated_ids)) {
         paste0(
           "Several rows: ",
-          markov_format_patient_ids(duplicated_ids),
+          markov_format_participant_ids(duplicated_ids),
           "."
         )
       }
     )
   }
   rows <- which(at_start)
-  # The old sort kept the data order when every patient had one row.
+  # The old sort kept the data order when every participant had one row.
   if (anyDuplicated(id)) {
     rows <- rows[order(as.integer(factor(id))[rows])]
   }

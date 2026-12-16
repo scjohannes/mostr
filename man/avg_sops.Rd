@@ -31,7 +31,7 @@ are the defaults).}
 supplied, every row supplies a separate starting state and set of
 covariates. The internal \code{rowid} column is regenerated. If \code{NULL}, uses
 data stored by \code{\link[=mostm]{mostm()}} and requires exactly one complete designated
-starting profile per fitted patient. Every column the model uses needs a
+starting profile per fitted participant. Every column the model uses needs a
 value in every row, except the time and \code{gap_var} columns, which are set
 at each visit, and columns that \code{variables} sets; other columns may have
 missing values.
@@ -41,7 +41,7 @@ used as a factor may also hold numbers or text, as long as they are
 among the fitted levels.}
 
 \item{variables}{Optional covariates to set before averaging: a named list
-of values, such as \code{list(tx = c(0, 1))} for probabilities if every patient
+of values, such as \code{list(tx = c(0, 1))} for probabilities if every participant
 received control or treatment, or bare names, such as \code{"tx"}. As in
 marginaleffects' \code{predictions()}, a bare name uses every observed value:
 factor levels in level order, character values in sorted order, \code{FALSE}
@@ -49,7 +49,7 @@ and \code{TRUE}, or \code{0} and \code{1} for a 0/1 numeric variable. Other nume
 variables use their five-number summary (minimum, lower quartile,
 median, upper quartile, maximum). Values are read from the data stored
 with the model, or from \code{newdata} for a model without stored data. The
-default, \code{NULL}, averages with each patient's observed covariates,
+default, \code{NULL}, averages with each participant's observed covariates,
 including their observed treatment. The model's time column and its
 \code{gap_var} column cannot be set: they are set at each visit from \code{times}.}
 
@@ -58,7 +58,7 @@ default) averages over all profiles. A character vector of column names
 averages within the groups those columns define after standardization.
 A \code{by} column must have no missing values among the averaged profiles,
 because a profile without a group would be left out of every average;
-drop or impute those patients first, in \code{newdata} or in the data given to
+drop or impute those participants first, in \code{newdata} or in the data given to
 \code{\link[=mostm]{mostm()}}. Without \code{variables}, groups use each profile's observed
 values, so \code{by = "tx"} averages separately among the untreated and the
 treated. \code{by} cannot name a variable that \code{variables} also sets: the
@@ -81,9 +81,9 @@ numeric values; factor-valued visit indices use fitted visit levels.}
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
-usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
+usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with
-\code{cluster(id)} each patient gets their own, and with \code{cluster(site)} each
+\code{cluster(id)} each participant gets their own, and with \code{cluster(site)} each
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
@@ -115,13 +115,13 @@ a data frame of class \code{markov_avg_sops} with columns:
 uncertainty summaries computed directly from marginalized SOP draws}
 }
 \description{
-Averages state occupancy probabilities over patients' starting states and
-covariates. With \code{variables = NULL}, uses each patient's observed covariates.
+Averages state occupancy probabilities over participants' starting states and
+covariates. With \code{variables = NULL}, uses each participant's observed covariates.
 Supply \code{variables} to set the specified covariates to common values before
 averaging, for example to estimate probabilities under each treatment.
 }
 \details{
-With \code{variables = NULL}, this function averages patients' SOPs using their
+With \code{variables = NULL}, this function averages participants' SOPs using their
 observed covariates, returning one estimate per time and state. Supply \code{by}
 to average separately within groups.
 
@@ -130,8 +130,8 @@ Supplying \code{variables} implements G-computation (standardization):
 \item \strong{Counterfactual Creation}: For each value in \code{variables}, creates a
 copy of \code{newdata} with that variable set to the specified value.
 \item \strong{Individual Prediction}: Calls \code{sops()} to compute individual-level
-SOPs for each patient under each counterfactual scenario.
-\item \strong{Marginalization}: Averages individual SOPs across patients within
+SOPs for each participant under each counterfactual scenario.
+\item \strong{Marginalization}: Averages individual SOPs across participants within
 each time-state-treatment combination, yielding population-average
 (marginal) probabilities.
 }
@@ -140,32 +140,28 @@ With \code{variables = list(tx = c(0, 1))}, the result represents the expected S
 if the entire population received treatment or control, averaged over the
 observed covariate distribution.
 When \code{newdata} is omitted, the average uses the starting profiles stored by
-\code{\link[=mostm]{mostm()}}: exactly the fitted patients with a complete designated starting
+\code{\link[=mostm]{mostm()}}: exactly the fitted participants with a complete designated starting
 profile and
 at least one usable likelihood transition. A missing response at the
-designated row alone does not exclude a patient who contributes a later
-transition. Patients with no usable fitted transition are excluded, and a
-fitted patient without a complete designated profile is an error.
+designated row alone does not exclude a participant who contributes a later
+transition. Participants with no usable fitted transition are excluded, and a
+fitted participant without a complete designated profile is an error.
 
 The average gives every profile the same weight. Case weights given to
 \code{\link[=mostm]{mostm()}} with \code{weights} are used only to fit the model, not in this
-average, so the result is not the same as repeating each patient according
+average, so the result is not the same as repeating each participant according
 to their weight.
 
-For \code{rmsb::blrm()} models, patient-level posterior arrays are chunked and
+For \code{rmsb::blrm()} models, participant-level posterior arrays are chunked and
 marginalized by draw before summarizing to reduce memory use.
 State-wise medians and interval bounds are not constrained to sum to one
 across states; use \code{posterior_summary = "mean"} when the displayed estimates
 themselves need to preserve total probability. Draw-level probabilities
 stored with \code{return_draws = TRUE} remain normalized within each draw.
 
-For supported frequentist models, \code{inferences(method = "delta")} adds
-analytical confidence intervals. Its default \code{vcov = "unconditional"}
-accounts for coefficient estimation and sampling the patients used in the
-average. Use \code{vcov = "conditional"} to treat those patients' starting states
-and covariates as given and account only for coefficient estimation.
-User-supplied \code{newdata}, and models fitted with case weights, require the
-conditional choice. See \code{\link[=inferences]{inferences()}} for model restrictions.
+For frequentist models, pass the result to \code{\link[=inferences]{inferences()}} for confidence
+intervals (\code{method = "mvn"}, \code{"bootstrap"}, or \code{"fwb"}). See \code{\link[=inferences]{inferences()}}
+for details.
 }
 \section{Choosing visits}{
 
@@ -188,7 +184,7 @@ first requested time itself, the time since time 0. With
 spaced unevenly. When \code{newdata} starts at a later visit, the first gap is
 still the first requested time, not the time since that visit.
 
-When \code{newdata} is omitted, each patient starts from their state before the
+When \code{newdata} is omitted, each participant starts from their state before the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}), so
 \code{times} must begin at that visit. Each row of a supplied \code{newdata} starts
 from its previous state at the first requested visit, which may be a later
@@ -204,7 +200,7 @@ visits may be spaced unevenly.
 
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -214,17 +210,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -233,12 +229,12 @@ fit <- mostm(
   absorb = "8"
 )
 
-# Probability of each state on day 14, averaged over the fitted patients'
+# Probability of each state on day 14, averaged over the fitted participants'
 # own starting states and treatments
 observed <- avg_sops(fit, times = 1:14)
 observed[observed$time == 14, ]
 
-# All patients under control, then all under treatment. Intervals come
+# All participants under control, then all under treatment. Intervals come
 # from 20 draws of the coefficients; use 1000 or more in an analysis.
 sops_by_arm <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14)
 sops_by_arm <- inferences(
@@ -250,7 +246,7 @@ sops_by_arm <- inferences(
 sops_by_arm[sops_by_arm$time == 14, ]
 
 \donttest{
-# A bootstrap that resamples the patients and refits the model to each of
+# A bootstrap that resamples the participants and refits the model to each of
 # 10 resamples
 sops_boot <- inferences(
   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
@@ -263,7 +259,7 @@ sops_boot[sops_boot$time == 14 & sops_boot$state == "1", ]
 
 }
 \seealso{
-\code{\link[=sops]{sops()}} for individual-level SOPs, \code{\link[=inferences]{inferences()}} for analytical,
-simulation, or bootstrap
-uncertainty and \code{\link[=avg_comparisons]{avg_comparisons()}} for specialized estimands.
+\code{\link[=sops]{sops()}} for individual-level SOPs, \code{\link[=inferences]{inferences()}} for simulation
+or bootstrap uncertainty and \code{\link[=avg_comparisons]{avg_comparisons()}} for specialized
+estimands.
 }

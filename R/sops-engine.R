@@ -9,7 +9,7 @@
 #'
 #' @param model A model fitted by `mostm()`.
 #' @param newdata A data frame containing the baseline covariates for the prediction.
-#'   Rows represent unique patients. Columns must contain baseline covariates and
+#'   Rows represent unique participants. Columns must contain baseline covariates and
 #'   initial values for time-varying variables.
 #' @param times Visit-scale time points to iterate over. For numeric time
 #'   variables this is a numeric vector. For factor-valued visit indices,
@@ -22,7 +22,7 @@
 #'   `p2_var`, the column with the state two visits back (`NULL` uses
 #'   first-order recursion, otherwise second-order recursion with histories
 #'   `(p2_var, p_var)`); `gap_var`, the column with the time since the previous
-#'   visit; and `id_var`, the patient ID column.
+#'   visit; and `id_var`, the participant ID column.
 #' @param include_re Logical. For `rmsb::blrm()` fits with `cluster()`, include
 #'   fitted random-effect draws in posterior predictions. This does not
 #'   integrate over the random-effects distribution; it uses the fitted effect
@@ -35,7 +35,7 @@
 #'
 #' @details
 #'
-#' Let \eqn{i = 1,\ldots,n} index patients and \eqn{t = 1,\ldots,d} index
+#' Let \eqn{i = 1,\ldots,n} index participants and \eqn{t = 1,\ldots,d} index
 #' follow-up visits. The outcome \eqn{Y_{it}} takes one of \eqn{K} states,
 #' numbered \eqn{1,\ldots,K}, and \eqn{\mathcal{A}} is the set of absorbing
 #' states. The covariate row \eqn{\mathbf{x}_{it}} contains treatment, time,
@@ -55,10 +55,10 @@
 #' and zero otherwise. The last term retains probability already in an
 #' absorbing state, exactly once.
 #'
-#' Predictions are batched over all patients and non-absorbing previous states.
+#' Predictions are batched over all participants and non-absorbing previous states.
 #' With \eqn{K} total states, the first-order expansion has
 #' \eqn{n(K - |\mathcal{A}|)} rows. Each previous state contributes a block
-#' of \eqn{n} rows, one per patient.
+#' of \eqn{n} rows, one per participant.
 #'
 #' With `p2_var`, the recursion instead tracks the joint probability
 #' \eqn{J_{it}(k,l)} of the previous and current states, conditional on the
@@ -69,8 +69,8 @@
 #' @return
 #' An array of state probabilities.
 #' \itemize{
-#'   \item **Frequentist fit:** An array of dimension \code{[n_patients x n_times x n_states]}.
-#'   \item **Bayesian fit:** An array of dimension \code{[n_draws x n_patients x n_times x n_states]}.
+#'   \item **Frequentist fit:** An array of dimension \code{[n_participants x n_times x n_states]}.
+#'   \item **Bayesian fit:** An array of dimension \code{[n_draws x n_participants x n_times x n_states]}.
 #' }
 #'
 #' @noRd
@@ -183,7 +183,7 @@ soprob_markov_r_engine <- function(
   nd <- if (ftype == "rmsb" && length(fit$draws)) length(draw_indices) else 0
 
   # Initialize Output Array
-  # Structure: [Patients, Time, States]
+  # Structure: [Participants, Time, States]
   if (nd == 0) {
     P <- array(
       0,
@@ -240,8 +240,8 @@ soprob_markov_r_engine <- function(
   }
 
   # --- 3. Prepare Expansion Data for Transitions ---
-  # We create a long dataframe where every patient is repeated for every possible PREVIOUS state.
-  # Order: Patient 1 (State A), Patient 2 (State A)... Patient 1 (State B)...
+  # We create a long dataframe where every participant is repeated for every possible PREVIOUS state.
+  # Order: Participant 1 (State A), Participant 2 (State A)... Participant 1 (State B)...
   # This ordering is crucial for the vectorized update logic later.
 
   edata_base <- data[rep(1:n_pat, times = n_yna), , drop = FALSE]
@@ -256,7 +256,7 @@ soprob_markov_r_engine <- function(
     p_var = p_var
   )
 
-  # --- 4. Iterate Through Time (Vectorized over Patients) ---
+  # --- 4. Iterate Through Time (Vectorized over Participants) ---
   for (it in 2:n_times) {
     edata_base <- assign_sop_visit(
       edata_base,
@@ -290,7 +290,7 @@ soprob_markov_r_engine <- function(
       for (i in seq_along(yna)) {
         prev_state_name <- yna[i]
 
-        # Extract prob of being in this previous state for all patients
+        # Extract prob of being in this previous state for all participants
         # Vector of length n_pat
         prob_prev <- P[, it - 1, prev_state_name]
 
@@ -314,7 +314,7 @@ soprob_markov_r_engine <- function(
 
       P[, it, ] <- p_current
     } else {
-      # trans_probs is [draw x (patient * previous state) x state].
+      # trans_probs is [draw x (participant * previous state) x state].
       previous <- P[,, it - 1, , drop = FALSE]
       previous <- array(previous, dim = c(nd, n_pat, n_states))
       p_current <- markov_update_draws_native(
@@ -394,7 +394,7 @@ soprob_markov_second_order_run <- function(
   absorb_idx <- state_partition$absorb_idx
   non_absorb_idx <- state_partition$non_absorb_idx
   # SOP calls refuse starting rows in an absorbing state before predicting
-  # (`stop_absorbing_start()`), so every patient's first visit is predicted
+  # (`stop_absorbing_start()`), so every participant's first visit is predicted
   # from a non-absorbing history.
   prev_idx <- match_state_indices(data[[p_var]], ylevel_names, p_var)
 

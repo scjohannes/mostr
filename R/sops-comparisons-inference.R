@@ -214,7 +214,7 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
   )
 }
 
-# `method` is "bootstrap", which resamples patients, or "fwb", which reweights
+# `method` is "bootstrap", which resamples participants, or "fwb", which reweights
 # them.
 inferences_avg_comparisons_time_benefit_bootstrap <- function(
   object,
@@ -238,7 +238,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
     setup$settings$id_var,
     setup$settings$time_var
   )
-  # Without `newdata`, each draw starts every patient at this visit, as the
+  # Without `newdata`, each draw starts every participant at this visit, as the
   # point estimate does.
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
@@ -275,7 +275,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       baseline_data <- setup$baseline_data
       baseline_weights <- NULL
     } else if (method == "bootstrap") {
-      # Each patient starts at `first_followup_time`, as in the point
+      # Each participant starts at `first_followup_time`, as in the point
       # estimate.
       baseline_data <- markov_bootstrap_starting_rows(
         boot_result$data,

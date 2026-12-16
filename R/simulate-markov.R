@@ -1,9 +1,9 @@
-#' Simulate ordinal patient trajectories from a Markov model
+#' Simulate ordinal participant trajectories from a Markov model
 #'
 #' @description
-#' Generates daily ordinal states for each patient from a first-order Markov
+#' Generates daily ordinal states for each participant from a first-order Markov
 #' model: the state on day `t` depends on the state on day `t - 1`, the
-#' patient's covariates, and the day, through a proportional-odds or partial
+#' participant's covariates, and the day, through a proportional-odds or partial
 #' proportional-odds model. Choose a ready-made model of a published trial with
 #' `preset`, or describe your own model with `preset = NULL`.
 #'
@@ -18,21 +18,21 @@
 #'   Frank Harrell's model of the VIOLET trial of vitamin D3 in critically ill
 #'   adults (see [violet_preset]).
 #'
-#' With a preset, `n_patients` sets the sample size and `treatment_effect` the
+#' With a preset, `n_participants` sets the sample size and `treatment_effect` the
 #' treatment effect. Any model argument you supply, such as `intercepts` or
 #' `baseline_data`, replaces that part of the preset and keeps the rest.
 #'
 #' @param preset The model to simulate from: `"actt1"`, `"actt2"`, or
 #'   `"violet"`, or `NULL` to supply your own model through `baseline_data`,
 #'   `intercepts`, and `lp_function`. There is no default.
-#' @param n_patients Number of patients to sample from the preset's population.
+#' @param n_participants Number of participants to sample from the preset's population.
 #'   Must be a positive integer (default: 1000). Cannot be combined with
 #'   `baseline_data`.
-#' @param treatment_prob Probability that a sampled patient is assigned to
-#'   treatment (`tx = 1`); the other patients are controls (`tx = 0`). Must be
+#' @param treatment_prob Probability that a sampled participant is assigned to
+#'   treatment (`tx = 1`); the other participants are controls (`tx = 0`). Must be
 #'   between 0 and 1 (default: 0.5). Cannot be combined with `baseline_data`.
 #' @param treatment_effect Log odds ratio of being in a worse state on day 1
-#'   for treated (`tx = 1`) versus control (`tx = 0`) patients. Values below 0
+#'   for treated (`tx = 1`) versus control (`tx = 0`) participants. Values below 0
 #'   mean that treatment helps. `NULL` (the default) uses the preset's value:
 #'   -0.0730 for `"actt1"` and `"actt2"`, and `log(0.75)` for `"violet"`. With
 #'   `preset = NULL` it means 0, no effect.
@@ -46,15 +46,15 @@
 #'   `yprev` in `baseline_data`), and is passed to `lp_function` as `t`. As in
 #'   [sops()], leaving out days does not skip time: `times = c(1, 7, 14)`
 #'   simulates three transitions, not two weeks.
-#' @param baseline_data A data frame with one row per patient, replacing the
-#'   patients that a preset would sample. It must contain `id`, `yprev` (the
+#' @param baseline_data A data frame with one row per participant, replacing the
+#'   participants that a preset would sample. It must contain `id`, `yprev` (the
 #'   state on the day before the first simulated day), and every covariate
 #'   that the model uses: `tx` for `"actt1"` and `"actt2"`, and `age`, `sofa`,
 #'   and `tx` for `"violet"`. `yprev` holds state numbers from 1 to `K`, the
 #'   number of states. It may be numeric, character, or a factor; a factor is
 #'   read by its labels, not its level positions, so a factor with levels 4
-#'   to 7 starts patients in states 4 to 7. Missing, fractional, and
-#'   out-of-range starting states are refused. Patients may start in an
+#'   to 7 starts participants in states 4 to 7. Missing, fractional, and
+#'   out-of-range starting states are refused. Participants may start in an
 #'   absorbing state; they then stay there. `baseline_data` must not contain
 #'   a `time` or a `y` column, because `sim_markov()` creates these itself.
 #'   Required when `preset = NULL`.
@@ -74,7 +74,7 @@
 #'     `treatment_effect_decay`
 #'   - `extra_params`: the value of `extra_params`
 #'
-#'   Each argument holds one patient's value. The function must return either
+#'   Each argument holds one participant's value. The function must return either
 #'   one number, added to every threshold (a proportional-odds model), or a
 #'   numeric vector with `length(intercepts)` elements, added to the
 #'   corresponding thresholds (a partial proportional-odds model). Larger
@@ -82,7 +82,7 @@
 #' @param extra_params Optional object, usually a named numeric vector of
 #'   coefficients, passed unchanged to `lp_function`. `NULL` uses the preset's
 #'   coefficients.
-#' @param absorb Integer vector of states that patients cannot leave
+#' @param absorb Integer vector of states that participants cannot leave
 #'   once they enter them. `NULL` (the default) means the worst state,
 #'   `length(intercepts) + 1`, which is death in every preset. Use `integer()`
 #'   when no state is absorbing.
@@ -94,12 +94,12 @@
 #'   preset's covariates, or, with `preset = NULL`, every column except `id`
 #'   and `yprev`.
 #' @param seed Integer. Random seed for reproducibility (default: `NULL`, no
-#'   seed set). The seed is set once, before patients and treatment are
+#'   seed set). The seed is set once, before participants and treatment are
 #'   sampled, and the trajectories continue from the same random-number
 #'   stream.
 #'
-#' @return A data frame with one row per patient and day and columns:
-#'   - `id`: patient identifier
+#' @return A data frame with one row per participant and day and columns:
+#'   - `id`: participant identifier
 #'   - `time`: day, the values of `times`
 #'   - `y`: state on this day
 #'   - `yprev`: state on the previous day
@@ -107,12 +107,12 @@
 #'
 #' @details
 #' On each day the function:
-#' 1. calculates the linear predictor for each patient not in an absorbing
+#' 1. calculates the linear predictor for each participant not in an absorbing
 #'    state,
 #' 2. adds it to the thresholds to get the probability of each state or worse,
 #' 3. converts these to the probability of each state,
-#' 4. samples the next state for each patient, and
-#' 5. keeps patients in absorbing states where they are.
+#' 4. samples the next state for each participant, and
+#' 5. keeps participants in absorbing states where they are.
 #'
 #' States must be consecutive integers from 1 (best) to `K` (worst). If
 #' `lp_function` returns threshold-specific linear predictors, the probability
@@ -124,27 +124,27 @@
 #' change one of them, start from the preset's help page, which lists them.
 #'
 #' @examples
-#' # 50 patients from the ACTT-2 model
-#' actt2 <- sim_markov("actt2", n_patients = 50, seed = 123)
+#' # 50 participants from the ACTT-2 model
+#' actt2 <- sim_markov("actt2", n_participants = 50, seed = 123)
 #' head(actt2)
 #'
 #' # A treatment effect that fades to 1% of its day-1 size by day 15
 #' decaying <- sim_markov(
 #'   "actt2",
-#'   n_patients = 50,
+#'   n_participants = 50,
 #'   treatment_effect = log(0.8),
 #'   treatment_effect_decay = -log(0.01) / 14,
 #'   seed = 123
 #' )
 #'
-#' # Your own patients with the ACTT-1 model
-#' patients <- data.frame(id = 1:4, yprev = c(5, 5, 7, 7), tx = c(0, 1, 0, 1))
-#' sim_markov("actt1", baseline_data = patients, times = 1:7, seed = 1)
+#' # Your own participants with the ACTT-1 model
+#' participants <- data.frame(id = 1:4, yprev = c(5, 5, 7, 7), tx = c(0, 1, 0, 1))
+#' sim_markov("actt1", baseline_data = participants, times = 1:7, seed = 1)
 #'
 #' # Your own model with three states: 1 = home, 2 = in hospital, 3 = dead
 #' baseline <- data.frame(id = 1:20, yprev = 2, tx = rep(0:1, 10))
 #' hospital_lp <- function(yprev, t, tx, treatment_effect, extra_params) {
-#'   # Hospitalized patients are more likely to stay in hospital or die
+#'   # Hospitalized participants are more likely to stay in hospital or die
 #'   5 * (yprev == "2") - 0.1 * t + treatment_effect * tx
 #' }
 #' trajectories <- sim_markov(
@@ -181,7 +181,7 @@
 #' @export
 sim_markov <- function(
   preset,
-  n_patients = 1000,
+  n_participants = 1000,
   treatment_prob = 0.5,
   treatment_effect = NULL,
   treatment_effect_decay = 0,
@@ -203,19 +203,19 @@ sim_markov <- function(
   }
   model <- markov_preset(preset)
 
-  sampling_supplied <- !missing(n_patients) || !missing(treatment_prob)
+  sampling_supplied <- !missing(n_participants) || !missing(treatment_prob)
   if (!is.null(baseline_data) && sampling_supplied) {
     mostr_abort(
-      "Supply either `baseline_data` or `n_patients` and `treatment_prob`, ",
-      "not both: `baseline_data` already fixes the patients and their ",
+      "Supply either `baseline_data` or `n_participants` and `treatment_prob`, ",
+      "not both: `baseline_data` already fixes the participants and their ",
       "treatment."
     )
   }
   if (is.null(model)) {
     if (sampling_supplied) {
       mostr_abort(
-        "`n_patients` and `treatment_prob` sample patients from a preset. ",
-        "With `preset = NULL`, supply the patients in `baseline_data`."
+        "`n_participants` and `treatment_prob` sample participants from a preset. ",
+        "With `preset = NULL`, supply the participants in `baseline_data`."
       )
     }
     missing_model <- c("baseline_data", "intercepts", "lp_function")[
@@ -229,7 +229,7 @@ sim_markov <- function(
       )
     }
   } else if (is.null(baseline_data)) {
-    validate_markov_wrapper_inputs(n_patients, treatment_prob)
+    validate_markov_wrapper_inputs(n_participants, treatment_prob)
   }
 
   treatment_effect <- treatment_effect %||% model$treatment_effect %||% 0
@@ -241,8 +241,8 @@ sim_markov <- function(
   }
 
   if (is.null(baseline_data)) {
-    baseline_data <- model$sample_patients(
-      as.integer(n_patients),
+    baseline_data <- model$sample_participants(
+      as.integer(n_participants),
       treatment_prob
     )
   }
@@ -290,11 +290,11 @@ sim_markov <- function(
 #'    oxygenation (ECMO)
 #' 8. dead
 #'
-#' The output has 28 rows per patient by default, and dead patients stay in
+#' The output has 28 rows per participant by default, and dead participants stay in
 #' state 8.
 #'
 #' @details
-#' **Patients.** Each patient's state on the day before follow-up (`yprev`) is
+#' **Participants.** Each participant's state on the day before follow-up (`yprev`) is
 #' drawn from states 4 to 7 with probabilities 0.1374637, 0.5459826,
 #' 0.2090997, and 0.1074540. Treatment is assigned independently with
 #' probability `treatment_prob`: `tx = 1` stands for Baricitinib plus
@@ -321,7 +321,7 @@ sim_markov <- function(
 #' |---|---|---|---|---|---|---|---|
 #' | \eqn{\gamma_j} | 0 | 0 | 6.2218 | 7.1412 | 9.9809 | 14.1645 | 19.3517 |
 #'
-#' The large previous-state effects mean that patients usually stay in, or
+#' The large previous-state effects mean that participants usually stay in, or
 #' move close to, their previous state. The day enters through a restricted
 #' cubic spline, \eqn{f(t) = -0.3084\,t + 2.5186\,t' - 5.0276\,t'' +
 #' 3.1714\,t''' - 1.0672\,t''''}{f(t) = -0.3084 t + 2.5186 t' - 5.0276 t'' +
@@ -351,14 +351,14 @@ sim_markov <- function(
 #' Medicine*, 384(9), 795-807. \doi{10.1056/NEJMoa2031994}
 #'
 #' @examples
-#' actt2 <- sim_markov("actt2", n_patients = 20, seed = 123)
+#' actt2 <- sim_markov("actt2", n_participants = 20, seed = 123)
 #' head(actt2)
 #'
 #' # The same model with a higher threshold for death
 #' alpha <- c(-0.6465, -4.9314, -5.2230, -7.4169, -11.5321, -15.2262, -21.5)
 #' sicker <- sim_markov(
 #'   "actt2",
-#'   n_patients = 20,
+#'   n_participants = 20,
 #'   intercepts = rev(alpha),
 #'   seed = 123
 #' )
@@ -380,29 +380,29 @@ NULL
 #' (Beigel et al., 2020). It uses the ACTT-2 transition model described in
 #' [actt2_preset], with the same eight states, and changes two things:
 #'
-#' - the patients' starting states follow the distribution reported for
-#'   ACTT-1, which had more patients on ventilation than ACTT-2; and
-#' - the threshold for death is raised so that 18% of control patients have
+#' - the participants' starting states follow the distribution reported for
+#'   ACTT-1, which had more participants on ventilation than ACTT-2; and
+#' - the threshold for death is raised so that 18% of control participants have
 #'   died by day 28.
 #'
-#' The output has 28 rows per patient by default, and dead patients stay in
+#' The output has 28 rows per participant by default, and dead participants stay in
 #' state 8.
 #'
 #' @details
-#' **Patients.** Each patient's state on the day before follow-up (`yprev`) is
+#' **Participants.** Each participant's state on the day before follow-up (`yprev`) is
 #' drawn from states 4 to 7 in proportion to the 138, 435, 193, and 285
-#' ACTT-1 patients reported in these states at enrollment (13.1%, 41.4%,
-#' 18.4%, and 27.1% of the 1,051 patients with a reported state). In ACTT-2
+#' ACTT-1 participants reported in these states at enrollment (13.1%, 41.4%,
+#' 18.4%, and 27.1% of the 1,051 participants with a reported state). In ACTT-2
 #' these proportions were 13.7%, 54.6%, 20.9%, and 10.7%. Treatment is
 #' assigned independently with probability `treatment_prob`: `tx = 1` for
-#' treated and `tx = 0` for control patients.
+#' treated and `tx = 0` for control participants.
 #'
 #' **Death threshold.** With these starting states and the unchanged ACTT-2
-#' model, 11.1% of control patients would die by day 28. The threshold for
+#' model, 11.1% of control participants would die by day 28. The threshold for
 #' death, \eqn{\alpha_8}, is therefore raised from -22.0693 to -21.4071. On
-#' each day, this multiplies every patient's odds of dying by
+#' each day, this multiplies every participant's odds of dying by
 #' \eqn{\exp(0.6622) = 1.94} and leaves their probability of being in state 7
-#' or worse unchanged, so the additional deaths come from patients who would
+#' or worse unchanged, so the additional deaths come from participants who would
 #' otherwise have needed invasive ventilation (state 7). The value was found by calculating the
 #' control arm's state probabilities exactly, multiplying the 28 daily
 #' transition matrices, and solving for 18% in state 8 on day 28. All other
@@ -432,7 +432,7 @@ NULL
 #' 383(19), 1813-1826. \doi{10.1056/NEJMoa2007764}
 #'
 #' @examples
-#' actt1 <- sim_markov("actt1", n_patients = 20, seed = 123)
+#' actt1 <- sim_markov("actt1", n_participants = 20, seed = 123)
 #' head(actt1)
 #'
 #' @seealso [sim_markov()] to simulate, and [actt2_preset] for the transition
@@ -450,8 +450,8 @@ NULL
 #' vitamin D3 versus placebo in critically ill adults with vitamin D deficiency.
 #' The transition model is the partial proportional-odds Markov model that
 #' Frank Harrell fitted to the VIOLET data to simulate his large `simlongord`
-#' trial (Harrell, 2022), and patients are drawn from the same 1,351 VIOLET
-#' patients. Its daily state proportions agree with `simlongord` within
+#' trial (Harrell, 2022), and participants are drawn from the same 1,351 VIOLET
+#' participants. Its daily state proportions agree with `simlongord` within
 #' simulation error. The states are:
 #'
 #' 1. at home
@@ -460,22 +460,22 @@ NULL
 #' 4. dead
 #'
 #' The output has columns `id`, `time`, `y`, `yprev`, `age`, `sofa`, and `tx`,
-#' 28 rows per patient by default, and dead patients stay in state 4.
+#' 28 rows per participant by default, and dead participants stay in state 4.
 #'
 #' @details
-#' **Patients.** Each simulated patient's starting state (`yprev`), age, and
+#' **Participants.** Each simulated participant's starting state (`yprev`), age, and
 #' SOFA (Sequential Organ Failure Assessment) score are drawn jointly, with
 #' replacement, from the combinations of these three characteristics among
-#' the 1,351 VIOLET patients. Drawing them together keeps their correlation:
-#' for example, patients who start on a ventilator tend to have higher SOFA
+#' the 1,351 VIOLET participants. Drawing them together keeps their correlation:
+#' for example, participants who start on a ventilator tend to have higher SOFA
 #' scores. The VIOLET data are not public. The combinations, and how many
-#' patients had each, are recovered from `simlongord`, whose starting states,
-#' ages and SOFA scores Harrell resampled from the VIOLET patients; they
-#' reproduce every summary he published for these patients. About 65% of
-#' patients start in hospital (state 2) and 35% on a ventilator or with ARDS
+#' participants had each, are recovered from `simlongord`, whose starting states,
+#' ages and SOFA scores Harrell resampled from the VIOLET participants; they
+#' reproduce every summary he published for these participants. About 65% of
+#' participants start in hospital (state 2) and 35% on a ventilator or with ARDS
 #' (state 3). Treatment (`tx = 1`) is
 #' assigned independently of these characteristics with probability
-#' `treatment_prob`; control patients have `tx = 0`. A `baseline_data` that
+#' `treatment_prob`; control participants have `tx = 0`. A `baseline_data` that
 #' you supply must contain the columns `id`, `yprev`, `age`, `sofa`, and `tx`.
 #'
 #' **Transition model.** Write \eqn{Y_t} for the state on day \eqn{t} and
@@ -504,11 +504,11 @@ NULL
 #' | 2 | hospital or worse | 10.034 | -1.315 | 1.384 |
 #'
 #' Time enters as a straight line whose slope changes after day 2, because
-#' very few patients went home on day 1. The previous state shifts all three
+#' very few participants went home on day 1. The previous state shifts all three
 #' cutoffs equally: \eqn{\gamma_k} is -15.797 after a day at home (\eqn{k = 1}),
 #' -6.364 after a day in hospital (\eqn{k = 2}), and 0 after a day on a
 #' ventilator or with ARDS (\eqn{k = 3}). The large negative values mean that
-#' patients usually stay in, or improve from, their previous state.
+#' participants usually stay in, or improve from, their previous state.
 #'
 #' **Treatment effect.** The default `treatment_effect` of `log(0.75)` is the
 #' odds ratio of 0.75 that Harrell built into `simlongord`, the same for every
@@ -522,21 +522,21 @@ NULL
 #' his printed value with the opposite sign; the transition probabilities are
 #' the same. The one exception is age. Harrell printed 0.011 (with his sign,
 #' -0.011), but `simlongord` was evidently simulated with a value close to
-#' 0.0105: refitting his model to all 250,000 simulated patients gives 0.0105
+#' 0.0105: refitting his model to all 250,000 simulated participants gives 0.0105
 #' (standard error 0.00015), while every other coefficient agrees with its
 #' printed value. A difference of 0.0005 per year of age moves a typical
-#' patient's log odds by about 0.03 every day, so with 0.011 about 1 percentage
-#' point fewer patients are at home by day 28 than in `simlongord`. With 0.0105
+#' participant's log odds by about 0.03 every day, so with 0.011 about 1 percentage
+#' point fewer participants are at home by day 28 than in `simlongord`. With 0.0105
 #' the daily state proportions agree with `simlongord` within simulation
 #' error.
 #'
 #' He fitted the model to days 1 to 27, because ventilator use on day 28
 #' looked anomalous, and simulated 28 days, which is the default here. Later
 #' days extend the fitted time trends. Harrell assigned treatment once to each
-#' of the 1,351 VIOLET patients before resampling them, so in `simlongord` the
+#' of the 1,351 VIOLET participants before resampling them, so in `simlongord` the
 #' arms differ slightly in their starting states and covariates (for example,
 #' 33.9% versus 36.0% start on a ventilator). This preset assigns treatment
-#' independently to every simulated patient, so the arms differ only by chance.
+#' independently to every simulated participant, so the arms differ only by chance.
 #'
 #' @references
 #' National Heart, Lung, and Blood Institute PETAL Clinical Trials Network
@@ -548,13 +548,13 @@ NULL
 #' <https://hbiostat.org/data/repo/simlongord>
 #'
 #' @examples
-#' violet <- sim_markov("violet", n_patients = 20, seed = 123)
+#' violet <- sim_markov("violet", n_participants = 20, seed = 123)
 #' head(violet)
 #'
 #' # A trial in which treatment has no effect
 #' null_trial <- sim_markov(
 #'   "violet",
-#'   n_patients = 20,
+#'   n_participants = 20,
 #'   treatment_effect = 0,
 #'   seed = 123
 #' )
@@ -626,7 +626,7 @@ simulate_markov_trajectories <- function(
   }
 
   # Initialize state matrix
-  # Rows = patients, Columns = time points (the baseline, then each of `times`)
+  # Rows = participants, Columns = time points (the baseline, then each of `times`)
   state_matrix <- matrix(
     start_states,
     nrow = N,
@@ -640,10 +640,10 @@ simulate_markov_trajectories <- function(
     # Current states
     yprev <- state_matrix[, k]
 
-    # Identify patients not in absorbing states
+    # Identify participants not in absorbing states
     active_idx <- which(!yprev %in% absorb)
 
-    # If all patients are in absorbing states, fill remaining time and exit
+    # If all participants are in absorbing states, fill remaining time and exit
     if (length(active_idx) == 0) {
       for (i in (k + 1):ncol(state_matrix)) {
         state_matrix[, i] <- state_matrix[, k]
@@ -651,7 +651,7 @@ simulate_markov_trajectories <- function(
       break
     }
 
-    # Extract data for active patients
+    # Extract data for active participants
     yprev_active <- yprev[active_idx]
     X_active <- baseline_data[active_idx, , drop = FALSE]
 
@@ -662,7 +662,7 @@ simulate_markov_trajectories <- function(
       yprev = factor(yprev_active, levels = 1:n_states)
     )
 
-    # MoreArgs for scalar values that don't vary across patients
+    # MoreArgs for scalar values that don't vary across participants
     more_args <- list(
       t = t,
       treatment_effect = treatment_effect *
@@ -682,7 +682,7 @@ simulate_markov_trajectories <- function(
 
     n_thresholds <- length(intercepts)
     if (isTRUE(attr(lp_function, "mostr_vectorized_lp"))) {
-      # Package models compute all active patients in one call.
+      # Package models compute all active participants in one call.
       lp_matrix <- normalize_vectorized_markov_lp(
         do.call(lp_function, c(lp_args, more_args)),
         n_active = length(active_idx),
@@ -752,16 +752,16 @@ simulate_markov_trajectories <- function(
     y_new_active <- n_states + 1L - sample_categorical_rows(prob_matrix)
 
     # Update state matrix
-    # First, carry forward previous state for all patients
+    # First, carry forward previous state for all participants
     state_matrix[, k + 1] <- state_matrix[, k]
-    # Then update only active patients with new states
+    # Then update only active participants with new states
     state_matrix[active_idx, k + 1] <- y_new_active
   }
 
-  # Construct the patient-major long result directly.
-  patient_rows <- rep(seq_len(N), each = length(times))
+  # Construct the participant-major long result directly.
+  participant_rows <- rep(seq_len(N), each = length(times))
   result <- data.frame(
-    id = baseline_data$id[patient_rows],
+    id = baseline_data$id[participant_rows],
     time = rep(times, times = N),
     y = as.vector(t(state_matrix[, -1L, drop = FALSE])),
     check.names = FALSE
@@ -769,7 +769,7 @@ simulate_markov_trajectories <- function(
   baseline_columns <- setdiff(names(baseline_data), "id")
   result <- cbind(
     result,
-    baseline_data[patient_rows, baseline_columns, drop = FALSE]
+    baseline_data[participant_rows, baseline_columns, drop = FALSE]
   )
   result$yprev <- as.vector(t(
     state_matrix[, -(length(times) + 1L), drop = FALSE]
@@ -783,7 +783,7 @@ simulate_markov_trajectories <- function(
 markov_preset_names <- c("actt1", "actt2", "violet")
 
 
-# The model behind each sim_markov() preset: how to sample patients, the
+# The model behind each sim_markov() preset: how to sample participants, the
 # thresholds in the order sim_markov() uses (worst state first), the linear
 # predictor and its coefficients, the covariates passed to it, and the
 # default treatment effect. NULL means the user supplies the model.
@@ -814,16 +814,16 @@ markov_preset <- function(preset) {
 
 actt_markov_preset <- function(parameters) {
   list(
-    sample_patients = function(n_patients, treatment_prob) {
+    sample_participants = function(n_participants, treatment_prob) {
       data.frame(
-        id = seq_len(n_patients),
+        id = seq_len(n_participants),
         yprev = sample(
           parameters$baseline_states,
-          size = n_patients,
+          size = n_participants,
           replace = TRUE,
           prob = parameters$baseline_probabilities
         ),
-        tx = stats::rbinom(n_patients, size = 1L, prob = treatment_prob)
+        tx = stats::rbinom(n_participants, size = 1L, prob = treatment_prob)
       )
     },
     intercepts = rev(parameters$orm_intercepts),
@@ -838,11 +838,11 @@ actt_markov_preset <- function(parameters) {
 violet_markov_preset <- function() {
   violet <- violet_markov_parameters()
   list(
-    sample_patients = function(n_patients, treatment_prob) {
-      patients <- violet$baseline[
+    sample_participants = function(n_participants, treatment_prob) {
+      participants <- violet$baseline[
         sample.int(
           nrow(violet$baseline),
-          size = n_patients,
+          size = n_participants,
           replace = TRUE,
           prob = violet$baseline$n
         ),
@@ -850,11 +850,11 @@ violet_markov_preset <- function() {
         drop = FALSE
       ]
       data.frame(
-        id = seq_len(n_patients),
-        yprev = patients$yprev,
-        age = patients$age,
-        sofa = patients$sofa,
-        tx = stats::rbinom(n_patients, size = 1L, prob = treatment_prob)
+        id = seq_len(n_participants),
+        yprev = participants$yprev,
+        age = participants$age,
+        sofa = participants$sofa,
+        tx = stats::rbinom(n_participants, size = 1L, prob = treatment_prob)
       )
     },
     intercepts = violet$intercepts,
@@ -938,11 +938,11 @@ violet_markov_parameters <- function() {
   # all of `simlongord` gives -0.01047 (SE 0.00015), while every other
   # coefficient agrees with its printed value. 0.0105 is the value within the
   # printed value's rounding interval nearest that fit; with 0.011, simulated
-  # patients reach home about 1 percentage point less often than in
+  # participants reach home about 1 percentage point less often than in
   # `simlongord` by day 28.
   list(
     # Internal data (R/sysdata.rda): the joint starting state, age and SOFA
-    # combinations of the 1,351 VIOLET patients with counts `n`, recovered
+    # combinations of the 1,351 VIOLET participants with counts `n`, recovered
     # from Harrell's `simlongord`. Sampling the three together keeps their
     # correlation; data-raw/violet_baseline.R derives the table and explains
     # how.
@@ -1014,16 +1014,16 @@ markov_rcs_basis <- function(day, knots) {
 }
 
 
-validate_markov_wrapper_inputs <- function(n_patients, treatment_prob) {
+validate_markov_wrapper_inputs <- function(n_participants, treatment_prob) {
   if (
-    length(n_patients) != 1L ||
-      !is.numeric(n_patients) ||
-      !is.finite(n_patients) ||
-      n_patients <= 0 ||
-      n_patients > .Machine$integer.max ||
-      n_patients != as.integer(n_patients)
+    length(n_participants) != 1L ||
+      !is.numeric(n_participants) ||
+      !is.finite(n_participants) ||
+      n_participants <= 0 ||
+      n_participants > .Machine$integer.max ||
+      n_participants != as.integer(n_participants)
   ) {
-    mostr_abort("n_patients must be a positive integer")
+    mostr_abort("n_participants must be a positive integer")
   }
 
   if (
@@ -1092,9 +1092,9 @@ normalize_markov_lp <- function(lp, n_thresholds, active_index, time) {
     mostr_abort(
       "lp_function must return either length 1 or length(intercepts) (",
       n_thresholds,
-      ") for each patient; got length ",
+      ") for each participant; got length ",
       length(lp),
-      " for active patient index ",
+      " for active participant index ",
       active_index,
       " at time ",
       time
@@ -1113,8 +1113,8 @@ normalize_markov_lp <- function(lp, n_thresholds, active_index, time) {
 }
 
 
-# Linear predictors from a package model that handles all active patients in
-# one call: one value per patient, or one row per patient and one column per
+# Linear predictors from a package model that handles all active participants in
+# one call: one value per participant, or one row per participant and one column per
 # threshold.
 normalize_vectorized_markov_lp <- function(lp, n_active, n_thresholds) {
   if (is.null(dim(lp)) && length(lp) == n_active) {
@@ -1125,8 +1125,8 @@ normalize_vectorized_markov_lp <- function(lp, n_active, n_thresholds) {
       !identical(as.integer(dim(lp)), as.integer(c(n_active, n_thresholds)))
   ) {
     mostr_abort(
-      "A vectorized lp_function must return one value per patient or a ",
-      "matrix with one row per patient and one column per threshold"
+      "A vectorized lp_function must return one value per participant or a ",
+      "matrix with one row per participant and one column per threshold"
     )
   }
   if (any(!is.finite(lp))) {
@@ -1140,7 +1140,7 @@ normalize_vectorized_markov_lp <- function(lp, n_active, n_thresholds) {
 # refuses anything else.
 read_markov_start_states <- function(yprev, n_states) {
   # A factor is read by its labels: `as.numeric()` on a factor gives its level
-  # codes, so `factor(4:7)` would start patients in states 1 to 4 (#41). Other
+  # codes, so `factor(4:7)` would start participants in states 1 to 4 (#41). Other
   # types go straight to `as.numeric()`, so numeric starting states are used
   # exactly as given.
   states <- if (is.factor(yprev)) as.character(yprev) else yprev

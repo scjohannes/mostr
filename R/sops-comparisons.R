@@ -44,10 +44,10 @@
 #'   those columns define, using each profile's values as observed. A `by`
 #'   column must have no missing values among the averaged profiles, because
 #'   a profile without a group would be left out of every average; drop or
-#'   impute those patients first, in `newdata` or in the data given to
+#'   impute those participants first, in `newdata` or in the data given to
 #'   [mostm()]. Naming the
 #'   compared variable itself, for example `by = "tx"` with
-#'   `variables = list(tx = c(0, 1))`, groups the patients by the treatment
+#'   `variables = list(tx = c(0, 1))`, groups the participants by the treatment
 #'   they actually received: the result has a `tx` column holding that
 #'   observed value, and gives the average effect of treatment among the
 #'   untreated (`tx = 0`) and among the treated (`tx = 1`). Each group's
@@ -55,9 +55,11 @@
 #'   profiles. For `comparison = "ratio"`, a group's result is the ratio of
 #'   the group's averaged summaries. Intervals from [inferences()] with
 #'   `method = "mvn"`, `"bootstrap"`, or `"fwb"` follow
-#'   the same groups. `FALSE` or `NULL` does not average and returns the
-#'   [comparisons()] result, one comparison per profile, where the ordinary
-#'   bootstrap is not available.
+#'   the same groups; analytical intervals (`method = "delta"`) are not
+#'   available with `by`. `FALSE` or `NULL` does not average and returns the
+#'   [comparisons()] result, one comparison per profile, where analytical
+#'   intervals use conditional variance only and the ordinary bootstrap is not
+#'   available.
 #' @param times Required. The consecutive visits to include, in increasing
 #'   order, for example `times = 1:30`. Each value is one transition, so
 #'   leaving out visits does not skip time; see the section "Choosing visits"
@@ -65,7 +67,7 @@
 #' @param time_map Optional named numeric vector or data frame mapping visit
 #'   labels to real elapsed times. Used by `"time_in_state"` and
 #'   `"time_benefit"`.
-#' @param baseline_time Real time at which patients are in their starting state,
+#' @param baseline_time Real time at which participants are in their starting state,
 #'   used with `time_map`. The default `0` means that real-time totals start
 #'   from the starting state at time 0. Set to `NULL` to start at the first
 #'   mapped visit instead. See [interpolate_sops()].
@@ -81,7 +83,7 @@
 #'   the estimated random effects in posterior predictions. Only `blrm` fits
 #'   have random effects, so `TRUE` gives an error for other fits. Each
 #'   profile gets the estimated random effect of its value of the variable
-#'   inside `cluster()` of the model formula, usually the patient ID, so
+#'   inside `cluster()` of the model formula, usually the participant ID, so
 #'   `newdata` must contain that column, with values that were in the fitted
 #'   data.
 #' @param n_draws Integer number of posterior draws to sample for `blrm`, or
@@ -102,18 +104,22 @@
 #' @details
 #' `estimand = "sop"` and `estimand = "time_in_state"` are computed from marginal
 #' SOPs. `estimand = "time_benefit"` is computed before marginalization from
-#' paired patient/profile-level counterfactual state distributions, because it
+#' paired participant/profile-level counterfactual state distributions, because it
 #' is nonlinear in the two state distributions.
 #'
 #' The average gives every profile the same weight. Case weights given to
 #' [mostm()] with `weights` are used only to fit the model, not in this
-#' average, so the result is not the same as repeating each patient according
+#' average, so the result is not the same as repeating each participant according
 #' to their weight.
 #'
 #' Frequentist uncertainty follows the existing package workflow:
-#' `avg_comparisons(...) |> inferences(...)`. Bayesian `blrm` models use their
-#' posterior SOP draws directly and therefore return uncertainty from
-#' `avg_comparisons()`.
+#' `avg_comparisons(...) |> inferences(...)`. For first-order full
+#' proportional-odds frequentist models, `inferences(method = "delta")` also
+#' provides analytical intervals for differences in SOPs or time in state (with
+#' `vcov = "unconditional"` by default for averages, or `vcov = "conditional"`
+#' when `newdata` is supplied or models use case weights). Bayesian `blrm`
+#' models use their posterior SOP draws directly and therefore return
+#' uncertainty from `avg_comparisons()`.
 #'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
@@ -122,9 +128,9 @@
 #'   averaging, [avg_sops()], [sops()], [inferences()]
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,

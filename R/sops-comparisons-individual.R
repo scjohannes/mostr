@@ -3,7 +3,7 @@
 #' Comparisons From Markov State Occupancy Probabilities for Each Profile
 #'
 #' Computes a separate contrast for every prediction profile. Each profile, by
-#' default each fitted patient's starting state and covariates, is predicted
+#' default each fitted participant's starting state and covariates, is predicted
 #' once with the variable in `variables` set to each requested value. Every
 #' later value is then compared with the first value for that same profile.
 #' [avg_comparisons()] averages these contrasts over the profiles.
@@ -12,7 +12,7 @@
 #' @param newdata Optional data frame of prediction profiles. Each row is one
 #'   profile with its own starting state and covariates, and receives its own
 #'   comparisons. If `NULL`, uses the starting profiles stored by [mostm()],
-#'   one per fitted patient.
+#'   one per fitted participant.
 #' @param variables The variable to compare: a bare name such as `"tx"`, or a
 #'   named list giving its values, such as `list(tx = c(0, 1))`. Each profile
 #'   is predicted with the variable set to each value, and the first value is
@@ -26,7 +26,7 @@
 #'   character vector of column names averages them within the groups those
 #'   columns define. Both return the result of [avg_comparisons()] with the
 #'   same arguments. A `by` column must have no missing values among the
-#'   averaged profiles; drop or impute those patients first. Groups use each
+#'   averaged profiles; drop or impute those participants first. Groups use each
 #'   profile's observed values, so naming the
 #'   compared variable, for example `by = "tx"`, gives the average effect among
 #'   the untreated and among the treated. For
@@ -38,7 +38,7 @@
 #' @return A data frame of class `markov_comparisons` with one row per profile,
 #'   comparison level, state set, and (for `estimand = "sop"`) visit:
 #'   \item{rowid}{Profile number: the row of `newdata`, or the position of the
-#'     patient among the stored starting profiles.}
+#'     participant among the stored starting profiles.}
 #'   \item{estimand}{`"sop"`, `"time_in_state"`, or `"time_benefit"`.}
 #'   \item{time}{Visit, for `estimand = "sop"`.}
 #'   \item{state_set}{Name of the state set. Not used for time benefit.}
@@ -48,7 +48,7 @@
 #'     contrast is a `"difference"` or a `"ratio"`.}
 #'   \item{(profile columns)}{The profile's covariates and starting state as
 #'     observed. The compared variable keeps the profile's observed value, so
-#'     results can be summarized, for example, among treated patients.}
+#'     results can be summarized, for example, among treated participants.}
 #'   \item{estimate}{The comparison for this profile.}
 #'   \item{conf.low, conf.high, std.error}{For `blrm` fits, posterior
 #'     summaries of the comparison.}
@@ -71,11 +71,14 @@
 #'
 #' For frequentist models, pass the result to [inferences()]. Because each
 #' profile's starting state and covariates are held as given, every method
-#' reflects uncertainty in the model coefficients only: `method = "mvn"` and
-#' `method = "fwb"` predict every profile under each compared value within each
-#' coefficient draw or weighted refit, and compute the comparisons within that
-#' draw before forming the intervals. For the stored profiles, FWB draws also
-#' carry each patient's weight in that draw (`fwb_weight`); averaging a draw's
+#' reflects uncertainty in the model coefficients only (conditional variance):
+#' `method = "mvn"` (the default) and `method = "fwb"` predict every profile
+#' under each compared value within each coefficient draw or weighted refit,
+#' and compute the comparisons within that draw before forming the intervals;
+#' `method = "delta"` propagates analytical derivatives for differences in
+#' SOPs or time in state from first-order full proportional-odds models. For
+#' the stored profiles, FWB draws also
+#' carry each participant's weight in that draw (`fwb_weight`); averaging a draw's
 #' comparisons with these weights reproduces the [avg_comparisons()] draw. See
 #' [get_draws()].
 #' The ordinary resampling bootstrap (`method = "bootstrap"`) is not
@@ -101,9 +104,9 @@
 #'   profile's state occupancy probabilities.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -112,15 +115,15 @@
 #'   absorb = "8"
 #' )
 #'
-#' # The first visit of three patients, with different starting states
-#' patients <- model_data[model_data$time == 1, ][1:3, ]
+#' # The first visit of three participants, with different starting states
+#' participants <- model_data[model_data$time == 1, ][1:3, ]
 #'
-#' # For each patient, treatment minus control in the probability of being
+#' # For each participant, treatment minus control in the probability of being
 #' # outside hospital on each day, with intervals from 20 draws of the
 #' # coefficients; use 1000 or more in an analysis
 #' home_difference <- comparisons(
 #'   fit,
-#'   newdata = patients,
+#'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
@@ -136,7 +139,7 @@
 #' # The difference in expected days outside hospital over days 1 to 14
 #' days_difference <- comparisons(
 #'   fit,
-#'   newdata = patients,
+#'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   estimand = "time_in_state",
 #'   state_sets = list(home = c("1", "2")),
@@ -144,8 +147,8 @@
 #' )
 #' inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
-#' # The same difference for every fitted patient, averaged within groups of
-#' # patients with the same starting state
+#' # The same difference for every fitted participant, averaged within groups of
+#' # participants with the same starting state
 #' comparisons(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),

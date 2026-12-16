@@ -364,7 +364,7 @@ create_counterfactual_grid <- function(variables) {
 #'
 #' Creates copies of baseline data with treatment variable set to each level.
 #'
-#' @param baseline_data Data frame with one row per patient.
+#' @param baseline_data Data frame with one row per participant.
 #' @param grid Data frame of variable combinations.
 #' @param variables Named list of variable values.
 #' @param by Optional grouping columns. For each internal observed-value
@@ -407,7 +407,7 @@ stack_prediction_profiles <- function(profiles, variables) {
   assign_markov_rowid(stacked)
 }
 
-# The distinct patients among prediction rows, one row each: the first copy
+# The distinct participants among prediction rows, one row each: the first copy
 # of each profile when `variables` stacked copies of them.
 prediction_weight_profiles <- function(data) {
   if (!"rowidcf" %in% names(data)) {
@@ -526,7 +526,7 @@ validate_draw_weight_column_available <- function(newdata, weight_col) {
 }
 
 
-#' Marginalize SOPs Array Over Patients
+#' Marginalize SOPs Array Over Participants
 #'
 #' Averages individual-level SOPs to get population-average (marginal) SOPs.
 #'
@@ -536,8 +536,8 @@ validate_draw_weight_column_available <- function(newdata, weight_col) {
 #' @param y_levels Vector of state levels.
 #' @param variables Named list of variables.
 #' @param n_cf Number of counterfactual scenarios.
-#' @param n_each Number of patients per scenario.
-#' @param weights Optional patient-level weights for one set of patients.
+#' @param n_each Number of participants per scenario.
+#' @param weights Optional participant-level weights for one set of participants.
 #' @param by Optional character vector of variables to aggregate by.
 #' @param newdata Counterfactual prediction data, required when `by` is used.
 #'
@@ -643,7 +643,7 @@ marginalize_sops_array <- function(
 #' @param times Vector of time points.
 #' @param y_levels Vector of state levels.
 #' @param newdata Original data with rowid.
-#' @param weights Optional patient-level weights aligned to `newdata`.
+#' @param weights Optional participant-level weights aligned to `newdata`.
 #' @param weight_col Optional output column name for draw-specific weights.
 #'
 #' @return Data frame with one row per profile, time, and state.

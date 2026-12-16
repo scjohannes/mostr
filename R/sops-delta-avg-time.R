@@ -149,7 +149,7 @@ inferences_delta_avg_time <- function(
     index <- match(as.character(profile_ids), as.character(ids))
     if (anyNA(index) || length(ids) != length(profile_ids)) {
       mostr_abort(
-        "Baseline-anchor patients do not align with the analytical patient influences."
+        "Baseline-anchor participants do not align with the analytical participant influences."
       )
     }
     starting_state <- starting_state[index]

@@ -38,7 +38,7 @@ first value is the reference. The variable cannot be the model's time
 column or its \code{gap_var} column (the time since the previous visit): the
 plot sets both at each visit from \code{times}, so a value given here would
 have no effect. Choose the visits with \code{times} instead. The previous-state
-column is allowed; its values set the state each patient starts from.}
+column is allowed; its values set the state each participant starts from.}
 
 \item{times}{Optional current-time values to plot. Required for model-based
 plots, where visits that \code{times} leaves out are filled in from the
@@ -71,8 +71,8 @@ recursion, and one fitted without it with a first-order recursion. A
 different name is an error, so to plot a second-order model, give
 \code{p2_var} to \code{\link[=mostm]{mostm()}}. Not used for trajectory data.}
 
-\item{id_var}{Name of the patient ID column, used to take one starting row
-per patient from the data stored on a fitted model. \code{NULL} (the default)
+\item{id_var}{Name of the participant ID column, used to take one starting row
+per participant from the data stored on a fitted model. \code{NULL} (the default)
 uses the \code{id_var} given to \code{\link[=mostm]{mostm()}}; a different name is an error. Not
 used for trajectory data.}
 
@@ -100,7 +100,7 @@ A ggplot object.
 \code{plot_transitions()} creates heatmaps of population transition proportions
 from observed trajectory data or from transition probabilities implied by a
 fitted Markov model. Model-based plots are population averaged over the
-supplied or stored patient profiles. When \code{comparison = "difference"},
+supplied or stored participant profiles. When \code{comparison = "difference"},
 counterfactual transition summaries are computed for the levels in
 \code{variables}, and the heatmap shows the difference in transition proportions
 relative to the first level.
@@ -117,7 +117,7 @@ states are those given to \code{\link[=mostm]{mostm()}}. Difference plots also r
 \section{Visits of a model-based plot}{
 
 For a fitted model, the plot computes the probabilities one visit at a
-time from each patient's starting state, as \code{\link[=sops]{sops()}} does. So it needs
+time from each participant's starting state, as \code{\link[=sops]{sops()}} does. So it needs
 every visit from the start to the last value of \code{times}. Visits that
 \code{times} leaves out are filled in from the visits in the data the model
 was fitted to, and only the requested times are shown. With daily visits,
@@ -129,7 +129,7 @@ its levels as the visits, in level order.
 When \code{newdata} is omitted, the stored starting profiles start at the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}). A supplied
 \code{newdata} starts at the first requested time, so its rows must hold each
-patient's state before that visit. Some requests are refused:
+participant's state before that visit. Some requests are refused:
 \itemize{
 \item A time between two fitted visits, such as 3.5 with daily visits. It
 would add a transition that the model was not fitted for.
@@ -146,9 +146,9 @@ every visit, in order.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -157,12 +157,12 @@ fit <- mostm(
   absorb = "8"
 )
 
-# Observed share of patients moving from each state to each state, on the
+# Observed share of participants moving from each state to each state, on the
 # first three days
 plot_transitions(model_data[model_data$time <= 3, ])
 
 # Treatment minus control in the transition probabilities from the model
-# on days 1 to 3, averaged over the fitted patients
+# on days 1 to 3, averaged over the fitted participants
 plot_transitions(
   fit,
   times = 1:3,

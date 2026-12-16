@@ -77,7 +77,7 @@ compile_sop_execution_plan <- function(
   second_order <- !is.null(settings$p2_var)
   if (second_order) {
     # What the second-order recursion reads besides the designs: each
-    # patient's starting state and, for each block of a later visit's design,
+    # participant's starting state and, for each block of a later visit's design,
     # the state two visits back (`older`) and one visit back (`current`).
     non_absorb <- components$transition_origins
     components <- c(
@@ -154,10 +154,10 @@ run_second_order_execution_plan <- function(plan, Gamma) {
     dim = c(components$n_pat, components$n_states, components$n_states)
   )
   # SOP calls refuse starting rows in an absorbing state before predicting
-  # (`stop_absorbing_start()`), so every patient's first visit is predicted
+  # (`stop_absorbing_start()`), so every participant's first visit is predicted
   # from a non-absorbing history.
-  for (patient in seq_len(components$n_pat)) {
-    joint[patient, components$previous[patient], ] <- initial[patient, ]
+  for (participant in seq_len(components$n_pat)) {
+    joint[participant, components$previous[participant], ] <- initial[participant, ]
   }
   if (length(plan$times) >= 2L) {
     for (visit in 2:length(plan$times)) {

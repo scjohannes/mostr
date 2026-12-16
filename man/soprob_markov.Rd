@@ -15,12 +15,11 @@ soprob_markov(
 )
 }
 \arguments{
-\item{model}{A Markov transition model fitted by \code{\link[=mostm]{mostm()}}, including the
-\code{robcov_vglm} object that the vglm engine returns. Models
+\item{model}{A Markov transition model fitted by \code{\link[=mostm]{mostm()}}. Models
 fitted directly with rms, VGAM, or rmsb are not supported.}
 
 \item{newdata}{A data frame containing one baseline prediction row per
-patient or profile.}
+participant or profile.}
 
 \item{times}{Required consecutive visits, in increasing order. The
 recursion takes one transition per value, so leaving out visits does not
@@ -30,7 +29,7 @@ when \code{times} leaves out fitted visits.}
 \item{include_re}{For \code{blrm} fits with \code{cluster()}, include the estimated
 random effects. Each row of \code{newdata} gets the estimated random effect of
 its value of the variable inside \code{cluster()} of the model formula,
-usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}); the value must be
+usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}); the value must be
 one that was in the fitted data. Only \code{blrm} fits have random effects, so
 \code{TRUE} gives an error for other fits.}
 
@@ -42,18 +41,18 @@ one that was in the fitted data. Only \code{blrm} fits have random effects, so
 }
 \value{
 An array of state probabilities. Frequentist fits return
-\verb{[patient, time, state]}; Bayesian fits return
-\verb{[draw, patient, time, state]}. The state dimension is named by the
+\verb{[participant, time, state]}; Bayesian fits return
+\verb{[draw, participant, time, state]}. The state dimension is named by the
 fitted states.
 }
 \description{
-Computes patient-level state occupancy probabilities from a supported
+Computes participant-level state occupancy probabilities from a supported
 Markov transition model. Frequentist first-order models use the optimized
 native engine; other supported workflows use an engine written in R.
 }
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -63,17 +62,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -82,14 +81,14 @@ fit <- mostm(
   absorb = "8"
 )
 
-# The first visit of three patients, with different starting states
-patients <- model_data[model_data$time == 1, ][1:3, ]
+# The first visit of three participants, with different starting states
+participants <- model_data[model_data$time == 1, ][1:3, ]
 
-# An array of probabilities: patient by day by state
-probabilities <- soprob_markov(fit, newdata = patients, times = 1:14)
+# An array of probabilities: participant by day by state
+probabilities <- soprob_markov(fit, newdata = participants, times = 1:14)
 dim(probabilities)
 
-# Probability of each state on day 14 for each patient; each row sums to 1
+# Probability of each state on day 14 for each participant; each row sums to 1
 round(probabilities[, "14", ], 3)
 rowSums(probabilities[, "14", ])
 }

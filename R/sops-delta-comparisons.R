@@ -305,12 +305,12 @@ delta_propagate_comparison_state <- function(avg, operator) {
     transpose = TRUE
   )
   n <- nrow(influence)
-  # A sample covariance over patients needs at least two of them.
+  # A sample covariance over participants needs at least two of them.
   if (n < 2L) {
-    mostr_abort("Unconditional delta inference requires at least two patients.")
+    mostr_abort("Unconditional delta inference requires at least two participants.")
   }
   # The same estimator as delta_stacked_influence(): sample variance of the
-  # patients' influence values (divisor n - 1), divided by n.
+  # participants' influence values (divisor n - 1), divided by n.
   centered <- sweep(influence, 2L, colMeans(influence), "-")
   variance <- colSums(centered^2) / ((n - 1) * n)
   average_jacobian <- delta_apply_comparison_operator(

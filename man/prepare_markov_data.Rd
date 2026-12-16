@@ -18,7 +18,7 @@ prepare_markov_data(
 for the current state (\code{y_var}) and one for the previous state (\code{p_var}).}
 
 \item{absorb}{Required. The absorbing state or states, such as death, that
-a patient never leaves. Rows whose previous state is one of them are
+a participant never leaves. Rows whose previous state is one of them are
 removed. Give one state (\code{absorb = 6}), several (\code{absorb = c(1, 6)} for
 both discharge home and death), or \code{NULL} to keep every row when the data
 have no absorbing state. There is no default because the absorbing states
@@ -53,7 +53,7 @@ any of its engines.
 This is a convenience function that performs standard data preparation for
 proportional odds models on Markov data:
 \itemize{
-\item Removes rows where patients were in an absorbing state at the previous time
+\item Removes rows where participants were in an absorbing state at the previous time
 \item Converts current state to ordered factor (for cumulative models)
 \item Converts previous state to factor by default (for categorical transition
 effects)
@@ -71,10 +71,10 @@ states (e.g., discharge home and death), specify them as a vector. For example,
 (home) or state 6 (death).
 }
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8 is death. sim_markov()
 # keeps the rows after death, with state 8 on every later day.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 
 # Death is absorbing: remove the rows that start in state 8
 model_data <- prepare_markov_data(trajectories, absorb = 8)

@@ -39,9 +39,9 @@ same states in the same order, otherwise it is an error. For trajectory
 data, supplied states set the order of the state scores; with \code{NULL}, the
 scores are factor codes or the integer state values.}
 
-\item{id_var}{Name of the patient ID column. For a fitted model, \code{NULL}
+\item{id_var}{Name of the participant ID column. For a fitted model, \code{NULL}
 (the default) uses the \code{id_var} given to \code{\link[=mostm]{mostm()}}, which selects one
-starting row per patient from the stored data; a different name is an
+starting row per participant from the stored data; a different name is an
 error. For trajectory data, \code{NULL} means \code{"id"}.}
 
 \item{time_var}{Name of the time column. For a fitted model, \code{NULL} (the
@@ -86,7 +86,7 @@ Its minimum input requirements are the same as \code{\link[=plot_correlation]{pl
 \section{Visits of a model-based plot}{
 
 For a fitted model, the plot computes the probabilities one visit at a
-time from each patient's starting state, as \code{\link[=sops]{sops()}} does. So it needs
+time from each participant's starting state, as \code{\link[=sops]{sops()}} does. So it needs
 every visit from the start to the last value of \code{times}. Visits that
 \code{times} leaves out are filled in from the visits in the data the model
 was fitted to, and only the requested times are shown. With daily visits,
@@ -98,7 +98,7 @@ its levels as the visits, in level order.
 When \code{newdata} is omitted, the stored starting profiles start at the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}). A supplied
 \code{newdata} starts at the first requested time, so its rows must hold each
-patient's state before that visit. Some requests are refused:
+participant's state before that visit. Some requests are refused:
 \itemize{
 \item A time between two fitted visits, such as 3.5 with daily visits. It
 would add a transition that the model was not fitted for.
@@ -115,11 +115,11 @@ every visit, in order.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days; dead patients stay in
+# 200 simulated participants followed for 14 days; dead participants stay in
 # state 8
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 
-# Rank correlation between a patient's states on two days, against the
+# Rank correlation between a participant's states on two days, against the
 # number of days between them
 plot_variogram(trajectories)
 

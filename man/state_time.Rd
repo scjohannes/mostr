@@ -34,7 +34,7 @@ are the defaults).}
 
 \item{newdata}{Optional data frame of prediction profiles. Each row is one
 profile with its own starting state and covariates. If \code{NULL}, uses the
-starting profiles stored by \code{\link[=mostm]{mostm()}}, one per fitted patient.}
+starting profiles stored by \code{\link[=mostm]{mostm()}}, one per fitted participant.}
 
 \item{variables}{Optional covariates to set: a named list of values, such
 as \code{list(tx = c(0, 1))}, or bare names, such as \code{"tx"}, whose values are
@@ -55,7 +55,7 @@ state that never occurs as an outcome; see Details.}
 \code{TRUE} averages over all profiles, and a character vector of column names
 averages within the groups those columns define; both return the result
 of \code{\link[=avg_state_time]{avg_state_time()}} with the same arguments. A \code{by} column must have no
-missing values among the averaged profiles; drop or impute those patients
+missing values among the averaged profiles; drop or impute those participants
 first.}
 
 \item{times}{Required. The consecutive visits to include, in increasing
@@ -71,9 +71,9 @@ elapsed time of each visit label, for example
 \code{c("1" = 3, "2" = 7, "3" = 14)} for visits on days 3, 7, and 14. Supplying
 it measures time on this elapsed-time scale instead of counting visits.}
 
-\item{baseline_time}{Elapsed time at which patients are in their starting
+\item{baseline_time}{Elapsed time at which participants are in their starting
 state, used only with \code{time_map}. The default \code{0} means that totals are
-counted from time 0, when each patient is in their starting state. Set it
+counted from time 0, when each participant is in their starting state. Set it
 to \code{NULL} to count from the first mapped visit instead. Supplying a value
 without \code{time_map} is an error.}
 
@@ -91,9 +91,9 @@ example, \code{target_times = 7:28} to total only days 7 to 28.}
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
-usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
+usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with
-\code{cluster(id)} each patient gets their own, and with \code{cluster(site)} each
+\code{cluster(id)} each participant gets their own, and with \code{cluster(site)} each
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
@@ -131,7 +131,7 @@ If supplied, \code{time_unit} is included as a label.
 \description{
 Estimates each prediction profile's expected total time in each state set
 over the requested follow-up, including time accumulated across repeated
-visits to a state. Profiles are, by default, the fitted patients' starting
+visits to a state. Profiles are, by default, the fitted participants' starting
 states and covariates. With \code{variables}, each profile is predicted once
 for every requested value. \code{\link[=avg_state_time]{avg_state_time()}} averages these times over
 the profiles.
@@ -150,21 +150,13 @@ described in \code{\link[=avg_state_time]{avg_state_time()}}.
 
 For frequentist models, pass the result to \code{\link[=inferences]{inferences()}}. Because each
 profile's starting state and covariates are held as given, every method
-reflects uncertainty in the model coefficients only:
-\itemize{
-\item \code{method = "delta"} uses conditional variance, \eqn{G V_\beta
-    G^\top}, where \eqn{G} holds the derivatives of the totals with respect
-to the model coefficients and \eqn{V_\beta} is their covariance. It
-supports first-order full proportional-odds \code{orm}, \code{vglm}, and
-\code{robcov_vglm} fits; \code{\link[stats:vcov]{stats::vcov()}} then returns the covariance between
-rows.
-\item \code{method = "mvn"} or \code{"fwb"} compute every
-profile's totals within each coefficient draw or weighted refit. For
-the stored profiles, FWB draws also carry each
-patient's weight in that draw (\code{fwb_weight});
-averaging a draw's totals with these weights reproduces the
-\code{\link[=avg_state_time]{avg_state_time()}} draw. See \code{\link[=get_draws]{get_draws()}}.
-}
+reflects uncertainty in the model coefficients only (conditional variance):
+\code{method = "mvn"} (the default) and \code{method = "fwb"} compute every profile's
+totals within each coefficient draw or weighted refit, while
+\code{method = "delta"} propagates analytical derivatives for first-order full
+proportional-odds models. For the stored profiles, FWB draws also carry each
+participant's weight in that draw (\code{fwb_weight}); averaging a draw's totals with
+these weights reproduces the \code{\link[=avg_state_time]{avg_state_time()}} draw. See \code{\link[=get_draws]{get_draws()}}.
 The ordinary resampling bootstrap (\code{method = "bootstrap"}) is not
 available, because a resampled data set can lack outcome states that the
 fixed profiles need.
@@ -197,7 +189,7 @@ first requested time itself, the time since time 0. With
 spaced unevenly. When \code{newdata} starts at a later visit, the first gap is
 still the first requested time, not the time since that visit.
 
-When \code{newdata} is omitted, each patient starts from their state before the
+When \code{newdata} is omitted, each participant starts from their state before the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}), so
 \code{times} must begin at that visit. Each row of a supplied \code{newdata} starts
 from its previous state at the first requested visit, which may be a later
@@ -213,7 +205,7 @@ visits may be spaced unevenly.
 
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -223,17 +215,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -242,20 +234,20 @@ fit <- mostm(
   absorb = "8"
 )
 
-# The first visit of three patients, with different starting states
-patients <- model_data[model_data$time == 1, ][1:3, ]
+# The first visit of three participants, with different starting states
+participants <- model_data[model_data$time == 1, ][1:3, ]
 
-# Each patient's expected days outside hospital over days 1 to 14 under
-# control and under treatment, with confidence intervals from the delta
-# method
+# Each participant's expected days outside hospital over days 1 to 14 under
+# control and under treatment, with intervals from 20 draws of the
+# coefficients; use 1000 or more in an analysis
 days_home <- state_time(
   fit,
-  newdata = patients,
+  newdata = participants,
   variables = list(tx = c(0, 1)),
   state_sets = list(home = c("1", "2")),
   times = 1:14
 )
-inferences(days_home, method = "delta")
+inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
 
 }
 \seealso{

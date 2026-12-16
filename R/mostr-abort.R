@@ -137,11 +137,11 @@ stop_unsupported_offset <- function() {
 stop_unsupported_orm_random_effects <- function() {
   mostr_abort(
     "Orm fits with random effects are not supported. State occupancy ",
-    "probabilities would describe only a patient whose random effect is 0, ",
-    "which is not the average over patients, and the patient-clustered ",
+    "probabilities would describe only a participant whose random effect is 0, ",
+    "which is not the average over participants, and the participant-clustered ",
     "standard errors would not account for the random effects. Refit without ",
     "`cluster()` and `mix_re()` terms, or use `mostm(engine = \"blrm\")` with ",
-    "`cluster(id)` for a random intercept for each patient."
+    "`cluster(id)` for a random intercept for each participant."
   )
 }
 
@@ -183,7 +183,7 @@ stop_include_re_without_blrm <- function(model, include_re) {
     markov_model_engine(model) %||%
     class(fit)[1]
   mostr_abort(
-    "`include_re = TRUE` adds each patient's random effect to the ",
+    "`include_re = TRUE` adds each participant's random effect to the ",
     "predictions, and only models fitted with `rmsb::blrm()` ",
     "(`mostm(engine = \"blrm\")`) have random effects. This model was fitted ",
     "with engine \"",
@@ -293,30 +293,30 @@ stop_absorbing_start <- function(
     )
     reason <- if (identical(column, p_var)) {
       paste0(
-        "A patient in an absorbing state can't leave it, so state occupancy ",
+        "A participant in an absorbing state can't leave it, so state occupancy ",
         "probabilities must start from a non-absorbing state."
       )
     } else {
       paste0(
         "`",
         column,
-        "` is the state two visits back, and a patient in an absorbing state ",
-        "can't leave it, so such a patient would still be in that state at ",
+        "` is the state two visits back, and a participant in an absorbing state ",
+        "can't leave it, so such a participant would still be in that state at ",
         "the start. State occupancy probabilities must start from a ",
         "non-absorbing history."
       )
     }
     advice <- switch(
       source,
-      newdata = "Remove those patients from `newdata`.",
+      newdata = "Remove those participants from `newdata`.",
       stored = paste0(
-        "Supply `newdata` without those patients",
+        "Supply `newdata` without those participants",
         if (!is.null(id_var) && id_var %in% names(data)) {
           paste0(
             " (`",
             id_var,
             "` ",
-            markov_format_patient_ids(data[[id_var]][hit]),
+            markov_format_participant_ids(data[[id_var]][hit]),
             ")"
           )
         },
@@ -422,7 +422,7 @@ stop_missing_by_values <- function(profiles, by, variables = NULL) {
       n_profiles,
       " profiles being averaged. A profile with a missing `by` value belongs ",
       "to no group, so it would be left out of every average. Drop or impute ",
-      "those patients first, for example by removing them from `newdata` or ",
+      "those participants first, for example by removing them from `newdata` or ",
       "from the data given to `mostm()`."
     )
   }
@@ -446,7 +446,7 @@ stop_by_names_set_variable <- function(by, variables, fn) {
     "`, the `",
     name,
     "` column holds the value that was set, so it cannot also hold groups of ",
-    "the value each patient was observed with. The averages for each set ",
+    "the value each participant was observed with. The averages for each set ",
     "value are already returned without `by`. To average within groups of ",
     "the observed value, copy the column first, in `newdata` or in the data ",
     "given to `mostm()`, for example ",
@@ -460,10 +460,18 @@ stop_by_names_set_variable <- function(by, variables, fn) {
   )
 }
 
+# Delta inference refuses second-order models, so for them only MVN draws
+# are offered.
 stop_starting_state_conditional_only <- function(object) {
+  advice <- if (is.null(markov_result_settings(object)$p2_var)) {
+    'use `method = "delta", vcov = "conditional"` or `method = "mvn"`.'
+  } else {
+    'use `method = "mvn"`.'
+  }
   mostr_abort(
     "Setting the starting state with `variables` supports only conditional ",
-    "variance: use `method = \"mvn\"`."
+    "variance: ",
+    advice
   )
 }
 
@@ -628,10 +636,10 @@ stop_plot_times_before_first_followup <- function(labels, first_followup) {
     format_sop_visit_list(labels),
     ", before the first follow-up visit (",
     first_followup,
-    ") of the stored starting profiles. These profiles hold each patient's ",
+    ") of the stored starting profiles. These profiles hold each participant's ",
     "state before that visit, so the plot starts there. Request times from ",
     first_followup,
-    " on, or supply `newdata` with each patient's state before the first ",
+    " on, or supply `newdata` with each participant's state before the first ",
     "requested time."
   )
 }

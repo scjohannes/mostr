@@ -40,7 +40,7 @@ set.seed(20260526)
 
 trial <- sim_markov(
   "actt2",
-  n_patients = 300,
+  n_participants = 300,
   times = 1:28,
   treatment_prob = 0.5,
   treatment_effect = log(0.8),
@@ -88,10 +88,15 @@ plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
 `mostm()` fits the model with one of three engines: `engine = "orm"`
 (the default) uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`,
 for example for partial proportional-odds models, and `engine = "blrm"`
-fits a Bayesian model with `rmsb::blrm()`. The SOP and diagnostic
-functions need a model fitted with `mostm()`, which stores the patient
-data they use; a model fitted directly with rms, VGAM, or rmsb lacks
-these data.
+fits a Bayesian model with `rmsb::blrm()`. It returns a `mostm` object
+supporting standard `coef()`, `vcov(fit, type = c("robust", "model"))`,
+`summary()`, `print()`, `logLik()`, and `formula()` methods. The SOP and
+diagnostic functions need a model fitted with `mostm()`, which stores the
+participant data they use; a model fitted directly with rms, VGAM, or
+rmsb lacks these data. `inferences()` defaults to multivariate-normal
+simulation (`method = "mvn"`) and also supports analytical intervals
+(`method = "delta"`, used above), `method = "bootstrap"`, and
+`method = "fwb"`.
 
 ## Learn More
 
@@ -136,7 +141,7 @@ The design of `mostr` is heavily inspired by the philosophy and workflow
 of the [`marginaleffects`](https://marginaleffects.com/) package: fit a
 model first, then compute the quantities you care about from it.
 Functions such as `avg_sops()`, `avg_state_time()`, and
-`avg_comparisons()` average predictions over patients, `inferences()`
+`avg_comparisons()` average predictions over participants, `inferences()`
 adds uncertainty in a separate step, and results are plain data frames
 with `estimate`, `std.error`, `conf.low`, and `conf.high` columns. If
 you use `mostr`, please also consider citing `marginaleffects`:
@@ -148,7 +153,7 @@ you use `mostr`, please also consider citing `marginaleffects`:
 
 ## Data Provenance
 
-The patients’ starting states, ages and SOFA scores and the model in
+The participants’ starting states, ages and SOFA scores and the model in
 `sim_markov("violet")` come from `simlongord`, a simulated trial that
 Frank Harrell based on the VIOLET trial ([Harrell,
 2022](https://hbiostat.org/data/repo/simlongord)).

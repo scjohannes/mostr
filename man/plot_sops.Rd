@@ -65,12 +65,12 @@ probabilities over time, with optional faceting by grouping variables
 (typically treatment). Can display as lines (default) or stacked bars.
 }
 \details{
-This function creates a visualization of how the distribution of patients
+This function creates a visualization of how the distribution of participants
 across states changes over time.
 
 For empirical trajectory data, probabilities are computed from observed
 counts at each time point. In line plots, a state observed somewhere in the
-data but held by no patient at a time is drawn at 0 there. For model-derived SOP summaries, the function
+data but held by no participant at a time is drawn at 0 there. For model-derived SOP summaries, the function
 uses the supplied probability column, usually \code{estimate}.
 
 When \code{geom = "line"} (default), separate lines show the state occupancy
@@ -92,9 +92,9 @@ Summary data must have only one row for each plotted time, state, facet, and
 linetype combination.
 }
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -103,17 +103,19 @@ fit <- mostm(
   absorb = "8"
 )
 
-# Observed share of patients in each state on each day, one panel per arm
+# Observed share of participants in each state on each day, one panel per arm
 plot_sops(trajectories)
 
 # The same as stacked bars
 plot_sops(trajectories, geom = "bar")
 
-# Probabilities from the model, with all patients under control and then
-# all under treatment, and confidence bands from the delta method
+# Probabilities from the model, with all participants under control and then
+# all under treatment, and 95\% confidence bands
 sops_by_arm <- inferences(
   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
-  method = "delta"
+  method = "mvn",
+  n_draws = 50,
+  seed = 1
 )
 plot_sops(sops_by_arm)
 

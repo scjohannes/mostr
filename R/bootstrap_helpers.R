@@ -1,11 +1,11 @@
 #' Fast Group Bootstrap ID Sampler
 #'
-#' Generates bootstrap samples by resampling group IDs (e.g., patient IDs) with
+#' Generates bootstrap samples by resampling group IDs (e.g., participant IDs) with
 #' replacement. Returns only the sampled IDs, not the full data, for memory
 #' efficiency. This is much faster and more memory-efficient than
 #' rsample::group_bootstraps() for datasets with many groups.
 #'
-#' @param data A data frame containing the patient data
+#' @param data A data frame containing the participant data
 #' @param id_var Character string specifying the name of the ID variable for
 #'   group bootstrap (default "id")
 #' @param n_boot Number of bootstrap samples to generate
@@ -632,8 +632,8 @@ bootstrap_analysis_wrapper <- function(
 # `use_coefstart = TRUE` starts each refit from the original coefficients.
 # Only `vglm` refits take starting coefficients, and only the refit methods
 # refit, so anywhere else the argument would silently do nothing; it is an
-# error instead. `method = NULL` skips the method check (for
-# `bootstrap_model_coefs()`, which always refits).
+# error instead. `method = NULL` skips the method check for internal refit
+# callers.
 check_use_coefstart <- function(use_coefstart, model, method = NULL) {
   if (
     !is.logical(use_coefstart) ||
@@ -725,20 +725,20 @@ bootstrap_state_columns <- function(model, refit_data, p_var, p2_var = NULL) {
 
 # Which of `states` each resample of `boot_ids` holds in the columns `cols` of
 # `refit_data`: a logical matrix with one row per resample and one column per
-# state. Patients are matched through `id_var` and the resamples'
+# state. Participants are matched through `id_var` and the resamples'
 # `original_id`, so the check runs on the sampled IDs before any refit.
 bootstrap_state_presence <- function(boot_ids, refit_data, id_var, cols, states) {
   states <- as_state_labels(states)
   cols <- intersect(cols, names(refit_data))
   ids <- as.character(refit_data[[id_var]])
-  patients <- unique(ids)
-  # One row per patient: does the patient hold the state in any of `cols`?
-  holds <- matrix(FALSE, nrow = length(patients), ncol = length(states))
-  row_patient <- match(ids, patients)
+  participants <- unique(ids)
+  # One row per participant: does the participant hold the state in any of `cols`?
+  holds <- matrix(FALSE, nrow = length(participants), ncol = length(states))
+  row_participant <- match(ids, participants)
   for (col in cols) {
     state_idx <- match(as_state_labels(refit_data[[col]]), states)
     keep <- !is.na(state_idx)
-    holds[cbind(row_patient[keep], state_idx[keep])] <- TRUE
+    holds[cbind(row_participant[keep], state_idx[keep])] <- TRUE
   }
   out <- matrix(
     FALSE,
@@ -747,7 +747,7 @@ bootstrap_state_presence <- function(boot_ids, refit_data, id_var, cols, states)
     dimnames = list(NULL, states)
   )
   for (b in seq_along(boot_ids)) {
-    sampled <- match(unique(as.character(boot_ids[[b]]$original_id)), patients)
+    sampled <- match(unique(as.character(boot_ids[[b]]$original_id)), participants)
     sampled <- sampled[!is.na(sampled)]
     out[b, ] <- colSums(holds[sampled, , drop = FALSE]) > 0
   }
@@ -785,7 +785,7 @@ bootstrap_has_explicit_constraints <- function(model) {
 # refused before any refit. Without explicit `constraints` (for example with
 # `parallel = FALSE ~ tx` in the family) VGAM builds the matrices for each
 # refit, and nothing is refused. `fwb = TRUE` names `method = "fwb"` as the
-# way out, for `inferences()`; `bootstrap_model_coefs()` has no FWB.
+# way out for `inferences()`.
 check_bootstrap_constraint_outcomes <- function(
   boot_ids,
   refit_data,
@@ -813,14 +813,14 @@ check_bootstrap_constraint_outcomes <- function(
   }
   mostr_abort(
     "The model was fitted with explicit `constraints`, and the ordinary ",
-    "bootstrap drew resamples in which no patient moves into an outcome ",
+    "bootstrap drew resamples in which no participant moves into an outcome ",
     "state: ",
     bootstrap_count_text(counts, length(boot_ids)),
     ". The constraint matrices have one row per cut-point of the full model, ",
     "so they don't fit the refit of such a resample, which has fewer ",
     "cut-points. ",
     if (fwb) {
-      "Use `method = \"fwb\"`, which keeps every patient in every refit."
+      "Use `method = \"fwb\"`, which keeps every participant in every refit."
     } else {
       paste0(
         "Merge rarely observed states, or fit the model without explicit ",
@@ -910,7 +910,7 @@ update_bootstrap_model <- function(
   }
 
   # Refits need only the coefficients, so `mostm()` skips the
-  # patient-clustered covariance and the starting profiles.
+  # participant-clustered covariance and the starting profiles.
   suppress_expected_refit_warnings(
     model,
     markov_with_coefficients_only_refit(eval(refit_call))
@@ -928,7 +928,7 @@ bootstrap_model_call <- function(model) {
 }
 
 # While `refit_coefficients_only` is TRUE, `mostm()` fits only the
-# coefficients: it skips the patient-clustered covariance, the starting
+# coefficients: it skips the participant-clustered covariance, the starting
 # profiles, and the duplicate-visit warning.
 markov_refit_coefficients_only <- function() {
   isTRUE(mostr_state("refit_coefficients_only"))

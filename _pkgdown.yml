@@ -17,17 +17,18 @@ reference:
       - mostr-package
   - title: Prepare data and fit models
     desc: >
-      Turn trajectories with one row per patient and visit into model data,
+      Turn trajectories with one row per participant and visit into model data,
       and fit a transition model with the rms, VGAM, or rmsb package. The
       other functions need a fit made by `mostm()`.
     contents:
       - prepare_markov_data
       - mostm
+      - mostm-methods
   - title: Estimate probabilities, time in states, and treatment contrasts
     desc: >
       Calculate state occupancy probabilities, expected time in states, and
-      comparisons between treatments, for each patient or averaged over
-      patients, then add confidence intervals with `inferences()`.
+      comparisons between treatments, for each participant or averaged over
+      participants, then add confidence intervals with `inferences()`.
     contents:
       - sops
       - avg_sops
@@ -91,9 +92,11 @@ articles:
   - title: Confidence intervals and treatment comparisons
     navbar: Confidence intervals
     desc: >
-      Choose between simulation, the bootstrap, and Bayesian posterior
-      intervals, and compare treatments for all patients or for each patient.
+      Choose between analytical intervals (with conditional or unconditional
+      variance), simulation, the bootstrap, and Bayesian posterior intervals,
+      and compare treatments for all participants or for each participant.
     contents:
+      - articles/analytical-confidence-intervals
       - articles/mvn-vs-bootstrap-orm-sops
       - articles/fractional-weighted-bootstrap-sops
       - articles/bayesian-rmsb-sops

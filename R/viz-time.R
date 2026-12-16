@@ -62,9 +62,9 @@
 #' `avg_comparisons(estimand = "time_in_state")` and [plot_comparisons()].
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -73,7 +73,7 @@
 #'   absorb = "8"
 #' )
 #'
-#' # Expected days in each state over days 1 to 14, with all patients under
+#' # Expected days in each state over days 1 to 14, with all participants under
 #' # control and then all under treatment
 #' days <- inferences(
 #'   avg_state_time(fit, variables = list(tx = c(0, 1)), times = 1:14),
@@ -211,7 +211,7 @@ plot_time_validate_partition <- function(state_sets, y_levels, scale) {
 
 plot_time_group_labels <- function(data, group_var) {
   if (!length(group_var)) {
-    return(factor("All patients"))
+    return(factor("All participants"))
   }
   if (length(group_var) == 1) {
     values <- data[[group_var]]

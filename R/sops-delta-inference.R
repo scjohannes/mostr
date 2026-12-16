@@ -2,7 +2,7 @@
 
 # Averages whose scenarios set the previous-state variable, or for
 # second-order models the state two visits back (`p2_var`), start every
-# patient in the set history. Their baseline anchor is then a fixed point
+# participant in the set history. Their baseline anchor is then a fixed point
 # mass, and only conditional variance (coefficient uncertainty) is defined for
 # them.
 sets_starting_state <- function(object) {
@@ -20,7 +20,7 @@ sets_starting_state <- function(object) {
 }
 
 # Results with one row per prediction profile support only conditional
-# variance: there is no average over sampled patients. Returns the subject
+# variance: there is no average over sampled participants. Returns the subject
 # of the error that says so, naming the functions that make such results.
 delta_individual_subject <- function(object) {
   if (inherits(object, "markov_comparisons")) {
@@ -98,7 +98,7 @@ delta_validate_target <- function(object, target) {
       isTRUE(attr(object, "newdata_supplied"))
   ) {
     mostr_abort(
-      "`vcov = \"unconditional\"` requires the stored fitted-patient ",
+      "`vcov = \"unconditional\"` requires the stored fitted-participant ",
       "cohort. For user-supplied `newdata`, use `vcov = \"conditional\"`."
     )
   }
@@ -306,7 +306,7 @@ delta_profile_ids <- function(baseline_data, id_var) {
   if (anyNA(ids) || anyDuplicated(ids)) {
     mostr_abort(
       "Unconditional delta inference requires exactly one non-missing ",
-      "starting profile per fitted patient."
+      "starting profile per fitted participant."
     )
   }
   ids

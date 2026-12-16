@@ -9,8 +9,8 @@ VIOLET trial (\doi{10.1056/NEJMoa1911124}) of early high-dose
 vitamin D3 versus placebo in critically ill adults with vitamin D deficiency.
 The transition model is the partial proportional-odds Markov model that
 Frank Harrell fitted to the VIOLET data to simulate his large \code{simlongord}
-trial (Harrell, 2022), and patients are drawn from the same 1,351 VIOLET
-patients. Its daily state proportions agree with \code{simlongord} within
+trial (Harrell, 2022), and participants are drawn from the same 1,351 VIOLET
+participants. Its daily state proportions agree with \code{simlongord} within
 simulation error. The states are:
 \enumerate{
 \item at home
@@ -20,22 +20,22 @@ simulation error. The states are:
 }
 
 The output has columns \code{id}, \code{time}, \code{y}, \code{yprev}, \code{age}, \code{sofa}, and \code{tx},
-28 rows per patient by default, and dead patients stay in state 4.
+28 rows per participant by default, and dead participants stay in state 4.
 }
 \details{
-\strong{Patients.} Each simulated patient's starting state (\code{yprev}), age, and
+\strong{Participants.} Each simulated participant's starting state (\code{yprev}), age, and
 SOFA (Sequential Organ Failure Assessment) score are drawn jointly, with
 replacement, from the combinations of these three characteristics among
-the 1,351 VIOLET patients. Drawing them together keeps their correlation:
-for example, patients who start on a ventilator tend to have higher SOFA
+the 1,351 VIOLET participants. Drawing them together keeps their correlation:
+for example, participants who start on a ventilator tend to have higher SOFA
 scores. The VIOLET data are not public. The combinations, and how many
-patients had each, are recovered from \code{simlongord}, whose starting states,
-ages and SOFA scores Harrell resampled from the VIOLET patients; they
-reproduce every summary he published for these patients. About 65\% of
-patients start in hospital (state 2) and 35\% on a ventilator or with ARDS
+participants had each, are recovered from \code{simlongord}, whose starting states,
+ages and SOFA scores Harrell resampled from the VIOLET participants; they
+reproduce every summary he published for these participants. About 65\% of
+participants start in hospital (state 2) and 35\% on a ventilator or with ARDS
 (state 3). Treatment (\code{tx = 1}) is
 assigned independently of these characteristics with probability
-\code{treatment_prob}; control patients have \code{tx = 0}. A \code{baseline_data} that
+\code{treatment_prob}; control participants have \code{tx = 0}. A \code{baseline_data} that
 you supply must contain the columns \code{id}, \code{yprev}, \code{age}, \code{sofa}, and \code{tx}.
 
 \strong{Transition model.} Write \eqn{Y_t} for the state on day \eqn{t} and
@@ -64,11 +64,11 @@ over follow-up (a partial proportional odds model for time):\tabular{lllll}{
 
 
 Time enters as a straight line whose slope changes after day 2, because
-very few patients went home on day 1. The previous state shifts all three
+very few participants went home on day 1. The previous state shifts all three
 cutoffs equally: \eqn{\gamma_k} is -15.797 after a day at home (\eqn{k = 1}),
 -6.364 after a day in hospital (\eqn{k = 2}), and 0 after a day on a
 ventilator or with ARDS (\eqn{k = 3}). The large negative values mean that
-patients usually stay in, or improve from, their previous state.
+participants usually stay in, or improve from, their previous state.
 
 \strong{Treatment effect.} The default \code{treatment_effect} of \code{log(0.75)} is the
 odds ratio of 0.75 that Harrell built into \code{simlongord}, the same for every
@@ -82,30 +82,30 @@ the states from best to worst, so each intercept and coefficient above is
 his printed value with the opposite sign; the transition probabilities are
 the same. The one exception is age. Harrell printed 0.011 (with his sign,
 -0.011), but \code{simlongord} was evidently simulated with a value close to
-0.0105: refitting his model to all 250,000 simulated patients gives 0.0105
+0.0105: refitting his model to all 250,000 simulated participants gives 0.0105
 (standard error 0.00015), while every other coefficient agrees with its
 printed value. A difference of 0.0005 per year of age moves a typical
-patient's log odds by about 0.03 every day, so with 0.011 about 1 percentage
-point fewer patients are at home by day 28 than in \code{simlongord}. With 0.0105
+participant's log odds by about 0.03 every day, so with 0.011 about 1 percentage
+point fewer participants are at home by day 28 than in \code{simlongord}. With 0.0105
 the daily state proportions agree with \code{simlongord} within simulation
 error.
 
 He fitted the model to days 1 to 27, because ventilator use on day 28
 looked anomalous, and simulated 28 days, which is the default here. Later
 days extend the fitted time trends. Harrell assigned treatment once to each
-of the 1,351 VIOLET patients before resampling them, so in \code{simlongord} the
+of the 1,351 VIOLET participants before resampling them, so in \code{simlongord} the
 arms differ slightly in their starting states and covariates (for example,
 33.9\% versus 36.0\% start on a ventilator). This preset assigns treatment
-independently to every simulated patient, so the arms differ only by chance.
+independently to every simulated participant, so the arms differ only by chance.
 }
 \examples{
-violet <- sim_markov("violet", n_patients = 20, seed = 123)
+violet <- sim_markov("violet", n_participants = 20, seed = 123)
 head(violet)
 
 # A trial in which treatment has no effect
 null_trial <- sim_markov(
   "violet",
-  n_patients = 20,
+  n_participants = 20,
   treatment_effect = 0,
   seed = 123
 )

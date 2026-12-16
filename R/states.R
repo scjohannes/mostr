@@ -144,7 +144,7 @@ make_previous_state_column <- function(states, prototype, n, p_var) {
 
 # The states that occur as the previous state in the data the model was fitted
 # to, as labels, or NULL when the fit does not carry those data. An absorbing
-# state never occurs there: a patient in it has no further transition, so the
+# state never occurs there: a participant in it has no further transition, so the
 # model has no linear predictor for it as a previous state.
 markov_fitted_previous_states <- function(model, p_var) {
   model_data <- markov_model_data(model)
@@ -304,7 +304,7 @@ drop_absent_states <- function(
 
   # Each factor state column loses the levels it does not hold: the response
   # its absent outcome states, a previous-state column the states that no
-  # patient of the resample is observed after. `droplevels()` keeps the level
+  # participant of the resample is observed after. `droplevels()` keeps the level
   # order and whether the factor is ordered. Other columns keep their values:
   # a numeric previous state must keep its scale.
   # `levels_dropped` records whether a column lost a level that the original

@@ -13,7 +13,7 @@
 
 #' Settings of a fitted model or of one SOP call
 #'
-#' @param id_var,time_var,p_var,p2_var,gap_var Column names: patient ID, visit
+#' @param id_var,time_var,p_var,p2_var,gap_var Column names: participant ID, visit
 #'   time, previous state, state two visits back (`NULL` for first order), and
 #'   elapsed time since the previous visit.
 #' @param y_levels State labels in fitted order.
@@ -282,7 +282,7 @@ validate_mostm_previous_state_vars <- function(p_var, p2_var, data) {
       "The column `p_var = \"",
       p_var,
       "\"` is not in `data`. Set `p_var` to the column that holds each ",
-      "patient's previous state (the default is \"yprev\")."
+      "participant's previous state (the default is \"yprev\")."
     )
   }
   if (!is.null(p2_var) && !p2_var %in% names(data)) {
@@ -290,7 +290,7 @@ validate_mostm_previous_state_vars <- function(p_var, p2_var, data) {
       "The column `",
       p2_var,
       "` given as `p2_var` is not in `data`. Set `p2_var` to the column ",
-      "that holds each patient's state two visits back."
+      "that holds each participant's state two visits back."
     )
   }
   invisible(NULL)
@@ -368,7 +368,7 @@ validate_mostm_absorb <- function(
       what,
       " (`",
       column,
-      "`). A patient in an absorbing state can't leave it, so these rows ",
+      "`). A participant in an absorbing state can't leave it, so these rows ",
       "are not transitions the model can learn from. Remove them before ",
       "fitting, for example with `data[!data$",
       column,
@@ -386,7 +386,7 @@ validate_mostm_absorb <- function(
     # A state that occurs as an outcome but never as a previous state is often
     # absorbing, such as death. If it is not named in `absorb`, a numeric
     # previous state (for example `rcs(yprev, 4)`) extrapolates transitions out
-    # of it: in a simulated trial measured on 2026-11-12, dead patients moved
+    # of it: in a simulated trial measured on 2026-11-12, dead participants moved
     # back to state 7, and the day-14 probability of death was 0.012 instead of
     # 0.057.
     several <- length(outcome_only) > 1L
@@ -407,7 +407,7 @@ validate_mostm_absorb <- function(
         suggestion,
         ")`. Otherwise the model may predict transitions out of ",
         if (several) "them" else "it",
-        ", so that patients who reach ",
+        ", so that participants who reach ",
         if (several) "one" else "it",
         " leave again."
       ),
@@ -421,7 +421,7 @@ validate_mostm_absorb <- function(
 # The gap column given to `mostm()`. The prediction functions set it to the
 # difference between consecutive requested times (the first requested time
 # for the first transition), so the fitted gaps must be the time since each
-# patient's previous row, in the units of the time column. A gap in another
+# participant's previous row, in the units of the time column. A gap in another
 # unit, such as days with time in weeks, would be fitted without error and
 # then predicted on the wrong scale.
 validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
@@ -441,7 +441,7 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
       "The column `",
       gap_var,
       "` given as `gap_var` is not in `data`. Set `gap_var` to the column ",
-      "that holds the time since each patient's previous visit."
+      "that holds the time since each participant's previous visit."
     )
   }
   gap <- data[[gap_var]]
@@ -449,7 +449,7 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
     mostr_abort(
       "The gap column `",
       gap_var,
-      "` must be numeric: it holds the time since each patient's previous ",
+      "` must be numeric: it holds the time since each participant's previous ",
       "visit."
     )
   }
@@ -489,13 +489,13 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
   mostr_abort(
     "The gap column `",
     gap_var,
-    "` must hold the time since the patient's previous row, in the units of ",
+    "` must hold the time since the participant's previous row, in the units of ",
     "`",
     time_var,
     "`, because the prediction functions set it to the difference between ",
     "consecutive requested times. It differs from that difference in ",
     length(bad),
-    " of the rows after a patient's first: for example, patient ",
+    " of the rows after a participant's first: for example, participant ",
     format(id[[first]]),
     " at ",
     time_var,

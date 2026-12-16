@@ -13,16 +13,16 @@
 #' "heavy lifting" step that should be done ONCE before running thousands of
 #' simulation draws.
 #'
-#' The first visit is predicted from each patient's own previous state(s).
+#' The first visit is predicted from each participant's own previous state(s).
 #' Every later visit needs the transition probabilities from each previous
-#' state a patient may be in: each non-absorbing state for a first-order model,
+#' state a participant may be in: each non-absorbing state for a first-order model,
 #' and each pair of non-absorbing states (two visits back, one visit back) for
 #' a second-order model (`settings$p2_var`). The design of a later visit stacks
-#' one block of patient rows per such combination, in the order of
+#' one block of participant rows per such combination, in the order of
 #' `previous_states`.
 #'
 #' @param model Fitted vglm or orm model
-#' @param newdata Baseline data frame (one row per patient)
+#' @param newdata Baseline data frame (one row per participant)
 #' @param times Time points to predict
 #' @param settings The resolved settings of the call
 #'   (`resolve_markov_settings()`): the state labels `y_levels`, the absorbing
@@ -109,7 +109,7 @@ markov_msm_build <- function(model, newdata, times = NULL, settings) {
       time_info = time_res$time_info
     )
   }
-  # The patient rows once per combination in `combinations` (rows of
+  # The participant rows once per combination in `combinations` (rows of
   # `previous_states`), with the previous-state columns set to it.
   with_previous_states <- function(data, combinations) {
     if (length(combinations) > 1L) {

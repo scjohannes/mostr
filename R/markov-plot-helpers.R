@@ -8,7 +8,7 @@ markov_supported_model <- function(object) {
 # arguments are merged into the fit's settings (`resolve_markov_settings()`):
 # an argument left `NULL` takes the fit's value, and one that contradicts the
 # fit is an error. Trajectory data have no fit, so `NULL` means the default
-# column name; `data_id_var` is the default patient-ID column for data.
+# column name; `data_id_var` is the default participant-ID column for data.
 plot_markov_settings <- function(
   x,
   id_var = NULL,

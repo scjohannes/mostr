@@ -15,7 +15,7 @@ profile_result_source <- function(object) {
   }
 }
 
-# The profile (patient) of each row: `rowidcf` when scenarios repeat the
+# The profile (participant) of each row: `rowidcf` when scenarios repeat the
 # profiles, otherwise `rowid`.
 profile_index <- function(data) {
   if ("rowidcf" %in% names(data)) data$rowidcf else data$rowid
@@ -96,7 +96,7 @@ inferences_profile_results <- function(
       keys,
       draws$draw_ids
     )
-    # Each row gets its patient's weight in that draw, in the same
+    # Each row gets its participant's weight in that draw, in the same
     # draw-by-row order as the estimates.
     if (isTRUE(draws$metadata$draw_weights_attached)) {
       draws_df[[draws$metadata$draw_weight_col]] <- as.vector(t(
@@ -368,10 +368,10 @@ comparison_fwb_draws <- function(
     setup$settings$p2_var
   )
 
-  # The patient weights enter the comparisons only through the refits, but,
-  # as for `sops()`, the stored patients' weights are returned with the draws
+  # The participant weights enter the comparisons only through the refits, but,
+  # as for `sops()`, the stored participants' weights are returned with the draws
   # as `fwb_weight` so the comparisons can be averaged afterwards. Supplied
-  # profiles cannot be matched to the bootstrap patients.
+  # profiles cannot be matched to the bootstrap participants.
   weight_col <- if (setup$newdata_supplied) NULL else "fwb_weight"
   if (is.null(weight_col)) {
     if (isTRUE(return_draws)) {

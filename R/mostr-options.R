@@ -20,7 +20,7 @@
 #' \describe{
 #'   \item{`mostr.max_batched_design_rows`}{Default `5e4` rows. For each visit,
 #'     the state occupancy probabilities need one design row for every profile
-#'     and every state a patient can be in before the visit. Up to this many
+#'     and every state a participant can be in before the visit. Up to this many
 #'     rows per visit, mostr builds them in one batch; above it, one previous
 #'     state at a time, which is faster and needs less memory for large
 #'     problems. The results are identical either way.}
@@ -48,7 +48,16 @@
 #'     The compiled engine keeps the design matrices of all visits in memory.
 #'     When they would need more than this, predictions use the R engine
 #'     instead, which gives the same results more slowly (about 3.6 times
-#'     slower for MVN inference in one measurement).}
+#'     slower for MVN inference in one measurement), and delta-method
+#'     inference stops with an error.}
+#'   \item{`mostr.delta_max_bytes`}{Default `256 * 1024^2` (256 MiB). The
+#'     largest single block of memory that delta-method inference
+#'     ([inferences()] with `method = "delta"`) may request: the derivatives
+#'     of each estimate with respect to each model coefficient and their
+#'     workspaces. A calculation that would need more stops with an error that
+#'     gives the size it needs. Requesting fewer rows, for example fewer
+#'     `times`, or averaging with [avg_sops()] instead of keeping one row per
+#'     profile, reduces this memory.}
 #'   \item{`mostr.posterior_working_bytes`}{Default `256 * 1024^2` (256 MiB).
 #'     For `rmsb::blrm()` fits, posterior draws are processed in groups whose
 #'     working memory stays below this value. Smaller values use less memory
@@ -70,6 +79,7 @@
 #' @aliases mostr.max_batched_design_rows
 #' @aliases mostr.second_order_working_bytes
 #' @aliases mostr.execution_plan_max_bytes
+#' @aliases mostr.delta_max_bytes
 #' @aliases mostr.posterior_working_bytes
 #' @aliases mostr.max_sops_draw_cells
 #' @aliases mostr.blrm_chunk_size
