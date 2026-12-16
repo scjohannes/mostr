@@ -449,8 +449,20 @@ mostm <- function(
     # `refit_args` holds the evaluated engine arguments, so a `ppo` given as
     # the name of a formula in the caller's frame is already that formula.
     ppo_formula <- refit_args[["ppo"]]
+    # Without `cppo`, rmsb::blrm() fits a separate `ppo` effect at every
+    # cut-point (unconstrained partial proportional odds). The prediction code
+    # of mostr scales one effect by the `cppo` scores, so it cannot use such a
+    # fit; refusing here saves the user the Stan sampling.
     if (!is.null(ppo_formula) && is.null(refit_args[["cppo"]])) {
-      stop_blrm_ppo_without_cppo()
+      mostr_abort(
+        "For `engine = \"blrm\"`, give `cppo` with `ppo`. mostr predicts only from ",
+        "constrained partial proportional-odds `blrm` fits, in which the `ppo` ",
+        "effects change across the cut-points between states as `cppo` says. ",
+        "For example, `cppo = function(y) as.numeric(y)` makes them change ",
+        "linearly across the cut-points. Without `cppo`, `rmsb::blrm()` fits a ",
+        "separate effect at every cut-point, which `sops()` and the other state ",
+        "occupancy functions can't use."
+      )
     }
   }
   type <- match.arg(type)
@@ -485,7 +497,13 @@ mostm <- function(
   mostm_check_strata(formula, engine)
 
   if (missing(id_var) || is.null(id_var)) {
-    stop_missing_mostm_id_var()
+    mostr_abort(
+      "`mostm()` needs `id_var`, the name of the column in `data` that ",
+      "identifies patients, for example `id_var = \"id\"`. Standard errors that ",
+      "allow for correlation between the transitions of one patient, the ",
+      "stored starting row of each patient, and the bootstrap all need to know ",
+      "which rows belong to the same patient."
+    )
   }
   id_var <- validate_markov_id_var(id_var, data, "data")
   if (
@@ -570,12 +588,7 @@ mostm <- function(
       character()
     }
   )
-  fitted <- switch(
-    engine,
-    orm = mostm_fit_orm(setup, ...),
-    vglm = mostm_fit_vglm(setup, ...),
-    blrm = mostm_fit_blrm(setup, ...)
-  )
+  fitted <- engine_fit(engine, setup, ...)
 
   fit_data <- fitted$fit_data
   stored <- markov_prepare_stored_data(
@@ -636,20 +649,12 @@ mostm <- function(
     stop_unsupported_markov_link(fit$family)
   }
 
-  robust <- switch(
-    engine,
-    orm = robcov_orm(
-      fit,
-      cluster = fit_data[[id_var]],
-      type = type,
-      cadjust = cadjust
-    ),
-    vglm = robcov_vglm(
-      fit,
-      cluster = fit_data[[id_var]],
-      type = type,
-      cadjust = cadjust
-    )
+  robust <- engine_robcov(
+    engine = engine,
+    fit = fit,
+    cluster = fit_data[[id_var]],
+    type = type,
+    cadjust = cadjust
   )
   attach_data(robust)
 }
@@ -685,67 +690,31 @@ warn_dropped_patients <- function(ids, id_var, limit = 10L) {
   ))
 }
 
-mostm_fit_orm <- function(setup, ...) {
-  formula <- setup$formula
-  data <- setup$data
-  subset_rows <- setup$subset_rows
-  fit_call <- quote(rms::orm(
-    formula = formula,
-    data = data,
-    ...,
-    x = TRUE,
-    y = TRUE
-  ))
-  if (!is.null(setup$prior_weight_column)) {
-    fit_call$weights <- as.name(setup$prior_weight_column)
-  }
-  if (!is.null(subset_rows)) {
-    fit_call$subset <- quote(subset_rows)
-  }
-  # With weights, rms::orm() warns that its own bootstrap ignores them; see
-  # suppress_orm_weights_warning() for why mostr hides that one warning.
-  fit <- suppress_orm_weights_warning(eval(fit_call))
-  # When its fitting algorithm fails, rms::orm() returns an object that holds
-  # only `fail = TRUE` instead of stopping.
-  if (isTRUE(fit$fail)) {
-    stop_failed_orm_fit()
+# Capture the values of the arguments a user passed to `mostm()`.
+# Bootstrap and FWB refits reuse these values instead of re-evaluating the
+# stored call's argument expressions, which may refer to variables that exist
+# only in the user's fitting frame or that changed after fitting. Arguments
+# evaluated inside `data` (or replaced at refit time) are not captured.
+markov_capture_refit_args <- function(call, env, formal_names, ...) {
+  skip <- c("data", "subset", "weights", "etastart", "mustart", "offset")
+  call_names <- setdiff(names(call)[-1L], "")
+  out <- list()
+
+  for (nm in intersect(call_names, setdiff(formal_names, c("...", skip)))) {
+    out[nm] <- list(get(nm, envir = env, inherits = FALSE))
   }
 
-  fit_frame <- markov_rms_model_frame(
-    formula,
-    data,
-    setup$dots,
-    subset = subset_rows,
-    weight_column = setup$prior_weight_column,
-    eval_env = setup$eval_env
-  )
-  list(fit = fit, fit_data = markov_align_model_data(data, fit_frame))
-}
-
-mostm_fit_blrm <- function(setup, ...) {
-  formula <- setup$formula
-  data <- setup$data
-  subset_rows <- setup$subset_rows
-  fit_call <- quote(rmsb::blrm(
-    formula = formula,
-    data = data,
-    ...,
-    x = TRUE,
-    y = TRUE
-  ))
-  if (!is.null(subset_rows)) {
-    fit_call$subset <- quote(subset_rows)
+  # Treat dot arguments separately, because they are not in formal_names.
+  dot_names <- ...names()
+  for (i in seq_len(...length())) {
+    nm <- dot_names[[i]]
+    if (is.null(nm) || is.na(nm) || !nzchar(nm) || nm %in% skip) {
+      next
+    }
+    out[nm] <- list(...elt(i))
   }
-  fit <- eval(fit_call)
 
-  fit_frame <- markov_rms_model_frame(
-    formula,
-    data,
-    setup$dots,
-    subset = subset_rows,
-    eval_env = setup$eval_env
-  )
-  list(fit = fit, fit_data = markov_align_model_data(data, fit_frame))
+  out
 }
 
 # Arguments that mostm() handles itself or that every engine fit must keep.
@@ -785,15 +754,6 @@ mostm_engine_args <- function(engine) {
     return(NULL)
   }
   setdiff(unique(args), c(mostm_fixed_args(), "..."))
-}
-
-# VGAM adds the control settings of categorical families, such as
-# VGAM::cumulative(), to those of VGAM::vglm.control().
-vglm_categorical_control <- function() {
-  tryCatch(
-    utils::getFromNamespace("vglm.VGAMcategorical.control", "VGAM"),
-    error = function(e) function() NULL
-  )
 }
 
 mostm_check_engine_args <- function(engine, dots, values) {
@@ -900,22 +860,6 @@ mostm_check_vglm_xij <- function(values) {
     "predictor differ between thresholds, fit a partial proportional odds ",
     "model, for example with ",
     "`family = VGAM::cumulative(reverse = TRUE, parallel = FALSE ~ x)`."
-  )
-}
-
-# Without `cppo`, rmsb::blrm() fits a separate `ppo` effect at every cut-point
-# (unconstrained partial proportional odds). The prediction code of mostr
-# scales one effect by the `cppo` scores, so it cannot use such a fit; refusing
-# here saves the user the Stan sampling.
-stop_blrm_ppo_without_cppo <- function() {
-  mostr_abort(
-    "For `engine = \"blrm\"`, give `cppo` with `ppo`. mostr predicts only from ",
-    "constrained partial proportional-odds `blrm` fits, in which the `ppo` ",
-    "effects change across the cut-points between states as `cppo` says. ",
-    "For example, `cppo = function(y) as.numeric(y)` makes them change ",
-    "linearly across the cut-points. Without `cppo`, `rmsb::blrm()` fits a ",
-    "separate effect at every cut-point, which `sops()` and the other state ",
-    "occupancy functions can't use."
   )
 }
 

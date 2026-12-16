@@ -59,16 +59,6 @@ validate_markov_id_var <- function(id_var, data, data_arg = "data") {
   id_var
 }
 
-stop_missing_mostm_id_var <- function() {
-  mostr_abort(
-    "`mostm()` needs `id_var`, the name of the column in `data` that ",
-    "identifies patients, for example `id_var = \"id\"`. Standard errors that ",
-    "allow for correlation between the transitions of one patient, the ",
-    "stored starting row of each patient, and the bootstrap all need to know ",
-    "which rows belong to the same patient."
-  )
-}
-
 warn_duplicate_markov_id_time <- function(data, id_var, time_var = "time") {
   key <- data[c(id_var, time_var)]
   if (anyDuplicated(key) == 0L) {
@@ -100,33 +90,6 @@ warn_duplicate_markov_id_time <- function(data, id_var, time_var = "time") {
   )
 
   invisible(NULL)
-}
-
-# Capture the values of the arguments a user passed to `mostm()`.
-# Bootstrap and FWB refits reuse these values instead of re-evaluating the
-# stored call's argument expressions, which may refer to variables that exist
-# only in the user's fitting frame or that changed after fitting. Arguments
-# evaluated inside `data` (or replaced at refit time) are not captured.
-markov_capture_refit_args <- function(call, env, formal_names, ...) {
-  skip <- c("data", "subset", "weights", "etastart", "mustart", "offset")
-  call_names <- setdiff(names(call)[-1L], "")
-  out <- list()
-
-  for (nm in intersect(call_names, setdiff(formal_names, c("...", skip)))) {
-    out[nm] <- list(get(nm, envir = env, inherits = FALSE))
-  }
-
-  # Treat dot arguments separately, because they are not in formal_names.
-  dot_names <- ...names()
-  for (i in seq_len(...length())) {
-    nm <- dot_names[[i]]
-    if (is.null(nm) || is.na(nm) || !nzchar(nm) || nm %in% skip) {
-      next
-    }
-    out[nm] <- list(...elt(i))
-  }
-
-  out
 }
 
 # Name of the column in which `mostm()` stores row weights. Stored refit
@@ -302,19 +265,6 @@ markov_inherit_engine <- function(model, source) {
 
 markov_model_data <- function(model) {
   markov_model_metadata_attr(model, "markov_data")
-}
-
-# The states that occur as the previous state in the data the model was fitted
-# to, as labels, or NULL when the fit does not carry those data. An absorbing
-# state never occurs there: a patient in it has no further transition, so the
-# model has no linear predictor for it as a previous state.
-markov_fitted_previous_states <- function(model, p_var) {
-  model_data <- markov_model_data(model)
-  if (is.null(model_data) || !p_var %in% names(model_data)) {
-    return(NULL)
-  }
-  values <- model_data[[p_var]]
-  unique(as_state_labels(values[!is.na(values)]))
 }
 
 markov_model_id_var <- function(model, id_var = NULL) {
@@ -827,7 +777,10 @@ markov_bootstrap_starting_rows <- function(
   data[rows, , drop = FALSE]
 }
 
-ensure_markov_rowid <- function(data) {
+assign_markov_rowid <- function(data) {
   data$rowid <- seq_len(nrow(data))
   data
 }
+
+# Temporary Wave 2A internal alias (swept in Wave 2B).
+ensure_markov_rowid <- assign_markov_rowid

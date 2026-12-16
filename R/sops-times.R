@@ -372,3 +372,141 @@ format_sop_visit_list <- function(labels, limit = 5L) {
   }
   paste0(paste(labels[-n], collapse = ", "), ", and ", labels[n])
 }
+
+get_time_info <- function(model, data, time_var) {
+  values <- if (!is.null(time_var) && time_var %in% names(data)) {
+    data[[time_var]]
+  } else {
+    NULL
+  }
+  model_levels <- if (!is.null(model)) {
+    model_factor_levels(model, time_var)
+  } else {
+    NULL
+  }
+  fitted_time <- if (!is.null(model) && !is.null(time_var)) {
+    markov_model_refit_data(model)[[time_var]]
+  }
+
+  # When the fit's time column is a factor, the fitted levels decide, whatever
+  # the type of the prediction rows' time column: a vglm fit with factor time
+  # given numeric or character times otherwise treated time as numeric, so
+  # requested `times` were neither checked against the fitted levels nor
+  # turned into factors (issue #44). Only then: the engines record levels for
+  # character time in the formula as well, sorted alphabetically, and taking
+  # them would run character visits in that order instead of the requested
+  # one (issue #51). So with any other fitted time, or a fit without its
+  # stored data, the rows' time column decides: a factor, or no column, takes
+  # the fitted levels; numbers and characters stay as they are.
+  levels <- NULL
+  ordered <- FALSE
+  if (is.factor(fitted_time) || is.factor(values) || is.null(values)) {
+    levels <- model_levels %||% (if (is.factor(values)) levels(values))
+    ordered <- is.ordered(values)
+  }
+
+  list(
+    is_factor = !is.null(levels),
+    levels = levels,
+    ordered = ordered
+  )
+}
+
+default_sop_times <- function(data, time_var, default) {
+  if (default == "fast") {
+    if (!is.null(time_var) && time_var %in% names(data)) {
+      return(sort(unique(data[[time_var]])))
+    }
+    return(1)
+  }
+
+  if (is.null(time_var) || !time_var %in% names(data)) {
+    mostr_abort("`times` must be specified if `time_var` is not in data.")
+  }
+
+  sort(unique(data[[time_var]]))
+}
+
+coerce_visit_times <- function(times, time_info, time_var) {
+  labels <- as.character(times)
+  bad <- is.na(match(labels, time_info$levels))
+  if (any(bad)) {
+    bad_values <- unique(labels[bad])
+    mostr_abort(
+      "Requested visit values are not among fitted factor levels for `",
+      time_var,
+      "`: ",
+      paste(utils::head(bad_values, 5), collapse = ", "),
+      if (length(bad_values) > 5) " ..." else ""
+    )
+  }
+
+  factor(
+    labels,
+    levels = time_info$levels,
+    ordered = isTRUE(time_info$ordered)
+  )
+}
+
+resolve_sop_times <- function(
+  model,
+  data,
+  times,
+  time_var,
+  default = c("unique", "fast")
+) {
+  default <- match.arg(default)
+  time_info <- get_time_info(model, data, time_var)
+
+  if (is.null(times)) {
+    times <- if (time_info$is_factor) {
+      time_info$levels
+    } else {
+      default_sop_times(data, time_var, default)
+    }
+  }
+
+  if (time_info$is_factor) {
+    times <- coerce_visit_times(times, time_info, time_var)
+  }
+
+  list(times = times, time_info = time_info)
+}
+
+assign_sop_time <- function(data, time_var, value, time_info) {
+  if (isTRUE(time_info$is_factor)) {
+    data[[time_var]] <- factor(
+      as.character(value),
+      levels = time_info$levels,
+      ordered = isTRUE(time_info$ordered)
+    )
+  } else {
+    data[[time_var]] <- value
+  }
+  data
+}
+
+# The gap since the previous requested visit, for a model fitted with
+# `gap_var`. The first transition's gap is its own time, the time since time
+# 0; `?mostm` and the "Choosing visits" section of `?sops` document this rule.
+# `mostm()` accepts `gap_var` only with numeric time, so the times can be
+# subtracted.
+assign_sop_gap <- function(data, gap_var, times, index) {
+  if (is.null(gap_var)) {
+    return(data)
+  }
+  data[[gap_var]] <- if (index == 1L) {
+    times[index]
+  } else {
+    times[index] - times[index - 1L]
+  }
+  data
+}
+
+# Set the columns of visit `index` of `times`: the time column and the gap
+# since the previous visit, as named in `settings`. Time terms of the formula,
+# such as `rcs(time, 4)`, are evaluated from the time column.
+assign_sop_visit <- function(data, settings, times, index, time_info) {
+  data <- assign_sop_time(data, settings$time_var, times[index], time_info)
+  assign_sop_gap(data, settings$gap_var, times, index)
+}

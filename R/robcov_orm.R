@@ -140,7 +140,7 @@ markov_correlation_positive_definite <- function(x) {
   min(eigenvalues) > tolerance
 }
 
-orm_case_weights <- function(model, n) {
+validate_orm_case_weights <- function(model, n) {
   weights <- model$weights
   if (is.null(weights) || length(weights) == 0L) {
     return(rep(1, n))
@@ -155,6 +155,9 @@ orm_case_weights <- function(model, n) {
   }
   as.numeric(weights)
 }
+
+# Temporary Wave 2A internal alias (swept in Wave 2B).
+orm_case_weights <- validate_orm_case_weights
 
 # Since rms 8.2-0, the "LM" algorithm relaxes its damping slowly (by 1.5 instead
 # of 10 after each accepted step), so it often needs more than orm()'s default
@@ -382,7 +385,7 @@ robcov_orm <- function(
   ) {
     mostr_abort("Observation-level orm scores are incomplete or misaligned.")
   }
-  weights <- orm_case_weights(fit, n)
+  weights <- validate_orm_case_weights(fit, n)
   weighted <- any(weights != 1)
   represented <- weights > 0
   n_represented <- sum(represented)
@@ -503,11 +506,11 @@ compute_scores_orm <- function(model) {
   }
 
   beta <- stats::coef(model)
-  Gamma <- get_effective_coefs(model, beta = beta) # builds the linear predictors
+  Gamma <- model_gamma_matrix(model, beta = beta) # builds the linear predictors
   X <- cbind("(Intercept)" = 1, as.matrix(model$x))
   X <- X[, colnames(Gamma), drop = FALSE]
 
-  eta <- X %*% t(Gamma)
+  eta <- tcrossprod(X, Gamma)
 
   y_levels <- as_state_labels(model$yunique)
   y_idx <- match(as_state_labels(model$y), y_levels)
@@ -583,7 +586,7 @@ compute_scores_orm <- function(model) {
   intercept_scores <- d_eta
   slope_scores <- as.matrix(model$x) * rowSums(d_eta)
   scores <- cbind(intercept_scores, slope_scores)
-  weights <- orm_case_weights(model, n)
+  weights <- validate_orm_case_weights(model, n)
   scores <- scores * weights
   colnames(scores) <- names(beta)
   scores

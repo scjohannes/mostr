@@ -42,30 +42,9 @@ markov_model_ylevels <- function(model, y_levels = NULL) {
     return(y_levels)
   }
 
-  if (inherits(model, "vglm")) {
-    out <- tryCatch(model@extra$colnames.y, error = function(e) NULL)
-    if (!is.null(out)) {
-      return(out)
-    }
-  }
-  if (inherits(model, "robcov_vglm")) {
-    out <- model$extra$colnames.y %||%
-      tryCatch(model$vglm_fit@extra$colnames.y, error = function(e) NULL)
-    if (!is.null(out)) {
-      return(out)
-    }
-  }
-  if (inherits(model, "blrm")) {
-    out <- model$ylevels
-    if (!is.null(out)) {
-      return(out)
-    }
-  }
-  if (inherits(model, "orm")) {
-    out <- model$yunique
-    if (!is.null(out)) {
-      return(out)
-    }
+  out <- model_ylevels(model)
+  if (!is.null(out)) {
+    return(out)
   }
 
   mostr_abort("`y_levels` cannot be NULL.")
