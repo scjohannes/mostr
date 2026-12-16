@@ -9,6 +9,45 @@ test_that("the package exposes Markov workflows without removed APIs", {
     "\\1",
     grep("^export\\(", namespace_lines, value = TRUE)
   )
+  declared_s3_methods <- sub(
+    "^S3method\\(([^,]+),([^)]+)\\)$",
+    "\\1.\\2",
+    grep("^S3method\\(", namespace_lines, value = TRUE)
+  )
+  expected_exports <- c(
+    "avg_comparisons",
+    "avg_sops",
+    "avg_state_time",
+    "comparisons",
+    "get_draws",
+    "inferences",
+    "interpolate_sops",
+    "mostm",
+    "plot_comparisons",
+    "plot_correlation",
+    "plot_lp_difference",
+    "plot_sops",
+    "plot_time",
+    "plot_transitions",
+    "plot_variogram",
+    "prepare_markov_data",
+    "sim_markov",
+    "soprob_markov",
+    "sops",
+    "state_time"
+  )
+  expected_s3_methods <- c(
+    "coef.mostm",
+    "formula.mostm",
+    "logLik.mostm",
+    "print.mostm",
+    "print.summary.mostm",
+    "summary.mostm",
+    "vcov.mostm"
+  )
+  expect_setequal(declared_exports, expected_exports)
+  expect_setequal(declared_s3_methods, expected_s3_methods)
+
   argument_names <- function(funs) {
     unique(unlist(lapply(funs, function(fun) names(formals(fun)))))
   }
@@ -47,7 +86,9 @@ test_that("the package exposes Markov workflows without removed APIs", {
         "sim_trajectories_markov",
         "sim_actt1_markov",
         "sim_actt2_markov",
-        "sim_violet_markov"
+        "sim_violet_markov",
+        "bootstrap_model_coefs",
+        "get_effective_coefs"
       ),
       within = ls(asNamespace("mostr"), all.names = TRUE),
       present = FALSE
@@ -59,14 +100,31 @@ test_that("the package exposes Markov workflows without removed APIs", {
         "mostm",
         "sops",
         "avg_sops",
+        "state_time",
         "avg_state_time",
+        "comparisons",
         "avg_comparisons",
         "inferences",
-        "time_in_state",
-        "bootstrap_model_coefs"
+        "get_draws"
       ),
       within = getNamespaceExports("mostr"),
       present = TRUE
+    ),
+    list(
+      label = "unexported internal helpers",
+      names = c(
+        "robcov_vglm",
+        "get_vcov_robust",
+        "set_coef",
+        "time_in_state",
+        "bootstrap_analysis_wrapper",
+        "apply_to_bootstrap",
+        "fast_group_bootstrap",
+        "materialize_bootstrap_sample_indexed",
+        "drop_absent_states"
+      ),
+      within = declared_exports,
+      present = FALSE
     ),
     list(
       label = "separate refit data in SOP functions",
@@ -93,26 +151,8 @@ test_that("the package exposes Markov workflows without removed APIs", {
       present = TRUE
     ),
     list(
-      label = "data argument of bootstrap_model_coefs()",
-      names = "data",
-      within = argument_names(list(bootstrap_model_coefs)),
-      present = FALSE
-    ),
-    list(
-      label = "low-level bootstrap helpers in the declared exports",
-      names = c(
-        "bootstrap_analysis_wrapper",
-        "apply_to_bootstrap",
-        "fast_group_bootstrap",
-        "materialize_bootstrap_sample_indexed",
-        "drop_absent_states"
-      ),
-      within = declared_exports,
-      present = FALSE
-    ),
-    list(
       label = "inference functions in the declared exports",
-      names = c("inferences", "bootstrap_model_coefs"),
+      names = "inferences",
       within = declared_exports,
       present = TRUE
     )

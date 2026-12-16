@@ -266,7 +266,7 @@ test_that("time_in_state() on SOPs matches avg_state_time() and state_time() (R1
         baseline_time = grid$baseline_time,
         target_times = grid$target_times
       )
-      totals <- time_in_state(
+      totals <- mostr:::time_in_state(
         average,
         state_sets = set,
         time_map = time_map,
@@ -283,7 +283,7 @@ test_that("time_in_state() on SOPs matches avg_state_time() and state_time() (R1
     # One total per profile from sops() on the stored profiles; every third
     # set-up, as it is slow.
     if (index %% 3L == 1L) {
-      per_profile <- time_in_state(
+      per_profile <- mostr:::time_in_state(
         grid_call(sops, cell),
         state_sets = "1",
         time_map = time_map
@@ -301,8 +301,8 @@ test_that("time_in_state() on SOPs matches avg_state_time() and state_time() (R1
     tested <- inferences(average, method = "delta", vcov = "conditional", null = 0.5)
     expect_lt(
       grid_gap(
-        suppressWarnings(time_in_state(tested, state_sets = "1", time_map = time_map)),
-        time_in_state(average, state_sets = "1", time_map = time_map),
+        suppressWarnings(mostr:::time_in_state(tested, state_sets = "1", time_map = time_map)),
+        mostr:::time_in_state(average, state_sets = "1", time_map = time_map),
         "tx",
         "total_time"
       ),

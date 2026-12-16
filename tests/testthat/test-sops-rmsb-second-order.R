@@ -24,8 +24,7 @@ make_fake_blrm <- function(
 tx_blrm_design <- fake_blrm_design("tx", tau_var = "tx")
 
 test_that("Markov workflows reject raw blrm fits", {
-  model <- make_fake_blrm()
-  attr(model, "markov_engine") <- NULL
+  model <- make_fake_blrm()$fit
 
   expect_error(
     mostr:::validate_markov_model(model),
@@ -264,7 +263,7 @@ test_that("compiled second-order ORM plans match the reference recursion", {
   )
   actual <- mostr:::run_sop_execution_plan(
     plan,
-    mostr:::get_effective_coefs(model)
+    mostr:::model_gamma_matrix(model)
   )
   expected <- mostr:::soprob_markov_r_engine(
     model,
@@ -333,7 +332,7 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
   expected_array <- function(draw_indices, random_effects) {
     out <- array(0, dim = c(length(draw_indices), nrow(newdata), 3L))
     for (d in seq_along(draw_indices)) {
-      draw <- model$draws[draw_indices[d], ]
+      draw <- model$fit$draws[draw_indices[d], ]
       for (i in seq_len(nrow(newdata))) {
         u <- if (random_effects) gamma[draw_indices[d], newdata$id[i]] else 0
         eta <- draw[c("y>=2", "y>=3")] + newdata$tx[i] * draw[["tx"]] + u
@@ -370,9 +369,9 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
 
   # Constrained partial proportional odds: cppo(y) = y - 1 scales the tau
   # effect by 1 at the first cut-point and 2 at the second.
-  ppo_draws <- cbind(model$draws, tau_tx = c(0.10, -0.20, 0.15))
+  ppo_draws <- cbind(model$fit$draws, tau_tx = c(0.10, -0.20, 0.15))
   ppo_model <- make_fake_blrm(draws = ppo_draws, pppo = 1L)
-  ppo_model$cppo <- function(y) as.numeric(y) - 1
+  ppo_model$fit$cppo <- function(y) as.numeric(y) - 1
   ppo <- mostr:::predict_blrm_response_markov(
     ppo_model,
     newdata[1, , drop = FALSE],
@@ -385,7 +384,7 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
   )
 
   cppo_string_test <- function(y) as.numeric(y) - 1
-  ppo_model$cppo <- "cppo_string_test"
+  ppo_model$fit$cppo <- "cppo_string_test"
   ppo_string <- mostr:::predict_blrm_response_markov(
     ppo_model,
     newdata[1, , drop = FALSE],
@@ -393,7 +392,7 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
   )
   expect_equal(ppo_string, ppo, tolerance = 1e-12)
 
-  ppo_model$cppo <- "function(y) as.numeric(y) - 1"
+  ppo_model$fit$cppo <- "function(y) as.numeric(y) - 1"
   expect_error(
     mostr:::predict_blrm_response_markov(
       ppo_model,
@@ -473,9 +472,8 @@ test_that("avg_sops() streams and summarizes blrm posterior draws", {
   )
   colnames(gamma) <- c("a", "b")
   model <- make_fake_blrm(gamma_draws = gamma)
-  model$clusterInfo <- list(name = "subject", cluster = c("a", "b"))
+  model$fit$clusterInfo <- list(name = "subject", cluster = c("a", "b"))
   # As for `mostm(..., id_var = "subject")` with `cluster(subject)`
-  attr(model, "markov_id_var") <- "subject"
   model <- with_fit_settings(model, id_var = "subject")
   newdata <- data.frame(
     subject = c("a", "b"),
@@ -489,7 +487,8 @@ test_that("avg_sops() streams and summarizes blrm posterior draws", {
     blrm_design_matrix = tx_blrm_design,
     get_blrm_gamma_draws = function(model, draw_indices) {
       gamma_calls <<- gamma_calls + 1L
-      model$gamma_draws[draw_indices, , drop = FALSE]
+      raw <- if (inherits(model, "mostm")) model$fit else model
+      raw$gamma_draws[draw_indices, , drop = FALSE]
     },
     {
       withr::local_options(list(mostr.blrm_avg_chunk_size = 1L))

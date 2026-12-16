@@ -139,7 +139,7 @@ test_that("a vglm design with a missing value is refused rather than shortened",
   profiles$bmi[1] <- NA
 
   expect_error(
-    model_design_matrix(fit$vglm_fit %||% fit, profiles),
+    model_design_matrix(fit$fit %||% fit, profiles),
     "missing values in 1 of the 2 prediction rows, in columns `bmi`",
     class = "mostr_error"
   )
@@ -297,15 +297,17 @@ known_bug_blrm <- function() {
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time", "yprev")
   model <- fake_blrm(coefficients)
-  model$sformula <- y ~ tx + time + yprev
+  model$fit$sformula <- y ~ tx + time + yprev
+  profiles <- data.frame(
+    id = c("a", "b"),
+    tx = c(0, 1),
+    yprev = factor(c(1, 2), levels = 1:3),
+    time = 1
+  )
+  model$data$refit <- profiles
   list(
     model = model,
-    profiles = data.frame(
-      id = c("a", "b"),
-      tx = c(0, 1),
-      yprev = factor(c(1, 2), levels = 1:3),
-      time = 1
-    )
+    profiles = profiles
   )
 }
 

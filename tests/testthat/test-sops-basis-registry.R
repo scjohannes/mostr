@@ -60,9 +60,9 @@ test_that("lsp time bases give the same SOPs through the compiled plan and the R
   )
 
   # The vglm engine splits the lsp basis into one column per piece.
-  expect_equal(attr(vglm_fit, "markov_split_assign", exact = TRUE), TRUE)
+  expect_equal(attr(vglm_fit$fit, "markov_split_assign", exact = TRUE), TRUE)
   expect_length(
-    grep("lsp\\(", names(vglm_fit$vglm_fit@constraints), value = TRUE),
+    grep("lsp\\(", names(vglm_fit$fit@constraints), value = TRUE),
     3L
   )
 
@@ -74,7 +74,7 @@ test_that("lsp time bases give the same SOPs through the compiled plan and the R
   ))
   # The plan compiler takes the fitted model inside the vglm engine's wrapper.
   cases <- list(
-    list(label = "vglm", fit = vglm_fit, plan_model = vglm_fit$vglm_fit),
+    list(label = "vglm", fit = vglm_fit, plan_model = vglm_fit$fit),
     list(label = "orm", fit = orm_fit, plan_model = orm_fit)
   )
   args <- list(newdata = baseline, times = 1:8)
@@ -103,7 +103,7 @@ test_that("lsp time bases give the same SOPs through the compiled plan and the R
     expect_s3_class(plan, "markov_sop_exec_plan")
     planned <- mostr:::run_sop_execution_plan(
       plan,
-      mostr:::get_effective_coefs(case$plan_model)
+      mostr:::model_gamma_matrix(case$plan_model)
     )
     expect_equal(
       unname(planned),

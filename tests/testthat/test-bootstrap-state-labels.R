@@ -101,7 +101,7 @@ test_that("a resample that lacks a state is relabelled whatever the response is 
 
 # Covariate factors are not states: their levels must neither hide a missing
 # state nor be renumbered.
-test_that("bootstrap_model_coefs() relabels only the response and yprev", {
+test_that("bootstrap refits relabel only the response and yprev", {
   skip_on_cran()
   case <- make_comparisons_case()
   data <- case$data
@@ -115,20 +115,34 @@ test_that("bootstrap_model_coefs() relabels only the response and yprev", {
     absorb = 3,
     engine = "vglm"
   )
-  local_mocked_bindings(fast_group_bootstrap = resample_never_absorbed(data))
-  as_factor <- bootstrap_model_coefs(fit, n_draws = 1)
-  as_number <- bootstrap_model_coefs(case$model, n_draws = 1)
-  expect_equal(as_factor$tx1, as_number$tx, tolerance = 1e-8)
+  never_absorbed <- data[!data$id %in% unique(data$id[data$y == 3]), , drop = FALSE]
+  as_factor <- mostr:::bootstrap_analysis_wrapper(
+    boot_data = never_absorbed,
+    model = fit,
+    factor_cols = character(0),
+    original_data = data
+  )
+  as_number <- mostr:::bootstrap_analysis_wrapper(
+    boot_data = case$data[!case$data$id %in% unique(case$data$id[case$data$y == 3]), , drop = FALSE],
+    model = case$model,
+    factor_cols = character(0),
+    original_data = case$data
+  )
+  expect_equal(
+    unname(stats::coef(as_factor$model)["tx1"]),
+    unname(stats::coef(as_number$model)["tx"]),
+    tolerance = 1e-8
+  )
   # One threshold is left of the original two.
-  expect_true(is.finite(as_factor[["(Intercept)"]]))
-  expect_false("(Intercept):2" %in% names(as_factor))
+  expect_true(is.finite(stats::coef(as_factor$model)[["(Intercept)"]]))
+  expect_false("(Intercept):2" %in% names(stats::coef(as_factor$model)))
 })
 
 # The previous-state column is the one named in `mostm(p_var = )`, whatever it
 # is called. A resample that lacks a state must drop that state's level from
 # it, as from a column called `yprev`; `rms::orm()` cannot fit with an empty
 # level.
-test_that("bootstrap_model_coefs() drops absent states from a renamed previous-state column", {
+test_that("bootstrap refits drop absent states from a renamed previous-state column", {
   skip_on_cran()
   skip_if_not_installed("rms")
   data <- make_test_data(n_patients = 120, times = 1:6, seed = 9461)
@@ -149,30 +163,26 @@ test_that("bootstrap_model_coefs() drops absent states from a renamed previous-s
     absorb = 6
   )
 
-  # Every resample holds only the patients who were never in state 1.
+  # Resample holding only the participants who were never in state 1.
   ids <- setdiff(unique(data$id), data$id[data$y == 1 | data$yprev == 1])
-  local_mocked_bindings(
-    fast_group_bootstrap = function(data, id_var, n_boot) {
-      replicate(
-        n_boot,
-        data.frame(original_id = ids, new_id = paste0(ids, "_1"), boot_id = 1),
-        simplify = FALSE
-      )
-    }
+  boot_yprev <- data[data$id %in% ids, , drop = FALSE]
+  boot_renamed <- renamed[renamed$id %in% ids, , drop = FALSE]
+  refit_yprev <- mostr:::bootstrap_analysis_wrapper(
+    boot_data = boot_yprev,
+    model = fit_yprev,
+    factor_cols = c("y", "yprev"),
+    original_data = data
   )
-  # The resamples also lack the reference level 1 of the previous state, so
-  # both calls warn that the intercepts and previous-state coefficients are NA.
-  expect_warning(
-    with_yprev <- bootstrap_model_coefs(fit_yprev, n_draws = 1),
-    "1 of the 1"
+  refit_renamed <- mostr:::bootstrap_analysis_wrapper(
+    boot_data = boot_renamed,
+    model = fit_renamed,
+    factor_cols = c("y", "prev_state"),
+    original_data = renamed
   )
-  expect_warning(
-    with_renamed <- bootstrap_model_coefs(fit_renamed, n_draws = 1),
-    "`prev_state`"
-  )
+  expect_false("1" %in% levels(refit_renamed$data$prev_state))
   expect_equal(
-    unname(unlist(with_renamed)),
-    unname(unlist(with_yprev)),
+    unname(stats::coef(refit_renamed$model)),
+    unname(stats::coef(refit_yprev$model)),
     tolerance = 1e-8
   )
 })

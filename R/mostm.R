@@ -756,7 +756,10 @@ validate_mostm <- function(x) {
     )
   }
 
-  if (is.null(x$fit) || !inherits(x$fit, engine)) {
+  is_blrm_standata <- identical(engine, "blrm") &&
+    is.list(x$fit) &&
+    isTRUE(x$data$refit_args$standata)
+  if (is.null(x$fit) || (!inherits(x$fit, engine) && !is_blrm_standata)) {
     mostr_abort(
       "`mostm` object with `engine = \"",
       engine,

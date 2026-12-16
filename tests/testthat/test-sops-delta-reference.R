@@ -193,7 +193,7 @@ delta_reference_fits <- local({
         id_var = "id",
         absorb = 6
       ))
-      vglm_fit <- make_test_model(data)$vglm_fit
+      vglm_fit <- make_test_model(data)$fit
       equidistant_fit <- suppressWarnings(mostm(
         ordered(y) ~ time_lin + time_nlin_1 + tx + yprev,
         family = VGAM::cumulative(
@@ -205,7 +205,7 @@ delta_reference_fits <- local({
         id_var = "id",
         absorb = 6,
         engine = "vglm"
-      ))$vglm_fit
+      ))$fit
       baseline <- data[!duplicated(data$id), , drop = FALSE]
       baseline <- baseline[1:4, , drop = FALSE]
       value <<- list(
@@ -341,7 +341,7 @@ test_that("factor-time delta plans match the independent reference", {
       id_var = "id",
       first_followup_time = "1",
       engine = "vglm"
-    ))$vglm_fit
+    ))$fit
   )
 
   for (model in models) {

@@ -21,7 +21,7 @@ local_robcov_orm_case <- local({
 })
 
 orm_test_row_loglik <- function(model, row, coefficient) {
-  gamma <- get_effective_coefs(model, beta = coefficient)
+  gamma <- mostr:::model_gamma_matrix(model, beta = coefficient)
   design <- cbind("(Intercept)" = 1, as.matrix(model$x))
   design <- design[, colnames(gamma), drop = FALSE]
   eta <- design[row, , drop = FALSE] %*% t(gamma)
@@ -82,13 +82,13 @@ test_that("orm robust covariance is preserved when time units change", {
   units <- ifelse(names(stats::coef(minutes)) == "minutes", 1440, 1)
 
   expect_equal(
-    unname(minutes$orig.var * outer(units, units)),
-    unname(days$orig.var),
+    unname(stats::vcov(minutes, type = "model") * outer(units, units)),
+    unname(stats::vcov(days, type = "model")),
     tolerance = 1e-7
   )
   expect_equal(
-    unname(minutes$var * outer(units, units)),
-    unname(days$var),
+    unname(stats::vcov(minutes) * outer(units, units)),
+    unname(stats::vcov(days)),
     tolerance = 1e-7
   )
 })
@@ -217,17 +217,16 @@ test_that("the orm engine stores package robust covariance metadata by default",
     id_var = "id",
     absorb = 6
   )
-  metadata <- attr(fit, "markov_robust_covariance")
+  metadata <- fit$vcov$info
   n_clusters <- length(unique(case$data$id))
 
-  expect_s3_class(fit, "orm")
-  expect_equal(metadata$implementation, "mostr::robcov_orm")
-  expect_equal(metadata$backend, "orm")
+  expect_s3_class(fit, c("mostm_orm", "mostm"))
   expect_equal(metadata$type, "HC0")
   expect_true(metadata$cadjust)
   expect_equal(metadata$n_clusters, n_clusters)
   expect_equal(metadata$adjustment_factor, n_clusters / (n_clusters - 1))
-  expect_identical(metadata$covariance_identity, fit$var)
+  expect_false(is.null(fit$vcov$robust))
+  expect_false(is.null(fit$vcov$model))
 })
 
 test_that("weighted orm scores equal numerical weighted row likelihood derivatives", {
@@ -421,7 +420,7 @@ test_that("orm robust covariance explains failed fits", {
   failed <- structure(list(fail = TRUE), class = "orm")
   expect_error(robcov_orm(failed, 1:2), "could not fit the model", fixed = TRUE)
   expect_error(
-    get_vcov_robust(failed, cluster = 1:2),
+    mostr:::get_vcov_robust(failed, cluster = 1:2),
     "could not fit the model",
     fixed = TRUE
   )
@@ -454,7 +453,7 @@ test_that("orm robust covariance rejects fits that hold random effects", {
     fixed = TRUE
   )
   expect_error(
-    get_vcov_robust(random_intercept, cluster = case$data$id),
+    mostr:::get_vcov_robust(random_intercept, cluster = case$data$id),
     "random effects",
     fixed = TRUE
   )
@@ -577,9 +576,9 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     cadjust = FALSE
   )
 
-  expect_identical(get_vcov_robust(stored), stored$var)
+  expect_identical(mostr:::get_vcov_robust(stored), stored$var)
   expect_equal(
-    get_vcov_robust(stored, cluster = case$data$id),
+    mostr:::get_vcov_robust(stored, cluster = case$data$id),
     stored$var,
     tolerance = 1e-12
   )
@@ -591,7 +590,7 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     cadjust = FALSE
   )$var
   expect_equal(
-    get_vcov_robust(
+    mostr:::get_vcov_robust(
       stored,
       cluster = case$data$id,
       type = "HC0"
@@ -607,7 +606,7 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     cadjust = TRUE
   )$var
   expect_equal(
-    get_vcov_robust(
+    mostr:::get_vcov_robust(
       stored,
       cluster = case$data$id,
       cadjust = TRUE

@@ -21,8 +21,8 @@ terminology on `refactor/v1-architecture`:
    class `c("mostm_<engine>", "mostm")` and fixed slots `$fit` (raw underlying
    engine fit), `$engine`, `$settings` (`markov_settings`), `$call`,
    `$vcov = list(robust, model, info)` (all `NULL` for `"blrm"`), and `$data`
-   (`$fit`, `$refit`, `$starting_profiles`, `$refit_args`, `$prior_weight_col`,
-   `$has_prior_weights`). Seven unified S3 methods are exported: `coef.mostm()`,
+   (`$fit`, `$refit`, `$starting_profiles`, `$starting_profile_metadata`,
+   `$refit_args`, `$prior_weight_column`). Seven unified S3 methods are exported: `coef.mostm()`,
    `vcov.mostm(object, type = c("robust", "model"))`, `print.mostm()`,
    `summary.mostm()`, `print.summary.mostm()`, `logLik.mostm()`, and
    `formula.mostm()`.

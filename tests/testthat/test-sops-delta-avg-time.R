@@ -43,12 +43,12 @@ test_that("average-time conditional variance agrees with numerical derivatives",
       )
     }
     raw <- point(case$fit)
-    inferred <- inferences(raw, method = "delta", vcov = case$fit$var)
+    inferred <- inferences(raw, method = "delta", vcov = stats::vcov(case$fit))
     numerical <- numeric_jacobian(
       case$fit,
       function(model) point(model)$estimate
     )
-    covariance <- case$fit$var[colnames(numerical), colnames(numerical)]
+    covariance <- stats::vcov(case$fit)[colnames(numerical), colnames(numerical)]
     expected <- numerical %*% covariance %*% t(numerical)
 
     expect_equal(inferred$estimate, raw$estimate, tolerance = 1e-12)
@@ -58,7 +58,7 @@ test_that("average-time conditional variance agrees with numerical derivatives",
       tolerance = 2e-6
     )
     expect_equal(
-      unname(stats::vcov(inferred)),
+      unname(mostr:::delta_vcov(inferred)),
       unname(expected),
       tolerance = 2e-6
     )
@@ -145,7 +145,7 @@ test_that("unconditional average time includes baseline sampling and joint covar
     tolerance = 1e-12
   )
   expect_equal(
-    unname(stats::vcov(inferred)),
+    unname(mostr:::delta_vcov(inferred)),
     unname(covariance),
     tolerance = 1e-12
   )
@@ -161,7 +161,7 @@ test_that("unconditional average time includes baseline sampling and joint covar
   expect_lt(max(inferred$std.error[inferred$state_set == "all"]), 1e-10)
   selected_rows <- c(1L, 3L)
   expect_equal(
-    unname(stats::vcov(inferred, rows = selected_rows)),
+    unname(mostr:::delta_vcov(inferred, rows = selected_rows)),
     unname(covariance[selected_rows, selected_rows]),
     tolerance = 1e-12
   )
@@ -188,8 +188,8 @@ test_that("real-time covariance respects omitted anchors and zero-length interva
     inferences(method = "delta")
   expect_equal(anchored$estimate, unanchored$estimate, tolerance = 1e-12)
   expect_equal(
-    stats::vcov(anchored),
-    stats::vcov(unanchored),
+    mostr:::delta_vcov(anchored),
+    mostr:::delta_vcov(unanchored),
     tolerance = 1e-12
   )
 
@@ -218,7 +218,7 @@ test_that("unconditional observed-cohort times agree with patient-weight refits"
   )
   inferred <- inferences(point, method = "delta")
   analytical <- attr(inferred, "analytical")
-  fit_data <- attr(case$fit, "markov_data")
+  fit_data <- case$fit$data$fit
   baseline <- attr(point, "newdata_pred")
   n <- nrow(baseline)
   patient_ids <- as.character(baseline$id[c(
@@ -241,11 +241,11 @@ test_that("unconditional observed-cohort times agree with patient-weight refits"
           control = VGAM::vglm.control(epsilon = 1e-10, maxit = 100)
         )
         individual <- sops(
-          set_coef(case$fit, stats::coef(fitted)),
+          mostr:::set_coef(case$fit, stats::coef(fitted)),
           newdata = baseline,
           times = case$times
         )
-        total <- time_in_state(
+        total <- mostr:::time_in_state(
           individual,
           state_sets = c("1", "2"),
           time_map = case$time_map,
@@ -297,7 +297,7 @@ starting_state_manual_time <- function(case, state, state_sets, target_times) {
     newdata = baseline,
     times = case$times
   )
-  mean(time_in_state(
+  mean(mostr:::time_in_state(
     individual,
     state_sets = state_sets,
     time_map = case$time_map,
@@ -375,7 +375,7 @@ test_that("counterfactual starting states allow only conditional variance", {
   covariance <- stats::vcov(case$fit)[colnames(numerical), colnames(numerical)]
   expect_equal(inferred$estimate, point$estimate, tolerance = 1e-12)
   expect_equal(
-    unname(stats::vcov(inferred)),
+    unname(mostr:::delta_vcov(inferred)),
     unname(numerical %*% covariance %*% t(numerical)),
     tolerance = 2e-6
   )
@@ -453,7 +453,7 @@ test_that("time_in_state() on delta SOPs keeps the uncertainty avg_state_time() 
       times = case$times
     ) |>
       inferences(method = "delta", vcov = variance)
-    total <- time_in_state(sop, state_sets = c("1", "2"))
+    total <- mostr:::time_in_state(sop, state_sets = c("1", "2"))
     direct <- avg_state_time(
       case$fit,
       variables = variables,
@@ -486,7 +486,7 @@ test_that("time_in_state() keeps delta uncertainty on the real-time scale", {
         times = case$times
       ) |>
         inferences(method = "delta", vcov = variance)
-      total <- time_in_state(
+      total <- mostr:::time_in_state(
         sop,
         state_sets = c("1", "2"),
         time_map = case$time_map,
@@ -522,7 +522,7 @@ test_that("time_in_state() on per-profile delta SOPs matches state_time()", {
   ) |>
     inferences(method = "delta")
   for (time_map in list(NULL, case$time_map)) {
-    total <- time_in_state(
+    total <- mostr:::time_in_state(
       sop,
       state_sets = c("1", "2"),
       time_map = time_map
@@ -551,7 +551,7 @@ test_that("time_in_state() on per-profile delta SOPs matches state_time()", {
     interpolate_sops(sop, time_map = case$time_map)
   )
   expect_error(
-    time_in_state(interpolated, state_sets = "1"),
+    mostr:::time_in_state(interpolated, state_sets = "1"),
     "already interpolated",
     class = "mostr_error"
   )
@@ -559,7 +559,7 @@ test_that("time_in_state() on per-profile delta SOPs matches state_time()", {
   # probabilities, which the stored derivatives do not describe.
   kept <- sop[as.character(sop$state) %in% c("1", "2"), , drop = FALSE]
   expect_error(
-    time_in_state(kept, state_sets = "1", time_map = case$time_map),
+    mostr:::time_in_state(kept, state_sets = "1", time_map = case$time_map),
     "all states",
     class = "mostr_error"
   )
@@ -582,8 +582,8 @@ test_that("time_in_state() follows the latest inferences() run, not an earlier d
   expect_equal(rerun$conf.low, fresh$conf.low)
   expect_null(attr(rerun, "analytical", exact = TRUE))
 
-  total_fresh <- time_in_state(fresh, state_sets = c("1", "2"))
-  total_rerun <- time_in_state(rerun, state_sets = c("1", "2"))
+  total_fresh <- mostr:::time_in_state(fresh, state_sets = c("1", "2"))
+  total_rerun <- mostr:::time_in_state(rerun, state_sets = c("1", "2"))
   expect_equal(total_rerun$conf.low, total_fresh$conf.low)
   expect_equal(total_rerun$conf.high, total_fresh$conf.high)
   expect_equal(names(total_rerun), names(total_fresh))
@@ -607,7 +607,7 @@ test_that("time_in_state() follows a delta inferences() run after an mvn one", {
   expect_equal(rerun$std.error, fresh$std.error)
   expect_equal(rerun$conf.low, fresh$conf.low)
 
-  total_fresh <- time_in_state(fresh, state_sets = c("1", "2"))
-  total_rerun <- time_in_state(rerun, state_sets = c("1", "2"))
+  total_fresh <- mostr:::time_in_state(fresh, state_sets = c("1", "2"))
+  total_rerun <- mostr:::time_in_state(rerun, state_sets = c("1", "2"))
   expect_equal(total_rerun, total_fresh)
 })

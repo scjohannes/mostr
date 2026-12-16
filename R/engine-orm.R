@@ -62,6 +62,7 @@ engine_robcov_orm <- function(fit, cluster, type, cadjust) {
       n_clusters = comp$n_clusters,
       weighted = comp$weighted,
       penalty_gradient_removed = comp$penalty_gradient_removed,
+      covariance_identity = comp$covariance,
       bread_diagnostics = NULL,
       convergence = NULL
     )

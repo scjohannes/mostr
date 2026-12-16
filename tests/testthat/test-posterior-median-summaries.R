@@ -53,7 +53,7 @@ for (summary in c("median", "mean")) {
     columns <- c("estimate", "conf.low", "conf.high", "std.error")
 
     for (state in as.character(1:3)) {
-      total <- time_in_state(avg, state_sets = state)
+      total <- mostr:::time_in_state(avg, state_sets = state)
       expected <- average_time[average_time$state_set == state, ]
       expect_equal(total$total_time, expected$estimate, info = state)
       expect_equal(
@@ -63,7 +63,7 @@ for (summary in c("median", "mean")) {
         info = state
       )
 
-      totals <- time_in_state(individual, state_sets = state)
+      totals <- mostr:::time_in_state(individual, state_sets = state)
       expected <- profile_time[profile_time$state_set == state, ]
       expected <- expected[match(totals$id, expected$id), ]
       expect_equal(totals$total_time, expected$estimate, info = state)
@@ -88,7 +88,7 @@ for (summary in c("median", "mean")) {
       c(args, list(time_map = day_of_visit))
     )
     for (state in as.character(1:3)) {
-      total <- time_in_state(avg, state_sets = state, time_map = day_of_visit)
+      total <- mostr:::time_in_state(avg, state_sets = state, time_map = day_of_visit)
       expected <- average_time[average_time$state_set == state, ]
       expect_equal(total$total_time, expected$estimate, info = state)
       expect_equal(total$conf.low, expected$conf.low, info = state)
@@ -193,7 +193,7 @@ test_that("a posterior-median total lies inside its own interval", {
     paste(medians$time, medians$state)
   )]
 
-  total <- time_in_state(avg, state_sets = 1)
+  total <- mostr:::time_in_state(avg, state_sets = 1)
   expect_equal(total$total_time, 1)
   expect_equal(total$conf.low, 1)
   expect_equal(total$conf.high, 1)

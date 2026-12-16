@@ -75,7 +75,7 @@ delta_public_vglm_case <- local({
         model = model,
         baseline = baseline,
         covariance = stats::vcov(model),
-        y_levels = seq_len(nrow(get_effective_coefs(model)) + 1L)
+        y_levels = seq_len(nrow(mostr:::model_gamma_matrix(model)) + 1L)
       )
     }
     value
@@ -103,12 +103,12 @@ delta_public_orm_case <- local({
         ,
         drop = FALSE
       ]
-      covariance <- orm_model_bread(model)$bread
+      covariance <- orm_model_bread(model$fit)$bread
       value <<- list(
         model = model,
         baseline = baseline,
         covariance = covariance,
-        y_levels = model$yunique
+        y_levels = model$fit$yunique
       )
     }
     value
@@ -137,7 +137,7 @@ delta_public_unconditional_case <- local({
       value <<- list(
         data = data,
         model = model,
-        y_levels = seq_len(nrow(get_effective_coefs(model$vglm_fit)) + 1L)
+        y_levels = seq_len(nrow(mostr:::model_gamma_matrix(model$fit)) + 1L)
       )
     }
     value
@@ -267,11 +267,11 @@ test_that("low-rank analytical accessors select rows without dense storage", {
     covariance %*%
     t(jacobian[c(3, 1), , drop = FALSE])
   expect_equal(
-    unname(vcov.markov_avg_sops(result, rows = c(3, 1))),
+    unname(mostr:::vcov.markov_avg_sops(result, rows = c(3, 1))),
     unname(expected)
   )
   expect_equal(
-    unname(stats::vcov(result, rows = c(3, 1))),
+    unname(mostr:::delta_vcov(result, rows = c(3, 1))),
     unname(expected)
   )
   expect_null(attr(result, "draws"))
@@ -336,18 +336,18 @@ for (representation in c("coefficient", "influence")) {
     ),
     {
       result <- delta_row_alignment_fixture(representation)
-      full_vcov <- unname(stats::vcov(result))
+      full_vcov <- unname(mostr:::delta_vcov(result))
       full_jacobian <- unname(get_jacobian(result))
 
       sorted <- result[order(result$state, -result$time), ]
       order_index <- order(result$state, -result$time)
       expect_equal(
-        sqrt(diag(stats::vcov(sorted))),
+        sqrt(diag(mostr:::delta_vcov(sorted))),
         sorted$std.error,
         ignore_attr = TRUE
       )
       expect_equal(
-        unname(stats::vcov(sorted)),
+        unname(mostr:::delta_vcov(sorted)),
         full_vcov[order_index, order_index]
       )
       expect_equal(
@@ -357,18 +357,18 @@ for (representation in c("coefficient", "influence")) {
 
       last_time <- result[result$time == 3, ]
       keep <- which(result$time == 3)
-      expect_equal(dim(stats::vcov(last_time)), c(2L, 2L))
+      expect_equal(dim(mostr:::delta_vcov(last_time)), c(2L, 2L))
       expect_equal(
-        sqrt(diag(stats::vcov(last_time))),
+        sqrt(diag(mostr:::delta_vcov(last_time))),
         last_time$std.error,
         ignore_attr = TRUE
       )
       expect_equal(
-        unname(stats::vcov(last_time, rows = 2)),
+        unname(mostr:::delta_vcov(last_time, rows = 2)),
         full_vcov[keep[2], keep[2], drop = FALSE]
       )
       expect_equal(
-        unname(stats::vcov(last_time, rows = c(FALSE, TRUE))),
+        unname(mostr:::delta_vcov(last_time, rows = c(FALSE, TRUE))),
         full_vcov[keep[2], keep[2], drop = FALSE]
       )
       expect_equal(nrow(get_jacobian(last_time)), nrow(last_time))
@@ -377,25 +377,25 @@ for (representation in c("coefficient", "influence")) {
         full_jacobian[keep[2], , drop = FALSE]
       )
       expect_identical(
-        rownames(stats::vcov(last_time)),
+        rownames(mostr:::delta_vcov(last_time)),
         delta_row_key(delta_row_key_frame(last_time))
       )
       # Row 3 is outside the two rows left.
       expect_error(
-        stats::vcov(last_time, rows = 3),
+        mostr:::delta_vcov(last_time, rows = 3),
         class = "mostr_error"
       )
       # A stored row the object no longer has cannot be selected by key.
       dropped_key <- attr(result, "analytical")$row_key[1]
       expect_error(
-        stats::vcov(last_time, rows = dropped_key),
+        mostr:::delta_vcov(last_time, rows = dropped_key),
         class = "mostr_error"
       )
 
       # Two copies of one row refer to the same stored cell.
       repeated <- result[c(2, 2), ]
       expect_equal(
-        unname(stats::vcov(repeated)),
+        unname(mostr:::delta_vcov(repeated)),
         full_vcov[c(2, 2), c(2, 2)]
       )
 
@@ -403,7 +403,7 @@ for (representation in c("coefficient", "influence")) {
       # stored derivatives, so the accessors refuse them.
       edited <- result
       edited$time <- edited$time + 10L
-      expect_error(stats::vcov(edited), class = "mostr_error")
+      expect_error(mostr:::delta_vcov(edited), class = "mostr_error")
       expect_error(get_jacobian(edited), class = "mostr_error")
 
       # Added or reordered columns do not change which rows are stored.
@@ -412,12 +412,12 @@ for (representation in c("coefficient", "influence")) {
       relabelled <- result[, rev(names(result))]
       attr(relabelled, "analytical") <- attr(result, "analytical")
       relabelled$note <- "extra"
-      expect_equal(unname(stats::vcov(relabelled)), full_vcov)
+      expect_equal(unname(mostr:::delta_vcov(relabelled)), full_vcov)
     }
   )
 }
 
-test_that("vcov() of filtered public ORM delta SOPs matches their errors", {
+test_that("delta_vcov() of filtered public ORM delta SOPs matches their errors", {
   case <- delta_public_orm_case()
   inferred <- inferences(
     avg_sops(
@@ -431,7 +431,7 @@ test_that("vcov() of filtered public ORM delta SOPs matches their errors", {
   )
   last_time <- inferred[inferred$time == 3, ]
   last_time <- last_time[rev(seq_len(nrow(last_time))), ]
-  covariance <- stats::vcov(last_time)
+  covariance <- mostr:::delta_vcov(last_time)
   expect_equal(nrow(covariance), nrow(last_time))
   expect_equal(
     sqrt(diag(covariance)),
@@ -440,7 +440,7 @@ test_that("vcov() of filtered public ORM delta SOPs matches their errors", {
     tolerance = 1e-12
   )
   expect_equal(
-    sqrt(diag(stats::vcov(last_time, rows = 1:2))),
+    sqrt(diag(mostr:::delta_vcov(last_time, rows = 1:2))),
     last_time$std.error[1:2],
     ignore_attr = TRUE,
     tolerance = 1e-12
@@ -501,7 +501,7 @@ test_that("public delta workflow returns bounded SOP and Wald comparison interva
     inferred$time == 1 & as.character(inferred$tx) == "0"
   )
   expect_length(state_rows, length(case$y_levels))
-  state_covariance <- stats::vcov(inferred, rows = state_rows)
+  state_covariance <- mostr:::delta_vcov(inferred, rows = state_rows)
   expect_identical(state_covariance, t(state_covariance))
   eigenvalues <- eigen(
     state_covariance,
@@ -579,7 +579,7 @@ test_that("public fixed VGLM Jacobians match coefficient replay", {
     ] %*%
     t(analytical_jacobian)
   expect_equal(
-    unname(stats::vcov(inferred, rows = 1:5)),
+    unname(mostr:::delta_vcov(inferred, rows = 1:5)),
     unname(expected_vcov[1:5, 1:5]),
     tolerance = 1e-12
   )
@@ -647,7 +647,7 @@ test_that("fitted-cohort unconditional averages expose stacked influence", {
 
   avg_args <- attr(avg, "avg_args")
   newdata <- attr(avg, "newdata_pred")
-  model_plan <- case$model$vglm_fit
+  model_plan <- case$model$fit
   plan <- delta_compile_plan(
     object = avg,
     model_plan = model_plan,
@@ -711,7 +711,7 @@ test_that("fitted-cohort unconditional averages expose stacked influence", {
     tolerance = 1e-12
   )
   expect_equal(
-    stats::vcov(inferred, rows = 1:5),
+    mostr:::delta_vcov(inferred, rows = 1:5),
     stats::cov(direct$influence[, 1:5, drop = FALSE]) / length(profile_ids),
     tolerance = 1e-12,
     ignore_attr = TRUE
@@ -719,9 +719,9 @@ test_that("fitted-cohort unconditional averages expose stacked influence", {
   expect_identical(analytical$profile_ids, profile_ids)
   expect_identical(attr(inferred, "target"), "unconditional")
   metadata <- attr(inferred, "covariance_metadata")
-  expect_equal(attr(inferred, "covariance_source"), "stacked_patient_influence")
-  expect_equal(metadata$n_patients, length(profile_ids))
-  expect_equal(metadata$finite_sample_method, "patient_level_sample_covariance")
+  expect_equal(attr(inferred, "covariance_source"), "stacked_participant_influence")
+  expect_equal(metadata$n_participants, length(profile_ids))
+  expect_equal(metadata$finite_sample_method, "participant_level_sample_covariance")
   expect_equal(
     metadata$finite_sample_factor,
     length(profile_ids) / (length(profile_ids) - 1L)
@@ -732,17 +732,24 @@ test_that("fitted-cohort unconditional averages expose stacked influence", {
 test_that("backend HC settings affect empirical but not unconditional inference", {
   skip_on_cran()
   case <- delta_public_unconditional_case()
-  raw <- case$model$vglm_fit
   data <- case$data
-  hc0 <- robcov_vglm(
-    raw,
-    cluster = attr(raw, "markov_data")$id,
+  hc0 <- mostm(
+    ordered(y) ~ time_lin + tx + yprev,
+    family = VGAM::cumulative(reverse = TRUE, parallel = TRUE),
+    data = data,
+    id_var = "id",
+    absorb = 6,
+    engine = "vglm",
     type = "HC0",
     cadjust = FALSE
   )
-  hc1 <- robcov_vglm(
-    raw,
-    cluster = attr(raw, "markov_data")$id,
+  hc1 <- mostm(
+    ordered(y) ~ time_lin + tx + yprev,
+    family = VGAM::cumulative(reverse = TRUE, parallel = TRUE),
+    data = data,
+    id_var = "id",
+    absorb = 6,
+    engine = "vglm",
     type = "HC1",
     cadjust = TRUE
   )
@@ -815,9 +822,9 @@ test_that("public delta scope enforces fixed targets and patient clustering", {
   explicit <- inferences(
     fixed,
     method = "delta",
-    vcov = robcov_vglm(
-      case$model$vglm_fit,
-      cluster = attr(case$model, "markov_data")$id
+    vcov = mostr:::robcov_vglm(
+      case$model$fit,
+      cluster = case$model$data$fit$id
     )$var
   )
   expect_true(all(is.finite(conditional$std.error)))
@@ -855,7 +862,7 @@ test_that("delta vcov choices preserve calculations and select class defaults", 
   for (object in objects) {
     individual <- inherits(object, "markov_sops")
     conditional <- inferences(object, method = "delta", vcov = "conditional")
-    matrix_result <- inferences(object, method = "delta", vcov = case$model$var)
+    matrix_result <- inferences(object, method = "delta", vcov = stats::vcov(case$model))
     expect_equal(
       conditional$std.error,
       matrix_result$std.error,

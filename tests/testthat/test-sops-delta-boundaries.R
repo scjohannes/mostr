@@ -88,7 +88,7 @@ test_that("absorption during prediction does not certify numerical saturation", 
     absorb = 6,
     engine = "vglm"
   ))
-  states <- seq_len(nrow(get_effective_coefs(model)) + 1L)
+  states <- seq_len(nrow(mostr:::model_gamma_matrix(model)) + 1L)
   baseline <- data[!is.na(data$y) & data$yprev != max(states), , drop = FALSE]
   baseline <- baseline[!duplicated(baseline$id), , drop = FALSE][1:4, ]
   individual <- sops(
@@ -113,7 +113,7 @@ test_that("absorption during prediction does not certify numerical saturation", 
   coefficients <- get_coef(model)
   coefficients[grepl("Intercept", names(coefficients))] <-
     coefficients[grepl("Intercept", names(coefficients))] + 1000
-  saturated_model <- set_coef(model, coefficients)
+  saturated_model <- mostr:::set_coef(model, coefficients)
   points <- list(
     sops(
       saturated_model,

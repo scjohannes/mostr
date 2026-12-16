@@ -16,17 +16,13 @@ test_that("each engine stores its fitting data and the patient ID column", {
       ),
       last_time = NULL,
       check = function(fit) {
-        expect_s3_class(fit, "robcov_vglm")
-        expect_s4_class(fit$vglm_fit, "vglm")
-        expect_identical(fit$type, "HC0")
-        expect_identical(fit$cadjust, TRUE)
-        expect_equal(attr(fit$vglm_fit, "markov_id_var"), "id")
-        metadata <- attr(fit, "markov_starting_profile_metadata")
+        expect_s3_class(fit, c("mostm_vglm", "mostm"))
+        expect_s4_class(fit$fit, "vglm")
+        expect_identical(fit$vcov$info$type, "HC0")
+        expect_identical(fit$vcov$info$cadjust, TRUE)
+        expect_equal(fit$settings$id_var, "id")
+        metadata <- fit$data$starting_profile_metadata
         expect_equal(metadata$first_followup_time, 1)
-        expect_equal(
-          attr(fit$vglm_fit, "markov_starting_profile_metadata"),
-          metadata
-        )
       }
     ),
     list(
@@ -34,15 +30,17 @@ test_that("each engine stores its fitting data and the patient ID column", {
       args = list(ordered(y) ~ time + tx + yprev),
       last_time = NULL,
       check = function(fit) {
-        expect_s3_class(fit, "orm")
-        expect_false(is.null(fit$orig.var))
+        expect_s3_class(fit, c("mostm_orm", "mostm"))
+        expect_s3_class(fit$fit, "orm")
+        expect_false(is.null(fit$vcov$model))
+        expect_false(is.null(fit$vcov$robust))
       }
     ),
     list(
       label = "orm with `subset`",
       args = list(ordered(y) ~ time + tx + yprev),
       last_time = 4,
-      check = function(fit) expect_s3_class(fit, "orm")
+      check = function(fit) expect_s3_class(fit, "mostm_orm")
     )
   )
   if (requireNamespace("rmsb", quietly = TRUE)) {
@@ -51,7 +49,10 @@ test_that("each engine stores its fitting data and the patient ID column", {
       label = "blrm with `subset`",
       args = list(ordered(y) ~ time + tx + yprev, standata = TRUE, engine = "blrm"),
       last_time = 3,
-      check = function(fit) expect_type(fit, "list")
+      check = function(fit) {
+        expect_s3_class(fit, "mostm_blrm")
+        expect_type(fit$fit, "list")
+      }
     )))
   }
 
@@ -63,13 +64,13 @@ test_that("each engine stores its fitting data and the patient ID column", {
     fit <- expect_no_error(do.call(mostm, args))
 
     case$check(fit)
-    expect_equal(attr(fit, "markov_id_var"), "id", info = case$label)
-    stored <- attr(fit, "markov_data")
+    expect_equal(fit$settings$id_var, "id", info = case$label)
+    stored <- fit$data$fit
     if (is.null(case$last_time)) {
       expect_equal(nrow(stored), nrow(data), info = case$label)
-      expect_equal(nrow(attr(fit, "markov_refit_data")), nrow(data), info = case$label)
+      expect_equal(nrow(fit$data$refit), nrow(data), info = case$label)
       expect_equal(
-        nrow(attr(fit, "markov_starting_profile_data")),
+        nrow(fit$data$starting_profiles),
         length(unique(data$id)),
         info = case$label
       )
@@ -96,15 +97,15 @@ test_that("the vglm engine forwards robust covariance corrections", {
     engine = "vglm"
   )
 
-  expect_identical(fit$type, "HC1")
-  expect_identical(fit$cadjust, FALSE)
-  direct <- robcov_vglm(
-    fit$vglm_fit,
+  expect_identical(fit$vcov$info$type, "HC1")
+  expect_identical(fit$vcov$info$cadjust, FALSE)
+  direct <- mostr:::robcov_vglm(
+    fit$fit,
     cluster = data$id,
     type = "HC1",
     cadjust = FALSE
   )
-  expect_equal(fit$var, direct$var)
+  expect_equal(stats::vcov(fit), direct$var)
 })
 
 test_that("mostm() validates numeric first follow-up schedules", {
@@ -189,21 +190,17 @@ test_that("the vglm engine aligns stored fitting data after subset and NA drops"
     engine = "vglm"
   )
 
-  stored_data <- attr(fit, "markov_data")
+  stored_data <- fit$data$fit
   expected_data <- data[data$time <= 5 & !is.na(data$time_lin), , drop = FALSE]
 
-  expect_s3_class(fit, "robcov_vglm")
+  expect_s3_class(fit, "mostm_vglm")
   expect_equal(
     stored_data[c("id", "time", "time_lin")],
     expected_data[c("id", "time", "time_lin")]
   )
+  expect_equal(nrow(fit$fit@x), nrow(stored_data))
   expect_equal(
-    attr(fit$vglm_fit, "markov_data")[c("id", "time")],
-    expected_data[c("id", "time")]
-  )
-  expect_equal(nrow(fit$vglm_fit@x), nrow(stored_data))
-  expect_equal(
-    nrow(attr(fit, "markov_refit_data")),
+    nrow(fit$data$refit),
     sum(data$time <= 5)
   )
 })
@@ -219,15 +216,16 @@ test_that("the orm engine stores fitting data and applies robust covariance", {
     absorb = 6
   )
 
-  expect_s3_class(fit, "orm")
-  expect_equal(attr(fit, "markov_id_var"), "id")
-  expect_equal(nrow(attr(fit, "markov_data")), nrow(data))
-  expect_equal(nrow(attr(fit, "markov_refit_data")), nrow(data))
+  expect_s3_class(fit, "mostm_orm")
+  expect_equal(fit$settings$id_var, "id")
+  expect_equal(nrow(fit$data$fit), nrow(data))
+  expect_equal(nrow(fit$data$refit), nrow(data))
   expect_equal(
-    nrow(attr(fit, "markov_starting_profile_data")),
+    nrow(fit$data$starting_profiles),
     length(unique(data$id))
   )
-  expect_false(is.null(fit$orig.var))
+  expect_false(is.null(fit$vcov$model))
+  expect_false(is.null(fit$vcov$robust))
 
   subset_fit <- expect_no_error(
     mostm(
@@ -238,8 +236,8 @@ test_that("the orm engine stores fitting data and applies robust covariance", {
       subset = time <= 4
     )
   )
-  expect_equal(nrow(attr(subset_fit, "markov_data")), sum(data$time <= 4))
-  expect_true(all(attr(subset_fit, "markov_data")$time <= 4))
+  expect_equal(nrow(subset_fit$data$fit), sum(data$time <= 4))
+  expect_true(all(subset_fit$data$fit$time <= 4))
 })
 
 test_that("the blrm engine stores fitting data without sampling when requested", {
@@ -258,10 +256,11 @@ test_that("the blrm engine stores fitting data without sampling when requested",
     engine = "blrm"
   )
 
-  expect_type(fit, "list")
-  expect_equal(attr(fit, "markov_id_var"), "id")
-  expect_equal(nrow(attr(fit, "markov_data")), sum(data$time <= 3))
-  expect_true(all(attr(fit, "markov_data")$time <= 3))
+  expect_s3_class(fit, "mostm_blrm")
+  expect_type(fit$fit, "list")
+  expect_equal(fit$settings$id_var, "id")
+  expect_equal(nrow(fit$data$fit), sum(data$time <= 3))
+  expect_true(all(fit$data$fit$time <= 3))
 
   expect_error(
     mostm(
@@ -323,8 +322,8 @@ test_that("missing values leave complete starting profiles of the fitted patient
       },
       args = vglm_args,
       check = function(fit, data, profiles) {
-        # Patient 1 keeps a complete starting profile, with a missing `y`.
-        fitted_data <- attr(fit, "markov_data")
+        # Participant 1 keeps a complete starting profile, with a missing `y`.
+        fitted_data <- fit$data$fit
         expect_equal(
           any(fitted_data$id == 1 & fitted_data$time == first_time),
           FALSE
@@ -349,7 +348,7 @@ test_that("missing values leave complete starting profiles of the fitted patient
       }
     ),
     list(
-      label = "a patient with only missing outcomes",
+      label = "a participant with only missing outcomes",
       change = function(data) {
         data$y[data$id == 1] <- NA
         data
@@ -357,8 +356,8 @@ test_that("missing values leave complete starting profiles of the fitted patient
       args = vglm_args,
       dropped = "1",
       check = function(fit, data, profiles) {
-        # Such a patient is not part of the fitted cohort.
-        fitted_ids <- unique(attr(fit, "markov_data")$id)
+        # Such a participant is not part of the fitted cohort.
+        fitted_ids <- unique(fit$data$fit$id)
         expect_equal(1 %in% profiles$id, FALSE)
         expect_setequal(profiles$id, fitted_ids)
         expect_equal(nrow(profiles), length(unique(data$id)) - 1L)
@@ -375,10 +374,10 @@ test_that("missing values leave complete starting profiles of the fitted patient
     if (is.null(case$dropped)) {
       fit <- fit_case()
     } else {
-      # A patient who loses every row is named when the model is fitted.
+      # A participant who loses every row is named when the model is fitted.
       warning <- expect_warning(
         fit <- fit_case(),
-        class = "mostr_warning_dropped_patients"
+        class = "mostr_warning_dropped_participants"
       )
       expect_equal(warning$ids, case$dropped, info = case$label)
     }

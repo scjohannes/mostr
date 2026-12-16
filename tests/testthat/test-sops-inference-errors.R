@@ -267,10 +267,14 @@ test_that("inferences_simulation() errors when all compiled-path or R-engine dra
 
 test_that("FWB draw weights are normalized within by groups", {
   # Draws start each patient at `first_followup_time`, which `mostm()` stores.
-  model <- structure(
-    list(coefficients = c(a = 0)),
-    class = "mock_model",
-    markov_starting_profile_metadata = list(first_followup_time = 1)
+  model <- with_fit_settings(
+    structure(
+      list(coefficients = c(a = 0)),
+      class = "orm",
+      markov_starting_profile_metadata = list(first_followup_time = 1)
+    ),
+    id_var = "id",
+    y_levels = 1:2
   )
   make_by_group_object <- function(newdata, refit_data = NULL) {
     object <- expand.grid(
@@ -538,10 +542,14 @@ test_that("soprob_markov() validates model classes and propagates Bayesian draws
 
 test_that("inferences_bootstrap() validates inputs and records callback outcomes", {
   # Draws start each patient at `first_followup_time`, which `mostm()` stores.
-  model <- structure(
-    list(coefficients = c(a = 0)),
-    class = "mock_model",
-    markov_starting_profile_metadata = list(first_followup_time = 1)
+  model <- with_fit_settings(
+    structure(
+      list(coefficients = c(a = 0)),
+      class = "orm",
+      markov_starting_profile_metadata = list(first_followup_time = 1)
+    ),
+    id_var = "id",
+    y_levels = 1:2
   )
   newdata <- data.frame(
     id = rep(1:2, each = 2),
@@ -738,10 +746,14 @@ test_that("inferences_bootstrap() validates inputs and records callback outcomes
 
 test_that("inferences_bootstrap() supports fractional weighted refits", {
   # Draws start each patient at `first_followup_time`, which `mostm()` stores.
-  model <- structure(
-    list(coefficients = c(a = 0)),
-    class = "mock_model",
-    markov_starting_profile_metadata = list(first_followup_time = 1)
+  model <- with_fit_settings(
+    structure(
+      list(coefficients = c(a = 0)),
+      class = "orm",
+      markov_starting_profile_metadata = list(first_followup_time = 1)
+    ),
+    id_var = "id",
+    y_levels = 1:2
   )
   newdata <- data.frame(
     id = rep(1:2, each = 2),

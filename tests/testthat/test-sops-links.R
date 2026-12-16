@@ -79,7 +79,7 @@ test_that("Markov workflows reject raw and manually robust backend fits", {
     family = VGAM::cumulative(reverse = TRUE, parallel = TRUE),
     data = data
   )
-  robust_fit <- robcov_vglm(raw_fit, cluster = data$id)
+  robust_fit <- mostr:::robcov_vglm(raw_fit, cluster = data$id)
   raw_orm_fit <- rms::orm(
     ordered(y) ~ time + tx + yprev,
     data = data,

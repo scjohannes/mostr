@@ -39,12 +39,13 @@ markov_fake_design <- fake_blrm_design(
 # One draw's transition probabilities for one row, written from the model:
 # P(Y >= k) = plogis(alpha_k + x * beta + time * tau * cppo(k)).
 markov_fake_transition <- function(model, draw) {
-  coefficient <- model$draws[draw, ]
+  raw <- model$fit
+  coefficient <- raw$draws[draw, ]
   function(row) {
     x <- markov_fake_design(model, row)
     linear <- sum(x[1, ] * coefficient[colnames(x)])
-    tau <- if (model$pppo > 0L) {
-      row$time * coefficient[["tau_time"]] * model$cppo(2:4)
+    tau <- if (raw$pppo > 0L) {
+      row$time * coefficient[["tau_time"]] * raw$cppo(2:4)
     } else {
       0
     }
@@ -65,7 +66,7 @@ markov_fake_profiles <- function() {
 }
 
 markov_fake_reference <- function(model, profiles, times, absorb, second_order) {
-  n_draws <- nrow(model$draws)
+  n_draws <- nrow(model$fit$draws)
   lapply(seq_len(n_draws), function(draw) {
     predict_transition <- markov_fake_transition(model, draw)
     lapply(seq_len(nrow(profiles)), function(i) {
@@ -122,7 +123,7 @@ test_that("blrm sops() draws match the readable loop draw by draw", {
 
       expect_identical(
         nrow(draws),
-        nrow(model$draws) * nrow(kept) * length(times) * 4L
+        nrow(model$fit$draws) * nrow(kept) * length(times) * 4L
       )
       gaps <- vapply(
         seq_len(nrow(draws)),

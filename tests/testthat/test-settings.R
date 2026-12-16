@@ -235,7 +235,7 @@ test_that("`mostm()` records the settings and checks the previous-state columns"
 
   vglm_fit <- grid_fit(grid_cell("vglm", order = 2L))
   expect_identical(markov_model_settings(vglm_fit)$p2_var, "ypprev")
-  expect_identical(markov_model_settings(vglm_fit$vglm_fit)$p2_var, "ypprev")
+  expect_identical(vglm_fit$settings$p2_var, "ypprev")
 
   data <- grid_data()
   expect_snapshot(error = TRUE, {

@@ -1,10 +1,10 @@
 # sim_markov validates preset inputs
 
     Code
-      sim_markov("actt2", n_patients = 0)
+      sim_markov("actt2", n_participants = 0)
     Condition
       Error in `sim_markov()`:
-      ! n_patients must be a positive integer
+      ! n_participants must be a positive integer
 
 ---
 

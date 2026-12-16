@@ -153,6 +153,9 @@ reference_random_stochastic <- function(rows, K) {
 # Effective coefficients Gamma (thresholds x design columns) read directly from
 # the backend, without the package's coefficient helpers.
 reference_backend_gamma <- function(model, col_names) {
+  if (inherits(model, "mostm")) {
+    model <- model$fit
+  }
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }

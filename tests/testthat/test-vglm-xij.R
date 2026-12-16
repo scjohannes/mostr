@@ -6,7 +6,7 @@
 # VGAM::predict() gave 0.00786. mostm() therefore refuses both arguments.
 
 xij_data <- function() {
-  trajectories <- sim_markov("actt2", n_patients = 300, times = 1:6, seed = 1)
+  trajectories <- sim_markov("actt2", n_participants = 300, times = 1:6, seed = 1)
   collapse <- function(s) ifelse(s <= 2, 1L, ifelse(s <= 7, 2L, 3L))
   trajectories$y <- collapse(trajectories$y)
   trajectories$yprev <- collapse(trajectories$yprev)

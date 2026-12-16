@@ -205,7 +205,7 @@ fit_refusals <- list(
   refusal(
     "F02", "blrm with a robust-covariance setting",
     function() refusal_mostm(engine = "blrm", type = "HC1"),
-    "`type` and `cadjust` set the patient-clustered standard errors"
+    "`type` and `cadjust` set the participant-clustered standard errors"
   ),
   refusal(
     "F03", "`data` that is not a data frame",
@@ -455,7 +455,7 @@ fit_refusals <- list(
         gap_var = "gap"
       )
     },
-    "must hold the time since the patient's previous row"
+    "must hold the time since the participant's previous row"
   ),
   refusal(
     "F36", "an `absorb` label that is not a state",
@@ -465,7 +465,7 @@ fit_refusals <- list(
   refusal(
     "F37", "fitted rows that start in an absorbing state",
     function() refusal_mostm(absorb = c(2, 4)),
-    "A patient in an absorbing state can't leave it"
+    "A participant in an absorbing state can't leave it"
   ),
   refusal(
     "F38", "a spline basis that rms would evaluate again on new data",
@@ -591,7 +591,7 @@ prediction_refusals <- list(
     "P05", "an orm fit that holds random effects (saved before mostm() refused them)",
     function() {
       fit <- grid_fit(refusal_orm)
-      fit$sigma <- 1
+      fit$fit$sigma <- 1
       sops(fit, times = 1:4)
     },
     "Orm fits with random effects are not supported."
@@ -600,10 +600,10 @@ prediction_refusals <- list(
     "P06", "no `newdata` and no stored starting profiles",
     function() {
       fit <- grid_fit(refusal_orm)
-      attr(fit, "markov_starting_profile_data") <- NULL
+      fit$data$starting_profiles <- NULL
       sops(fit, times = 1:4)
     },
-    "Provide newdata: the model has no stored starting row for each patient."
+    "Provide newdata: the model has no stored starting row for each participant."
   ),
   refusal(
     "P07", "a fitted patient without a row at the starting visit",
@@ -1082,7 +1082,7 @@ inference_refusals <- list(
         vcov = "unconditional"
       )
     },
-    "`vcov = \"unconditional\"` requires the stored fitted-patient cohort."
+    "`vcov = \"unconditional\"` requires the stored fitted-participant cohort."
   ),
   refusal(
     "I04", "unconditional variance when `variables` sets the starting state",
@@ -1185,7 +1185,7 @@ inference_refusals <- list(
   ),
   refusal(
     "I20", "a covariance matrix of draw-based results",
-    function() stats::vcov(inferences(refusal_average(), n_draws = 5, seed = 1)),
+    function() mostr:::delta_vcov(inferences(refusal_average(), n_draws = 5, seed = 1)),
     "No analytical inference state found."
   ),
   refusal(
@@ -1203,7 +1203,7 @@ inference_refusals <- list(
     function() {
       inferences(refusal_average(), method = "delta", vcov = "conditional", cluster = ~ id + tx)
     },
-    "A `cluster` formula must select exactly one patient ID column"
+    "A `cluster` formula must select exactly one participant ID column"
   ),
   refusal(
     "I24", "a cluster formula naming a column the fit did not store",
@@ -1314,7 +1314,7 @@ inference_refusals <- list(
       average <- refusal_call(avg_sops, newdata = profiles)
       inferences(average, method = "bootstrap", n_draws = 2)
     },
-    "The ordinary bootstrap left out every patient who was ever in state 2"
+    "The ordinary bootstrap left out every participant who was ever in state 2"
   ),
   # Inference on SOPs that were already interpolated (#58). The interpolated
   # rows are on the real-time scale, but inference recomputes the visit SOPs
@@ -1467,7 +1467,7 @@ inference_refusals_with_extra_fits <- list(
       )
       inferences(average, method = "bootstrap", n_draws = 20, seed = 1)
     },
-    "The ordinary bootstrap left out every patient of"
+    "The ordinary bootstrap left out every participant of"
   ),
   refusal(
     "I46", "refit inference on data with one row per patient",
@@ -1570,7 +1570,7 @@ test_that("a covariance matrix selects conditional variance rather than being re
   with_matrix <- inferences(
     average,
     method = "delta",
-    vcov = stats::vcov(fit, intercepts = "all")
+    vcov = stats::vcov(fit)
   )
   conditional <- inferences(average, method = "delta", vcov = "conditional")
   expect_equal(with_matrix$std.error, conditional$std.error, tolerance = 1e-10)
@@ -1601,12 +1601,12 @@ refusal_sim_threshold_lp <- function(intercepts, value) {
 simulation_refusals <- list(
   refusal(
     "S01", "no `preset`",
-    function() sim_markov(n_patients = 10),
+    function() sim_markov(n_participants = 10),
     "`preset` is required"
   ),
   refusal(
     "S02", "a preset name that doesn't exist",
-    function() sim_markov("actt3", n_patients = 10),
+    function() sim_markov("actt3", n_participants = 10),
     "`preset` must be one of \"actt1\", \"actt2\", \"violet\", or NULL"
   ),
   refusal(
@@ -1615,15 +1615,15 @@ simulation_refusals <- list(
     "`preset` must be one of"
   ),
   refusal(
-    "S04", "a preset with both `baseline_data` and `n_patients`",
+    "S04", "a preset with both `baseline_data` and `n_participants`",
     function() {
       sim_markov(
         "actt2",
-        n_patients = 2,
+        n_participants = 2,
         baseline_data = data.frame(id = 1:2, yprev = c(5L, 6L), tx = c(0L, 1L))
       )
     },
-    "Supply either `baseline_data` or `n_patients` and `treatment_prob`"
+    "Supply either `baseline_data` or `n_participants` and `treatment_prob`"
   ),
   refusal(
     "S05", "a preset with both `baseline_data` and `treatment_prob`",
@@ -1634,7 +1634,7 @@ simulation_refusals <- list(
         baseline_data = data.frame(id = 1:2, yprev = c(5L, 6L), tx = c(0L, 1L))
       )
     },
-    "Supply either `baseline_data` or `n_patients` and `treatment_prob`"
+    "Supply either `baseline_data` or `n_participants` and `treatment_prob`"
   ),
   refusal(
     "S06", "a user model without `baseline_data`",
@@ -1647,24 +1647,24 @@ simulation_refusals <- list(
     "With `preset = NULL`, supply `intercepts`, `lp_function`."
   ),
   refusal(
-    "S08", "a user model with both `baseline_data` and `n_patients`",
+    "S08", "a user model with both `baseline_data` and `n_participants`",
     function() {
       sim_markov(
         NULL,
-        n_patients = 2,
+        n_participants = 2,
         baseline_data = refusal_sim_patients,
         intercepts = 0,
         lp_function = refusal_sim_lp
       )
     },
-    "Supply either `baseline_data` or `n_patients`"
+    "Supply either `baseline_data` or `n_participants`"
   ),
   refusal(
-    "S09", "a user model with `n_patients` instead of `baseline_data`",
+    "S09", "a user model with `n_participants` instead of `baseline_data`",
     function() {
-      sim_markov(NULL, n_patients = 2, intercepts = 0, lp_function = refusal_sim_lp)
+      sim_markov(NULL, n_participants = 2, intercepts = 0, lp_function = refusal_sim_lp)
     },
-    "`n_patients` and `treatment_prob` sample patients from a preset"
+    "`n_participants` and `treatment_prob` sample participants from a preset"
   ),
   refusal(
     "S10", "`baseline_data` that is not a data frame",
@@ -1822,12 +1822,12 @@ refusal_robcov_fit <- function() {
 robcov_refusals <- list(
   refusal(
     "V01", "a fit that is not a vglm fit",
-    function() robcov_vglm(stats::lm(y ~ x, data = refusal_robcov_data())),
+    function() mostr:::robcov_vglm(stats::lm(y ~ x, data = refusal_robcov_data())),
     "`model` must be a vglm object"
   ),
   refusal(
     "V02", "a `cluster` of the wrong length",
-    function() robcov_vglm(refusal_robcov_fit(), cluster = 1:10),
+    function() mostr:::robcov_vglm(refusal_robcov_fit(), cluster = 1:10),
     "Length of 'cluster' must equal"
   ),
   refusal(
@@ -1835,13 +1835,13 @@ robcov_refusals <- list(
     function() {
       cluster <- refusal_robcov_data()$id
       cluster[1] <- NA
-      robcov_vglm(refusal_robcov_fit(), cluster = cluster)
+      mostr:::robcov_vglm(refusal_robcov_fit(), cluster = cluster)
     },
     "'cluster' contains missing values"
   ),
   refusal(
     "V04", "a single cluster",
-    function() robcov_vglm(refusal_robcov_fit(), cluster = rep(1, 80)),
+    function() mostr:::robcov_vglm(refusal_robcov_fit(), cluster = rep(1, 80)),
     "Cluster-robust covariance requires at least two clusters."
   )
 )

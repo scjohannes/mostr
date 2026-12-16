@@ -404,7 +404,7 @@ native_plan_fits <- local({
             id_var = "id",
             absorb = 6
           )),
-          vglm_po = make_test_model(data)$vglm_fit,
+          vglm_po = make_test_model(data)$fit,
           vglm_partial_po = suppressWarnings(mostm(
             ordered(y) ~ rms::rcs(time, 3) + tx + yprev,
             family = VGAM::cumulative(reverse = TRUE, parallel = FALSE ~ tx),
@@ -412,7 +412,7 @@ native_plan_fits <- local({
             id_var = "id",
             absorb = 6,
             engine = "vglm"
-          ))$vglm_fit
+          ))$fit
         )
       )
     }
@@ -437,7 +437,7 @@ test_that("compiled first-order SOPs match the reference recursion", {
           absorb = absorb
         )
       )
-      actual <- run_sop_execution_plan(plan, get_effective_coefs(model))
+      actual <- run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
       expected <- reference_first_order_plan_sops(
         plan,
         reference_backend_gamma(model, plan$components$col_names)
@@ -488,7 +488,7 @@ test_that("compiled second-order SOPs match the reference recursion", {
       id_var = "id",
       first_followup_time = 3,
       engine = "vglm"
-    ))$vglm_fit
+    ))$fit
   )
   # Every pair of starting states. With `absorb`, only the pairs outside the
   # absorbing states are valid starts; SOP calls refuse the others.
@@ -509,7 +509,7 @@ test_that("compiled second-order SOPs match the reference recursion", {
           p2_var = "ypprev"
         )
       )
-      actual <- run_sop_execution_plan(plan, get_effective_coefs(model))
+      actual <- run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
       expected <- reference_second_order_plan_sops(
         plan,
         reference_backend_gamma(model, plan$components$col_names)

@@ -45,7 +45,7 @@ expect_crossed_threshold_error <- function(expr, info) {
 test_that("the fixture's thresholds really cross at score = -20", {
   skip_on_cran() # The pass depends on the seed.
   case <- make_crossed_threshold_case()
-  fit <- case$model$vglm_fit
+  fit <- case$model$fit
   probabilities <- VGAM::predict(fit, newdata = case$profiles, type = "response")
   expect_true(all(probabilities[1:2, ] >= 0))
   expect_lt(min(probabilities[3, ]), 0)
@@ -286,7 +286,7 @@ test_that("crossed cut-points in chunked posterior draws report the call's draws
 test_that("crossed cut-points in chunked second-order histories are a lower bound", {
   design <- fake_blrm_design(c("tx", "time", "yprev", "ypprev"), tau_var = "time")
   local_mocked_bindings(blrm_design_matrix = design)
-  draws <- cbind(crossed_fake_blrm()$draws, ypprev = -0.2)
+  draws <- cbind(crossed_fake_blrm()$fit$draws, ypprev = -0.2)
   draws <- draws[, c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev", "tau_time")]
   model <- fake_blrm(
     draws,

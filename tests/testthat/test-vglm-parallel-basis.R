@@ -91,7 +91,7 @@ test_that("vglm fits with parallel formulas or term constraints on rms bases mat
       absorb = 6,
       constraints = case$constraints,
       engine = "vglm"
-    ))$vglm_fit
+    ))$fit
 
     expect_length(
       grep("^rms::(rcs|lsp)\\(", names(VGAM::coef(reference))),
@@ -133,7 +133,7 @@ test_that("an unqualified lsp() term in formula and parallel formula is not para
     id_var = "id",
     absorb = 6,
     engine = "vglm"
-  ))$vglm_fit
+  ))$fit
   reference <- VGAM::vglm(
     ordered(y) ~ yprev + rms::lsp(time, 6) + tx,
     family = VGAM::cumulative(
@@ -210,7 +210,7 @@ test_that("vglm fits per-column basis constraints with a parallel formula naming
     ))
   }
   expect_no_error(fit_with(FALSE ~ tx))
-  fit <- fit_with(FALSE)$vglm_fit
+  fit <- fit_with(FALSE)$fit
   expect_length(
     grep("^rms::rcs\\(time, 4\\)time:", names(VGAM::coef(fit))),
     2L

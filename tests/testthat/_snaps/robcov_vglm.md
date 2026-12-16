@@ -1,23 +1,23 @@
 # robcov_vglm() / rejects non-converged fits and malformed covariance components
 
     Code
-      robcov_vglm(nonconverged)
+      mostr:::robcov_vglm(nonconverged)
     Condition
-      Error in `robcov_vglm()`:
+      Error:
       ! The vglm fit reached its IRLS iteration limit without convergence. Refit the model before computing a robust covariance.
 
 ---
 
     Code
-      robcov_vglm(fit)
+      mostr:::robcov_vglm(fit)
     Condition
-      Error in `robcov_vglm()`:
+      Error:
       ! Score columns must exactly match vglm coefficient names and order.
 
 # Utility methods / print and summary methods work
 
     Code
-      print(result)
+      mostr:::print.robcov_vglm(result)
     Output
       Robust (Sandwich) Covariance Estimation for vglm
       ================================================
@@ -39,7 +39,7 @@
 ---
 
     Code
-      summary(result)
+      mostr:::summary.robcov_vglm(result)
     Output
       Robust (Sandwich) Covariance Estimation for vglm
       ================================================
@@ -66,7 +66,7 @@
 ---
 
     Code
-      summary(result_cl)
+      mostr:::summary.robcov_vglm(result_cl)
     Output
       Robust (Sandwich) Covariance Estimation for vglm
       ================================================
@@ -94,7 +94,7 @@
 ---
 
     Code
-      summary(result_adj)
+      mostr:::summary.robcov_vglm(result_adj)
     Output
       Robust (Sandwich) Covariance Estimation for vglm
       ================================================

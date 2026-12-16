@@ -75,7 +75,7 @@ test_that("the vglm engine supplies rms formula helpers and keeps %ia% semantics
     )
     ia_terms <- grep(
       case$pattern,
-      names(fit$vglm_fit@constraints),
+      names(fit$fit@constraints),
       value = TRUE,
       fixed = TRUE
     )
@@ -135,8 +135,8 @@ test_that("the vglm engine accepts family names and requires a data frame", {
     )
   )
 
-  expect_s4_class(fit_from_name$vglm_fit, "vglm")
-  weighted <- weighted$vglm_fit
+  expect_s4_class(fit_from_name$fit, "vglm")
+  weighted <- weighted$fit
   expect_s4_class(weighted, "vglm")
   expect_false(isTRUE(weighted@smart.prediction$smart.arg))
   expect_equal(nrow(weighted@prior.weights), nrow(data))
@@ -203,7 +203,7 @@ test_that("the vglm engine records NA actions after dropping incomplete rows", {
   }
 
   expect_error(suppressWarnings(fit_binomial(y ~ 0)), "model matrix")
-  with_na <- suppressWarnings(fit_binomial(y ~ x))$vglm_fit
+  with_na <- suppressWarnings(fit_binomial(y ~ x))$fit
 
   expect_s4_class(with_na, "vglm")
   expect_length(with_na@na.action, 1)
@@ -222,7 +222,7 @@ test_that("the vglm engine aligns etastart with the rows it fits", {
     engine = "vglm"
   )
   # Starting values have one row per row of `data`.
-  start <- full$vglm_fit@predictors
+  start <- full$fit@predictors
   expect_equal(nrow(start), nrow(data))
 
   # Rows removed by `subset` lose their starting values too, so the fit

@@ -221,7 +221,7 @@ test_that("set_coef() updates nested robcov_vglm fits", {
   fit <- VGAM::vglm(y ~ x, family = VGAM::binomialff, data = data)
 
   expect_error(
-    set_coef(fit, 1),
+    mostr:::set_coef(fit, 1),
     "Length of new_coefs",
     fixed = TRUE
   )
@@ -231,18 +231,18 @@ test_that("set_coef() updates nested robcov_vglm fits", {
     list(coefficients = stats::coef(fit), vglm_fit = fit),
     class = "robcov_vglm"
   )
-  robust2 <- set_coef(robust, new_coefs)
+  robust2 <- mostr:::set_coef(robust, new_coefs)
 
   expect_equal(robust2$coefficients, new_coefs)
   expect_equal(stats::coef(robust2$vglm_fit), new_coefs)
 })
 
-test_that("get_effective_coefs() reports unsupported and mismatched coefficients", {
+test_that("model_gamma_matrix() reports unsupported and mismatched coefficients", {
   skip_if_not_installed("VGAM")
 
   expect_error(
-    get_effective_coefs(list()),
-    "only supports vglm and orm",
+    mostr:::model_gamma_matrix(list()),
+    "only supports `mostm` (orm/vglm), `vglm`, and `orm` objects",
     fixed = TRUE
   )
 
@@ -476,7 +476,7 @@ test_that("robcov_vglm and score extraction cover malformed internals", {
     compute_scores_vglm = function(fit) matrix(0, nrow = n + 1, ncol = p),
     {
       expect_error(
-        robcov_vglm(fit),
+        mostr:::robcov_vglm(fit),
         "score rows",
         fixed = TRUE
       )
@@ -486,7 +486,7 @@ test_that("robcov_vglm and score extraction cover malformed internals", {
     compute_scores_vglm = function(fit) matrix(0, nrow = n, ncol = p + 1),
     {
       expect_error(
-        robcov_vglm(fit),
+        mostr:::robcov_vglm(fit),
         "score columns",
         fixed = TRUE
       )
@@ -506,7 +506,7 @@ test_that("print.robcov_vglm reports clustered fits", {
     class = "robcov_vglm"
   )
 
-  expect_output(print(obj), "Number of clusters")
+  expect_output(mostr:::print.robcov_vglm(obj), "Number of clusters")
 })
 
 test_that("get_vcov_robust aligns a cluster formula with the rows an orm fit used", {

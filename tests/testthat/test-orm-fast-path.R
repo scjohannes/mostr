@@ -18,7 +18,7 @@ streamed_builder_sops <- function(fit, profiles, args) {
   )
   mostr:::markov_msm_run(
     components,
-    mostr::get_effective_coefs(fit),
+    mostr:::model_gamma_matrix(fit),
     times = args$times,
     absorb = settings$absorb
   )
@@ -244,7 +244,7 @@ test_that("orm SOPs report a state count that differs from the fit and a missing
   # from the fit can reach the recursion only through internal settings.
   fewer_states <- mostr:::markov_settings_update(
     mostr:::resolve_markov_settings(fit),
-    y_levels = fit$yunique[-length(fit$yunique)]
+    y_levels = fit$fit$yunique[-length(fit$fit$yunique)]
   )
   expect_snapshot(
     mostr:::predict_markov_sops(
@@ -375,7 +375,7 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
   baseline <- data[!duplicated(data$id), ]
 
   predict_scaled <- stats::predict(
-    fit_scaled,
+    fit_scaled$fit,
     newdata = baseline,
     type = "fitted.ind"
   )
@@ -477,7 +477,7 @@ test_that("orm checks the size of an MVN covariance matrix", {
     mostr::inferences(
       avg,
       method = "mvn",
-      vcov = stats::vcov(fit),
+      vcov = stats::vcov(fit$fit),
       n_draws = 2
     ),
     "Dimension mismatch"
@@ -489,7 +489,7 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
   skip_on_cran()
   skip_if_not_installed("rms")
 
-  data <- sim_markov("actt2", n_patients = 200, seed = 1)
+  data <- sim_markov("actt2", n_participants = 200, seed = 1)
   first_data <- prepare_markov_data(
     data,
     absorb = 8,
@@ -529,7 +529,7 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
       times = 1:3,
       settings = mostr:::markov_settings(y_levels = 1:8, absorb = 8)
     )
-    mostr:::run_sop_execution_plan(plan, mostr::get_effective_coefs(first_fit))
+    mostr:::run_sop_execution_plan(plan, mostr:::model_gamma_matrix(first_fit))
   }
 
   cases <- list(

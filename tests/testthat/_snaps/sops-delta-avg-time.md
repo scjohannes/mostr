@@ -4,7 +4,7 @@
       inferences(supplied, method = "delta")
     Condition
       Error in `inferences()`:
-      ! `vcov = "unconditional"` requires the stored fitted-patient cohort. For user-supplied `newdata`, use `vcov = "conditional"`.
+      ! `vcov = "unconditional"` requires the stored fitted-participant cohort. For user-supplied `newdata`, use `vcov = "conditional"`.
 
 ---
 

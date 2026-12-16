@@ -430,7 +430,7 @@ check_inference_setting <- function(setting) {
   } else {
     # R14 and L21 from the analytical covariance.
     rows <- inference_vcov_rows(a_df)
-    covariance <- stats::vcov(a, rows = rows)
+    covariance <- mostr:::delta_vcov(a, rows = rows)
     expect_lt(
       max(abs(sqrt(diag(covariance)) - a_df$std.error[rows])),
       1e-12,

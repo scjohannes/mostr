@@ -40,7 +40,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - single p
     id_var = "id",
     absorb = absorb,
     engine = "vglm"
-  ))$vglm_fit
+  ))
 
   # Test single patient (first patient)
   a <- Hmisc::soprobMarkovOrdm(
@@ -103,7 +103,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - single p
     id_var = "id",
     absorb = absorb,
     engine = "vglm"
-  ))$vglm_fit
+  ))
 
   # Test single patient (first patient)
   a <- Hmisc::soprobMarkovOrdm(
@@ -165,7 +165,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - all pati
     id_var = "id",
     absorb = absorb,
     engine = "vglm"
-  ))$vglm_fit
+  ))
 
   # Test ALL patients
   # Get results from soprobMarkovOrdm (one patient at a time)
@@ -287,7 +287,7 @@ test_that("compiled plan matches markov_msm_build() and the R reference for PPO,
       absorb = absorb,
       constraints = case$constraints,
       engine = "vglm"
-    ))$vglm_fit
+    ))
 
     newdata <- data[data$time == 1, ] # Baseline rows
 
@@ -309,7 +309,7 @@ test_that("compiled plan matches markov_msm_build() and the R reference for PPO,
     )
     Gamma_hat <- constrained_coefficients(
       get_coef(fit),
-      VGAM::constraints(fit)
+      VGAM::constraints(fit$fit)
     )
     res_manual <- markov_msm_run(
       components = components,

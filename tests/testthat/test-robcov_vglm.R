@@ -97,7 +97,7 @@ describe("robcov_vglm()", {
     n <- fixture$n
 
     # Compute robust covariance
-    result <- robcov_vglm(m)
+    result <- mostr:::robcov_vglm(m)
 
     # Check output structure
     expect_s3_class(result, "robcov_vglm")
@@ -145,7 +145,7 @@ describe("robcov_vglm()", {
     expect_equal(result$type, "HC0")
     expect_identical(result$cadjust, FALSE)
 
-    result_vglm_bread <- robcov_vglm(m, bread = "vglm")
+    result_vglm_bread <- mostr:::robcov_vglm(m, bread = "vglm")
     expect_equal(result_vglm_bread$bread, vcov(m))
     expect_equal(result_vglm_bread$bread_type, "vglm")
     expected_vglm_var <- crossprod(
@@ -180,15 +180,18 @@ describe("robcov_vglm()", {
     # Check n matches
     expect_equal(result$n, n)
 
-    result_row_cluster <- robcov_vglm(m, cluster = seq_len(n), cadjust = FALSE)
+    result_row_cluster <- mostr:::robcov_vglm(m, cluster = seq_len(n), cadjust = FALSE)
     expect_equal(result_row_cluster$var, result$var, tolerance = 1e-15)
 
     # coef() and vcov() return the stored estimates.
-    expect_equal(coef(result), result$coefficients)
-    expect_length(coef(result), p)
-    expect_equal(vcov(result), result$var)
-    expect_equal(dim(vcov(result)), c(p, p))
-    expect_equal(vcov(result), t(vcov(result)))
+    expect_equal(mostr:::coef.robcov_vglm(result), result$coefficients)
+    expect_length(mostr:::coef.robcov_vglm(result), p)
+    expect_equal(mostr:::vcov.robcov_vglm(result), result$var)
+    expect_equal(dim(mostr:::vcov.robcov_vglm(result)), c(p, p))
+    expect_equal(
+      mostr:::vcov.robcov_vglm(result),
+      t(mostr:::vcov.robcov_vglm(result))
+    )
   })
 
   it("computes z-statistics and p-values and keeps the fit's information", {
@@ -196,7 +199,7 @@ describe("robcov_vglm()", {
     skip_if_not_installed("VGAM")
 
     m <- robcov_contract_fixture()$fit
-    result <- robcov_vglm(m)
+    result <- mostr:::robcov_vglm(m)
 
     # Check z = coef / se
     expected_z <- result$coefficients / result$se
@@ -222,7 +225,7 @@ describe("robcov_vglm()", {
 
     # Check model information is preserved
     expect_equal(result$coefficients, coef(m))
-    expect_equal(coef(result), coef(m))
+    expect_equal(mostr:::coef.robcov_vglm(result), coef(m))
     expect_equal(result$fitted.values, m@fitted.values)
     expect_equal(result$residuals, m@residuals)
     expect_equal(result$df.residual, m@df.residual)
@@ -350,7 +353,7 @@ describe("robcov_vglm()", {
         rms::robcov(case$fits$orm, cluster = case$cluster)
       }
       vglm_robust <- do.call(
-        robcov_vglm,
+        mostr:::robcov_vglm,
         c(list(case$fits$vglm, cluster = case$cluster), case$args)
       )
       se_orm <- sqrt(diag(orm_robust$var))
@@ -454,7 +457,7 @@ describe("robcov_vglm()", {
       control = stats::glm.control(epsilon = 1e-14, maxit = 100L)
     )
     for (case in cases) {
-      vglm_var <- robcov_vglm(
+      vglm_var <- mostr:::robcov_vglm(
         vglm_bin,
         cluster = case$cluster,
         type = case$type,
@@ -504,7 +507,7 @@ describe("robcov_vglm()", {
     }
 
     for (case in cases) {
-      vglm_var <- robcov_vglm(
+      vglm_var <- mostr:::robcov_vglm(
         vglm_ord,
         cluster = case$cluster,
         type = case$type,
@@ -547,7 +550,7 @@ describe("robcov_vglm()", {
     nonconverged <- fit
     nonconverged@iter <- nonconverged@control$maxit
     expect_snapshot(error = TRUE, {
-      robcov_vglm(nonconverged)
+      mostr:::robcov_vglm(nonconverged)
     })
 
     testthat::local_mocked_bindings(
@@ -563,7 +566,7 @@ describe("robcov_vglm()", {
       .package = "mostr"
     )
     expect_snapshot(error = TRUE, {
-      robcov_vglm(fit)
+      mostr:::robcov_vglm(fit)
     })
   })
 })
@@ -594,7 +597,7 @@ describe("Score properties", {
     )
 
     # Compute robust covariance
-    result <- robcov_vglm(m)
+    result <- mostr:::robcov_vglm(m)
 
     # Score columns should sum to approximately zero (property of MLE)
     score_sums <- colSums(result$scores)
@@ -685,13 +688,13 @@ test_that("compare_se_orm_vglm compares model-based and robust SEs", {
     unclustered = list(
       comparison = unclustered,
       orm = rms::robcov(orm_fit),
-      vglm = robcov_vglm(vglm_fit)
+      vglm = mostr:::robcov_vglm(vglm_fit)
     ),
     clustered = list(
       comparison = clustered,
       orm = rms::robcov(orm_fit, cluster = data$cluster),
       vglm = suppressWarnings(
-        robcov_vglm(vglm_fit, cluster = data$cluster, cadjust = FALSE)
+        mostr:::robcov_vglm(vglm_fit, cluster = data$cluster, cadjust = FALSE)
       )
     )
   )
@@ -750,15 +753,15 @@ describe("Small-sample adjustment", {
 
     # Compute with and without adjustment
     expect_warning(
-      result_noadj <- robcov_vglm(m, cluster = cluster, cadjust = FALSE),
+      result_noadj <- mostr:::robcov_vglm(m, cluster = cluster, cadjust = FALSE),
       "fewer than 30 clusters"
     )
     expect_warning(
-      result_adj <- robcov_vglm(m, cluster = cluster, cadjust = TRUE),
+      result_adj <- mostr:::robcov_vglm(m, cluster = cluster, cadjust = TRUE),
       "fewer than 30 clusters"
     )
     expect_warning(
-      result_hc1 <- robcov_vglm(
+      result_hc1 <- mostr:::robcov_vglm(
         m,
         cluster = cluster,
         type = "HC1",
@@ -767,7 +770,7 @@ describe("Small-sample adjustment", {
       "fewer than 30 clusters"
     )
     expect_warning(
-      result_both <- robcov_vglm(
+      result_both <- mostr:::robcov_vglm(
         m,
         cluster = cluster,
         type = "HC1",
@@ -788,7 +791,7 @@ describe("Small-sample adjustment", {
     )
     expect_equal(
       result_adj$var,
-      suppressWarnings(robcov_vglm(m, cluster = cluster))$var
+      suppressWarnings(mostr:::robcov_vglm(m, cluster = cluster))$var
     )
     hc1_factor <- (n - 1) / (n - length(coef(m)))
     expect_equal(result_hc1$var, result_noadj$var * hc1_factor)
@@ -850,7 +853,7 @@ test_that("analytic scores and observed bread match independent differences", {
   numerical_jacobian <- finite_difference_score_jacobian(fit)
   numerical_information <- -(numerical_jacobian + t(numerical_jacobian)) / 2
   numerical_bread <- solve(numerical_information)
-  observed <- robcov_vglm(fit)
+  observed <- mostr:::robcov_vglm(fit)
   expect_equal(
     unname(observed$bread),
     unname(numerical_bread),
@@ -895,13 +898,17 @@ test_that("logistic scores and observed bread match independent differences with
 
   for (label in names(fits)) {
     fit <- fits[[label]]
-    res <- robcov_vglm(fit)
+    res <- mostr:::robcov_vglm(fit)
 
     expect_s3_class(res, "robcov_vglm")
     expect_all_true(res$se > 0)
     expect_equal(length(res$se), 2, info = label)
     # The offset acts like a fixed intercept shift, not a parameter.
-    expect_equal(names(coef(res)), c("(Intercept)", "x"), info = label)
+    expect_equal(
+      names(mostr:::coef.robcov_vglm(res)),
+      c("(Intercept)", "x"),
+      info = label
+    )
 
     expect_equal(
       compute_scores_vglm(fit),
@@ -945,7 +952,7 @@ test_that("observed bread supports vector-valued inverse links", {
   expected_scores <- colSums(compute_scores_vglm(fit))
   expect_equal(evaluated_scores, expected_scores, tolerance = 1e-12)
 
-  robust <- robcov_vglm(fit)
+  robust <- mostr:::robcov_vglm(fit)
   expect_s3_class(robust, "robcov_vglm")
   expect_equal(robust$bread_type, "observed")
   expect_equal(all(is.finite(robust$bread)), TRUE)
@@ -1053,7 +1060,7 @@ test_that("observed bread supports proportional-odds deviation geometries", {
   for (label in names(fits)) {
     fit <- fits[[label]]
     n_fit <- stats::nobs(fit, type = "lm")
-    robust <- robcov_vglm(
+    robust <- mostr:::robcov_vglm(
       fit,
       cluster = seq_len(n_fit),
       cadjust = FALSE
@@ -1083,34 +1090,34 @@ describe("Utility methods", {
     m <- VGAM::vglm(y ~ x, family = VGAM::binomialff, data = test_data)
 
     # Compute robust covariance
-    result <- robcov_vglm(m)
+    result <- mostr:::robcov_vglm(m)
 
     # Test print method
-    expect_snapshot(print(result))
+    expect_snapshot(mostr:::print.robcov_vglm(result))
 
     # Test summary method
-    expect_snapshot(summary(result))
+    expect_snapshot(mostr:::summary.robcov_vglm(result))
 
     # Test with clustering and no adjustment
     cluster <- rep(1:10, each = 10)
     expect_warning(
-      result_cl <- robcov_vglm(m, cluster = cluster, cadjust = FALSE),
+      result_cl <- mostr:::robcov_vglm(m, cluster = cluster, cadjust = FALSE),
       "fewer than 30 clusters"
     )
-    expect_snapshot(summary(result_cl))
+    expect_snapshot(mostr:::summary.robcov_vglm(result_cl))
 
     # Test with clustering and explicit adjustment
     expect_warning(
-      result_adj <- robcov_vglm(m, cluster = cluster, cadjust = TRUE),
+      result_adj <- mostr:::robcov_vglm(m, cluster = cluster, cadjust = TRUE),
       "fewer than 30 clusters"
     )
-    expect_snapshot(summary(result_adj))
+    expect_snapshot(mostr:::summary.robcov_vglm(result_adj))
 
     # Test print method returns invisibly
-    expect_invisible(print(result))
+    expect_invisible(mostr:::print.robcov_vglm(result))
 
     # Test summary returns coefficient table
-    summary_result <- summary(result)
+    summary_result <- mostr:::summary.robcov_vglm(result)
     expect_contains(names(summary_result), "coefficients")
     expect_s3_class(summary_result$coefficients, "data.frame")
     expect_contains(
@@ -1143,8 +1150,8 @@ describe("robcov_vglm() stress tests", {
     omitted <- as.integer(unlist(m@na.action, use.names = FALSE))
     aligned_cluster <- test_data$id[-omitted]
 
-    res_original <- robcov_vglm(m, cluster = test_data$id)
-    res_aligned <- robcov_vglm(m, cluster = aligned_cluster)
+    res_original <- mostr:::robcov_vglm(m, cluster = test_data$id)
+    res_aligned <- mostr:::robcov_vglm(m, cluster = aligned_cluster)
 
     expect_s3_class(res_original, "robcov_vglm")
     expect_equal(res_original$n, 180) # 200 - 20 dropped
@@ -1206,7 +1213,7 @@ describe("robcov_vglm() stress tests", {
     for (case in cases) {
       m <- VGAM::vglm(case$formula, family = VGAM::binomialff, data = case$data)
       expect_warning(
-        res <- robcov_vglm(m, cluster = case$data$cluster),
+        res <- mostr:::robcov_vglm(m, cluster = case$data$cluster),
         "fewer than 30 clusters"
       )
 
@@ -1227,7 +1234,7 @@ describe("robcov_vglm() stress tests", {
 
     trial <- sim_markov(
       "actt2",
-      n_patients = 40,
+      n_participants = 40,
       times = 1:6,
       seed = 1
     )
@@ -1239,7 +1246,7 @@ describe("robcov_vglm() stress tests", {
       id_var = "id",
       engine = "vglm"
     ))
-    robust <- robcov_vglm(fit$vglm_fit, cluster = data$id)
+    robust <- mostr:::robcov_vglm(fit$fit, cluster = data$id)
 
     cluster_scores <- rowsum(
       robust$scores,
@@ -1329,10 +1336,27 @@ test_that("vglm robust covariance is preserved when a covariate's units change",
     # divided by k^2 and its covariances by k.
     units <- ifelse(names(stats::coef(scaled)) == "age", k, 1)
     expect_equal(
-      unname(scaled$var * outer(units, units)),
-      unname(fit$var),
+      unname(stats::vcov(scaled) * outer(units, units)),
+      unname(stats::vcov(fit)),
       tolerance = 1e-6,
       info = paste("age times", k)
     )
   }
+})
+
+test_that("vcov() on mostm_vglm exposes both robust and model-based covariances", {
+  skip_if_not_installed("VGAM")
+
+  data <- make_test_data(n_patients = 35, times = 1:6, seed = 9104)
+  fit <- mostm(
+    ordered(y) ~ time + tx + yprev,
+    data = data,
+    id_var = "id",
+    absorb = 6,
+    engine = "vglm"
+  )
+  direct <- mostr:::robcov_vglm(fit$fit, cluster = data$id)
+  expect_identical(stats::vcov(fit), stats::vcov(fit, type = "robust"))
+  expect_equal(stats::vcov(fit, type = "robust"), direct$var)
+  expect_equal(stats::vcov(fit, type = "model"), stats::vcov(fit$fit))
 })

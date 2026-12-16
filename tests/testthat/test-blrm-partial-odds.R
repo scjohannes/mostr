@@ -37,7 +37,7 @@ test_that("blrm cppo scores are computed on all states at once, as rmsb fits the
   # scores of states 2 to 4 out of 1 to 4: 0.5, 0.75 and 1.
   scores <- cppo_by_highest(1:4)[-1]
   for (draw in 1:2) {
-    coefficient <- fit$draws[draw, ]
+    coefficient <- fit$fit$draws[draw, ]
     for (i in 1:2) {
       row <- partial_odds_rows[i, ]
       linear <- row$tx * coefficient[["tx"]] +

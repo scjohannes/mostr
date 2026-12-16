@@ -58,7 +58,7 @@ make_absorbing_factor_visit_data <- function(n_patients = 80, seed = 20260531) {
   visit_days <- stats::setNames(c(3, 7, 14, 21), as.character(1:4))
   raw_data <- sim_markov(
     "actt2",
-    n_patients = n_patients,
+    n_participants = n_patients,
     treatment_effect = -0.03,
     seed = seed
   )
@@ -625,7 +625,7 @@ test_that("averaged bootstrap draws use draw-specific baseline distributions", {
   baseline_result <- out[out$time == 0 & out$tx == 0 & out$state == "1", ]
   expect_gt(baseline_result$std.error, 0)
 
-  auc <- time_in_state(
+  auc <- mostr:::time_in_state(
     x,
     state_sets = "1",
     time_map = c(v1 = 3, v2 = 7),
@@ -675,7 +675,7 @@ test_that("time_in_state restricts stored draws to the requested time range", {
     target_times = 0:7
   )
 
-  result <- time_in_state(interpolated, state_sets = "1", target_times = 3:5)
+  result <- mostr:::time_in_state(interpolated, state_sets = "1", target_times = 3:5)
   result <- result[order(result$tx), , drop = FALSE]
   draws <- attr(result, "draws")
   draws <- draws[order(draws$tx, draws$draw_id), , drop = FALSE]
@@ -706,15 +706,15 @@ test_that("time_in_state() gives NA limits and one warning for SOPs with limits 
     x <- add_interpolation_intervals(point)
     attr(x, "method") <- method
     calls <- list(
-      visits = function(sops) time_in_state(sops, state_sets = "1"),
+      visits = function(sops) mostr:::time_in_state(sops, state_sets = "1"),
       real_time = function(sops) {
-        time_in_state(sops, state_sets = "1", time_map = time_map)
+        mostr:::time_in_state(sops, state_sets = "1", time_map = time_map)
       },
       interpolated = function(sops) {
         interpolated <- suppressWarnings(
           interpolate_sops(sops, time_map = time_map, target_times = 0:7)
         )
-        time_in_state(interpolated, state_sets = "1")
+        mostr:::time_in_state(interpolated, state_sets = "1")
       }
     )
     for (label in names(calls)) {
@@ -744,14 +744,14 @@ test_that("time_in_state() gives NA limits and one warning for SOPs with limits 
   }
 
   # SOPs without limits give totals without limits and no warning.
-  expect_no_warning(totals <- time_in_state(point, state_sets = "1"))
+  expect_no_warning(totals <- mostr:::time_in_state(point, state_sets = "1"))
   expect_false(any(c("conf.low", "conf.high", "std.error") %in% names(totals)))
 })
 
 test_that("time_in_state uses trapezoidal AUC on mapped real time", {
   x <- make_interpolation_case()
 
-  auc <- time_in_state(
+  auc <- mostr:::time_in_state(
     x,
     state_sets = "1",
     time_map = c(v1 = 3, v2 = 7),
@@ -762,7 +762,7 @@ test_that("time_in_state uses trapezoidal AUC on mapped real time", {
   expect_equal(auc$total_time[auc$tx == 0], 2.4, tolerance = 1e-10)
   expect_equal(auc$total_time[auc$tx == 1], 2.4, tolerance = 1e-10)
 
-  baseline_auc <- time_in_state(
+  baseline_auc <- mostr:::time_in_state(
     x,
     state_sets = "1",
     time_map = c(v1 = 3, v2 = 7),
@@ -781,7 +781,7 @@ test_that("time_in_state uses trapezoidal AUC on mapped real time", {
     3.825,
     tolerance = 1e-10
   )
-  default_auc <- time_in_state(
+  default_auc <- mostr:::time_in_state(
     x,
     state_sets = "1",
     time_map = c(v1 = 3, v2 = 7)
@@ -789,7 +789,7 @@ test_that("time_in_state uses trapezoidal AUC on mapped real time", {
   default_auc <- default_auc[order(default_auc$tx), , drop = FALSE]
   expect_equal(default_auc$total_time, c(3.975, 3.825), tolerance = 1e-10)
 
-  day_1_auc <- time_in_state(
+  day_1_auc <- mostr:::time_in_state(
     x,
     state_sets = "1",
     time_map = c(v1 = 3, v2 = 7),
@@ -811,7 +811,7 @@ test_that("time_in_state uses trapezoidal AUC on mapped real time", {
     target_times = 1:7,
     baseline_time = 0
   )
-  interpolated_auc <- time_in_state(interpolated, state_sets = "1")
+  interpolated_auc <- mostr:::time_in_state(interpolated, state_sets = "1")
   interpolated_auc <- interpolated_auc[
     order(interpolated_auc$tx),
     ,

@@ -7,8 +7,8 @@ delta_vglm_case <- local({
         times = 1:8,
         seed = 7301
       )
-      model <- make_test_model(data)$vglm_fit
-      y_levels <- seq_len(nrow(get_effective_coefs(model)) + 1L)
+      model <- make_test_model(data)$fit
+      y_levels <- seq_len(nrow(mostr:::model_gamma_matrix(model)) + 1L)
       baseline <- data[!duplicated(data$id), , drop = FALSE][
         1:4,
         ,
@@ -56,13 +56,13 @@ delta_orm_case <- local({
         model = model,
         newdata = baseline,
         times = 1:4,
-        settings = markov_settings(y_levels = model$yunique, absorb = max(model$yunique))
+        settings = markov_settings(y_levels = model$fit$yunique, absorb = max(model$fit$yunique))
       )
       value <<- list(
         data = data,
         model = model,
         baseline = baseline,
-        y_levels = model$yunique,
+        y_levels = model$fit$yunique,
         plan = plan
       )
     }
@@ -71,10 +71,10 @@ delta_orm_case <- local({
 })
 
 central_sop_jacobian <- function(plan, model) {
-  point <- run_sop_execution_plan(plan, get_effective_coefs(model))
+  point <- run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
   out <- numeric_jacobian(
     model,
-    function(model) run_sop_execution_plan(plan, get_effective_coefs(model))
+    function(model) run_sop_execution_plan(plan, mostr:::model_gamma_matrix(model))
   )
   states <- dimnames(point)[[3L]]
   dimnames(out) <- list(NULL, NULL, states, names(get_coef(model)))
@@ -90,7 +90,7 @@ test_that("VGLM analytical SOP Jacobians match raw-coefficient differences", {
   analytical <- run_sop_delta_plan(case$plan, case$model)
   point <- run_sop_execution_plan(
     case$plan,
-    get_effective_coefs(case$model)
+    mostr:::model_gamma_matrix(case$model)
   )
   numeric <- central_sop_jacobian(case$plan, case$model)
 
@@ -126,7 +126,7 @@ test_that("ORM analytical SOP Jacobians match raw-coefficient differences", {
   analytical <- run_sop_delta_plan(case$plan, case$model)
   point <- run_sop_execution_plan(
     case$plan,
-    get_effective_coefs(case$model)
+    mostr:::model_gamma_matrix(case$model)
   )
   numeric <- central_sop_jacobian(case$plan, case$model)
 
@@ -185,7 +185,7 @@ test_that("effective coefficient maps exactly preserve named raw coefficients", 
   for (case in cases) {
     map <- get_effective_coef_map(case$model)
     coef <- get_coef(case$model)
-    gamma <- get_effective_coefs(case$model)
+    gamma <- mostr:::model_gamma_matrix(case$model)
 
     expect_identical(colnames(map), names(coef), info = case$label)
     expect_identical(anyDuplicated(colnames(map)), 0L, info = case$label)
@@ -280,7 +280,7 @@ test_that("changing covariate units preserves analytical probabilities", {
     )
     coef <- get_coef(case$model)
     coef["tx"] <- coef["tx"] / 1e12
-    model <- set_coef(case$model, coef)
+    model <- mostr:::set_coef(case$model, coef)
     native <- run_sop_delta_plan(plan, model)
     oracle <- run_sop_delta_r_oracle(plan, model)
 
@@ -433,7 +433,7 @@ test_that("analytical SOP validation rejects unsupported model structures", {
     newdata = case$baseline,
     times = 1:3,
     settings = markov_settings(
-      y_levels = seq_len(nrow(get_effective_coefs(partial_model)) + 1L),
+      y_levels = seq_len(nrow(mostr:::model_gamma_matrix(partial_model)) + 1L),
       absorb = max(case$y_levels)
     )
   )
@@ -459,7 +459,7 @@ test_that("crossed raw ordinal probabilities are rejected without clipping", {
   intercept_coef <- preceding + seq_len(ncol(constraints[[intercept]]))
   coef <- get_coef(case$model)
   coef[intercept_coef] <- seq(-4, 4, length.out = length(intercept_coef))
-  crossed_model <- set_coef(case$model, coef)
+  crossed_model <- mostr:::set_coef(case$model, coef)
 
   condition <- rlang::catch_cnd(
     run_sop_delta_plan(case$plan, crossed_model)
@@ -550,12 +550,12 @@ test_that("analytical allocation guard is typed and configurable", {
     ),
     list(
       label = "covariance rows from coefficients",
-      call = function() stats::vcov(coefficient_result, rows = 1L),
+      call = function() mostr:::delta_vcov(coefficient_result, rows = 1L),
       required_bytes = 16
     ),
     list(
       label = "covariance rows from patient influence",
-      call = function() stats::vcov(influence_result, rows = 1L),
+      call = function() mostr:::delta_vcov(influence_result, rows = 1L),
       required_bytes = 24
     ),
     list(

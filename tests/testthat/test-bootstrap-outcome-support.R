@@ -212,55 +212,7 @@ test_that("explicit vglm constraints with a resample that lacks an outcome state
     )
     expect_match(conditionMessage(err), "constraints", fixed = TRUE)
     expect_match(conditionMessage(err), "method = \"fwb\"", fixed = TRUE)
-    expect_error(bootstrap_model_coefs(model, n_draws = 2), "constraints",
-      class = "mostr_error")
     expect_identical(refits, 0L)
-  }
-})
-
-test_that("bootstrap_model_coefs() gives NA for contrasts whose reference level a resample lacks", {
-  skip_on_cran() # The pass depends on the seed.
-  case <- outcome_support_case()
-  local_mocked_bindings(
-    fast_group_bootstrap = function(data, id_var, n_boot) {
-      ids <- list(case$ids_all, case$ids_no_prev_1)
-      lapply(1:2, function(b) {
-        data.frame(
-          original_id = ids[[b]],
-          new_id = paste0(ids[[b]], "_", b),
-          boot_id = b
-        )
-      })
-    }
-  )
-  sample <- case$data[case$data$id %in% case$ids_no_prev_1, , drop = FALSE]
-  sample$yprev <- droplevels(sample$yprev)
-  for (engine in c("orm", "vglm")) {
-    model <- fit_support_case(case$data, engine, family = vglm_po())
-    warnings <- character()
-    coefs <- withCallingHandlers(
-      bootstrap_model_coefs(model, n_draws = 2),
-      warning = function(w) {
-        warnings <<- c(warnings, conditionMessage(w))
-        invokeRestart("muffleWarning")
-      }
-    )
-    expect_length(warnings, 1L)
-    expect_match(warnings, "1 of the 2", fixed = TRUE, info = engine)
-    full <- stats::coef(model)
-    # Row 1 holds every patient and keeps every coefficient.
-    expect_equal(unlist(coefs[1, names(full)]), full, tolerance = 1e-6,
-      info = engine)
-    # Row 2 lacks the reference level 1 of `yprev`: its intercepts and
-    # previous-state coefficients compare with another level, so they are NA.
-    prev_cols <- grep("^yprev", names(full), value = TRUE)
-    intercept_cols <- grep("Intercept|^y>=", names(full), value = TRUE)
-    expect_true(all(is.na(unlist(coefs[2, c(prev_cols, intercept_cols)]))),
-      info = engine)
-    # Coefficients of other terms are kept and match a refit made by hand.
-    ref <- stats::coef(fit_support_case(sample, engine, family = vglm_po()))
-    expect_equal(unlist(coefs[2, c("time", "tx")]), ref[c("time", "tx")],
-      tolerance = 1e-6, info = engine)
   }
 })
 

@@ -7,7 +7,7 @@
 # Three states (1-2 -> 1, 3-7 -> 2, 8 -> 3), with state 3 absorbing, so
 # `yprev` is a factor with levels "1" and "2".
 vglm_factor_data <- function(factor_time = FALSE) {
-  trajectories <- sim_markov("actt2", n_patients = 300, times = 1:6, seed = 1)
+  trajectories <- sim_markov("actt2", n_participants = 300, times = 1:6, seed = 1)
   collapse <- function(s) ifelse(s <= 2, 1L, ifelse(s <= 7, 2L, 3L))
   trajectories$y <- collapse(trajectories$y)
   trajectories$yprev <- collapse(trajectories$yprev)

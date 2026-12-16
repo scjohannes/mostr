@@ -195,6 +195,9 @@ reference_sop_delta <- function(
 # evaluating VGAM's coefficient matrix at each raw-coefficient basis vector;
 # ORM maps follow from eta_j = alpha_j + x' beta.
 reference_delta_model_inputs <- function(model, col_names) {
+  if (inherits(model, "mostm")) {
+    model <- model$fit
+  }
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }
