@@ -281,42 +281,168 @@ avg_comparisons <- function(
   } else {
     # The averaged SOPs hold the set value in the compared variable's column,
     # so a group of its observed value uses an observed copy.
-    avg <- avg_comparison_replay_avg_sops(
-      model = model,
-      newdata = newdata,
-      variables = variables,
-      by = observed_by(by, variables),
-      times = times,
-      settings = settings,
-      include_re = include_re,
-      n_draws = n_draws,
-      seed = seed,
-      posterior_summary = posterior_summary,
-      conf_level = conf_level,
-      return_draws = is_borm_model(model) || isTRUE(return_draws),
-      extra_args = extra_args
-    )
-    # `time_map` applies to time totals only; SOP contrasts stay at visits.
-    state_sets <- normalize_comparison_state_sets(
-      state_sets,
-      summary_state_labels(
-        avg,
-        if (identical(estimand, "time_in_state")) time_map,
-        baseline_time
+    obs_by <- observed_by(by, variables)
+    direct_done <- FALSE
+    warned_skipped <- FALSE
+
+    # Direct matrix reduction for `borm`: avoids materializing `[D * G * T * K]`
+    # tidy SOP draw tables and running tidy `interpolate_sops()`.
+    if (is_borm_model(model) && can_use_matrix_fast_path(model)) {
+      prep <- prepare_avg_sops_inputs(
+        model = model,
+        newdata = newdata,
+        variables = variables,
+        by = obs_by,
+        times = times,
+        settings = settings,
+        include_re = include_re,
+        fn = "avg_comparisons()"
       )
-    )
-    result <- avg_comparison_from_avg_sops(
-      avg,
-      estimand = estimand,
-      state_sets = state_sets,
-      comparison = comparison,
-      time_map = time_map,
-      baseline_time = baseline_time,
-      target_times = target_times,
-      time_unit = time_unit,
-      return_draws = return_draws
-    )
-    setup <- comparison_setup_from_sops(avg)
+      warned_skipped <- TRUE
+      resolved_times <- resolve_sop_times(
+        model,
+        prep$newdata_expanded,
+        times,
+        settings$time_var,
+        default = "unique"
+      )$times
+      rt <- if (identical(estimand, "time_in_state")) {
+        compile_real_time_integration_weights(
+          times = resolved_times,
+          time_map = time_map,
+          baseline_time = baseline_time,
+          target_times = target_times
+        )
+      } else {
+        list(real_time = FALSE)
+      }
+      if (!is.null(rt)) {
+        state_sets_norm <- normalize_comparison_state_sets(
+          state_sets,
+          summary_state_labels_from_inputs(
+            settings,
+            prep$variables,
+            prep$baseline_data,
+            if (identical(estimand, "time_in_state")) time_map else NULL,
+            baseline_time
+          )
+        )
+        draw_indices <- select_posterior_draws(
+          sops_model_fit(model),
+          n_draws,
+          seed
+        )
+        avg_res <- predict_avg_sops_draws_matrix(
+          model = model,
+          newdata_expanded = prep$newdata_expanded,
+          grid = prep$grid,
+          variables = prep$variables,
+          by = prep$by,
+          times = resolved_times,
+          settings = settings,
+          draw_indices = draw_indices,
+          include_re = include_re,
+          draw_chunk_size = mostr_option("borm_avg_chunk_size")
+        )
+        red <- reduce_avg_sops_draw_matrix(
+          draw_values = avg_res$draw_values,
+          group_setup = avg_res$group_setup,
+          times = avg_res$times,
+          y_levels = avg_res$y_levels,
+          baseline_data = prep$baseline_data,
+          variables = prep$variables,
+          by = prep$by,
+          settings = settings,
+          mode = "comparison",
+          estimand = estimand,
+          state_sets = state_sets_norm,
+          comparison = comparison,
+          time_map = if (identical(estimand, "time_in_state")) time_map else NULL,
+          baseline_time = baseline_time,
+          target_times = target_times,
+          time_unit = time_unit
+        )
+        if (!is.null(red)) {
+          state_sets <- state_sets_norm
+          stats <- summarize_posterior_draw_matrix(
+            red$draw_values,
+            posterior_summary = posterior_summary,
+            conf_level = conf_level
+          )
+          result <- cbind(red$cells, stats)
+          if (isTRUE(return_draws)) {
+            attr(result, "draws") <- posterior_draw_matrix_to_df(
+              red$draw_values,
+              red$cells,
+              draw_indices
+            )
+          }
+          setup <- list(
+            variables = prep$variables,
+            by = prep$by,
+            times = avg_res$times,
+            newdata_orig = prep$newdata_orig,
+            refit_data = prep$refit_data,
+            newdata_supplied = prep$newdata_supplied,
+            baseline_data = prep$baseline_data,
+            grid = prep$grid,
+            newdata_pred = prep$newdata_expanded,
+            n_cf = nrow(prep$grid),
+            n_each = nrow(prep$baseline_data),
+            call_args = sops_call_args(
+              avg_res$times,
+              include_re = include_re,
+              n_draws = n_draws,
+              seed = seed,
+              posterior_summary = posterior_summary,
+              conf_level = conf_level
+            ),
+            settings = settings
+          )
+          direct_done <- TRUE
+        }
+      }
+    }
+
+    if (!direct_done) {
+      avg <- avg_comparison_replay_avg_sops(
+        model = model,
+        newdata = newdata,
+        variables = variables,
+        by = obs_by,
+        times = times,
+        settings = settings,
+        include_re = include_re,
+        n_draws = n_draws,
+        seed = seed,
+        posterior_summary = posterior_summary,
+        conf_level = conf_level,
+        return_draws = is_borm_model(model) || isTRUE(return_draws),
+        extra_args = extra_args,
+        warn_skipped_visits = !warned_skipped
+      )
+      # `time_map` applies to time totals only; SOP contrasts stay at visits.
+      state_sets <- normalize_comparison_state_sets(
+        state_sets,
+        summary_state_labels(
+          avg,
+          if (identical(estimand, "time_in_state")) time_map,
+          baseline_time
+        )
+      )
+      result <- avg_comparison_from_avg_sops(
+        avg,
+        estimand = estimand,
+        state_sets = state_sets,
+        comparison = comparison,
+        time_map = time_map,
+        baseline_time = baseline_time,
+        target_times = target_times,
+        time_unit = time_unit,
+        return_draws = return_draws
+      )
+      setup <- comparison_setup_from_sops(avg)
+    }
   }
 
   result <- set_avg_comparison_attrs(

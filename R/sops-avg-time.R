@@ -256,21 +256,172 @@ avg_state_time <- function(
   }
   extra_args <- list(...)
   conf_level <- validate_conf_level(conf_level)
-  avg <- avg_comparison_replay_avg_sops(
-    model = model,
-    newdata = newdata,
-    variables = variables,
-    by = by,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = is_borm_model(model),
-    extra_args = extra_args
-  )
+
+  # Direct matrix reduction for `borm`: avoids materializing `[D * G * T * K]`
+  # tidy SOP draw tables and running tidy `interpolate_sops()`.
+  if (is_borm_model(model) && can_use_matrix_fast_path(model)) {
+    prep <- prepare_avg_sops_inputs(
+      model = model,
+      newdata = newdata,
+      variables = variables,
+      by = by,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      fn = "avg_state_time()"
+    )
+    resolved_times <- resolve_sop_times(
+      model,
+      prep$newdata_expanded,
+      times,
+      settings$time_var,
+      default = "unique"
+    )$times
+    rt <- compile_real_time_integration_weights(
+      times = resolved_times,
+      time_map = time_map,
+      baseline_time = baseline_time,
+      target_times = target_times
+    )
+    if (!is.null(rt)) {
+      state_sets_norm <- normalize_comparison_state_sets(
+        state_sets,
+        summary_state_labels_from_inputs(
+          settings,
+          prep$variables,
+          prep$baseline_data,
+          time_map,
+          baseline_time
+        )
+      )
+      draw_indices <- select_posterior_draws(
+        sops_model_fit(model),
+        n_draws,
+        seed
+      )
+      avg_res <- predict_avg_sops_draws_matrix(
+        model = model,
+        newdata_expanded = prep$newdata_expanded,
+        grid = prep$grid,
+        variables = prep$variables,
+        by = prep$by,
+        times = resolved_times,
+        settings = settings,
+        draw_indices = draw_indices,
+        include_re = include_re,
+        draw_chunk_size = mostr_option("borm_avg_chunk_size")
+      )
+      red <- reduce_avg_sops_draw_matrix(
+        draw_values = avg_res$draw_values,
+        group_setup = avg_res$group_setup,
+        times = avg_res$times,
+        y_levels = avg_res$y_levels,
+        baseline_data = prep$baseline_data,
+        variables = prep$variables,
+        by = prep$by,
+        settings = settings,
+        mode = "avg_state_time",
+        estimand = "time_in_state",
+        state_sets = state_sets_norm,
+        time_map = time_map,
+        baseline_time = baseline_time,
+        target_times = target_times,
+        time_unit = time_unit
+      )
+      if (!is.null(red)) {
+        stats <- summarize_posterior_draw_matrix(
+          red$draw_values,
+          posterior_summary = posterior_summary,
+          conf_level = conf_level
+        )
+        result <- order_estimate_columns(cbind(red$cells, stats))
+        args <- list(
+          state_sets = state_sets_norm,
+          time_map = time_map,
+          baseline_time = baseline_time,
+          target_times = target_times,
+          time_unit = time_unit,
+          include_re = include_re,
+          n_draws = n_draws,
+          seed = seed,
+          posterior_summary = posterior_summary,
+          extra_args = extra_args
+        )
+        draws_df <- if (isTRUE(return_draws)) {
+          posterior_draw_matrix_to_df(red$draw_values, red$cells, draw_indices)
+        } else {
+          NULL
+        }
+        result <- set_sops_attrs(
+          result,
+          class_name = "markov_avg_state_time",
+          model = model,
+          call_args = sops_call_args(
+            avg_res$times,
+            include_re = include_re,
+            n_draws = n_draws,
+            seed = seed,
+            posterior_summary = posterior_summary,
+            conf_level = conf_level
+          ),
+          settings = settings,
+          newdata_orig = prep$newdata_orig,
+          avg_args = list(
+            variables = prep$variables,
+            by = prep$by,
+            times = avg_res$times
+          ),
+          extra_attrs = list(
+            method = "posterior",
+            engine = "posterior",
+            n_draws = length(draw_indices),
+            draw_ids = draw_indices,
+            conf_level = conf_level,
+            posterior_summary = posterior_summary,
+            draws = draws_df,
+            newdata_pred = prep$newdata_expanded,
+            refit_data = prep$refit_data,
+            newdata_supplied = prep$newdata_supplied,
+            follow_up = red$follow_up,
+            time_args = args
+          )
+        )
+        return(result)
+      }
+    }
+    avg <- avg_comparison_replay_avg_sops(
+      model = model,
+      newdata = newdata,
+      variables = variables,
+      by = by,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = TRUE,
+      extra_args = extra_args,
+      warn_skipped_visits = FALSE
+    )
+  } else {
+    avg <- avg_comparison_replay_avg_sops(
+      model = model,
+      newdata = newdata,
+      variables = variables,
+      by = by,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = is_borm_model(model),
+      extra_args = extra_args
+    )
+  }
   state_sets <- normalize_comparison_state_sets(
     state_sets,
     summary_state_labels(avg, time_map, baseline_time)
@@ -504,6 +655,114 @@ inferences_avg_time <- function(
   return_draws,
   use_coefstart
 ) {
+  args <- attr(object, "time_args")
+  avg_args <- attr(object, "avg_args")
+  model <- attr(object, "model")
+  newdata_pred <- attr(object, "newdata_pred")
+  newdata_orig <- attr(object, "newdata_orig")
+
+  # Direct matrix reduction for MVN: avoids replaying point SOPs and
+  # materializing `[D * G * T * K]` tidy draw tables.
+  if (
+    identical(method, "mvn") &&
+      can_use_matrix_fast_path(model) &&
+      !is.null(args) &&
+      !is.null(avg_args) &&
+      !is.null(newdata_pred) &&
+      !is.null(newdata_orig)
+  ) {
+    settings <- markov_result_settings(object)
+    rt <- compile_real_time_integration_weights(
+      times = avg_args$times,
+      time_map = args$time_map,
+      baseline_time = args$baseline_time,
+      target_times = args$target_times
+    )
+    if (!is.null(rt)) {
+      grid <- create_counterfactual_grid(avg_args$variables)
+      baseline_data <- if (isTRUE(attr(object, "newdata_supplied"))) {
+        newdata_orig
+      } else {
+        resolve_markov_prediction_data(
+          newdata_orig,
+          id_var = markov_require_id_var(model, settings$id_var),
+          time_var = settings$time_var
+        )
+      }
+      beta_draws <- generate_sop_coefficient_draws(
+        model = model,
+        n_draws = n_draws,
+        vcov = vcov
+      )
+      avg_res <- predict_avg_sops_draws_matrix(
+        model = model,
+        newdata_expanded = newdata_pred,
+        grid = grid,
+        variables = avg_args$variables,
+        by = avg_args$by,
+        times = avg_args$times,
+        settings = settings,
+        beta_draws = beta_draws,
+        workers = workers
+      )
+      if (length(avg_res$draw_ids) == 0L) {
+        mostr_abort("All simulation draws failed.")
+      }
+      red <- reduce_avg_sops_draw_matrix(
+        draw_values = avg_res$draw_values,
+        group_setup = avg_res$group_setup,
+        times = avg_res$times,
+        y_levels = avg_res$y_levels,
+        baseline_data = baseline_data,
+        variables = avg_args$variables,
+        by = avg_args$by,
+        settings = settings,
+        mode = "avg_state_time",
+        estimand = "time_in_state",
+        state_sets = args$state_sets,
+        time_map = args$time_map,
+        baseline_time = args$baseline_time,
+        target_times = args$target_times,
+        time_unit = args$time_unit
+      )
+      if (!is.null(red)) {
+        keys <- names(red$cells)
+        idx <- match(
+          sop_draw_cell_key(object, keys),
+          sop_draw_cell_key(red$cells, keys)
+        )
+        if (!anyNA(idx)) {
+          draw_mat <- if (identical(idx, seq_len(ncol(red$draw_values)))) {
+            red$draw_values
+          } else {
+            red$draw_values[, idx, drop = FALSE]
+          }
+          stats <- summarize_sop_draw_matrix(
+            draw_values = draw_mat,
+            conf_level = conf_level,
+            conf_type = conf_type,
+            point_estimates = object$estimate
+          )
+          result <- object
+          result$conf.low <- stats$conf.low
+          result$conf.high <- stats$conf.high
+          result$std.error <- stats$std.error
+          result <- restore_sops_attrs(result, object)
+          attr(result, "n_successful") <- length(avg_res$draw_ids)
+          attr(result, "follow_up") <- red$follow_up
+          if (isTRUE(return_draws)) {
+            attr(result, "draws") <- posterior_draw_matrix_to_df(
+              draw_mat,
+              red$cells[idx, , drop = FALSE],
+              avg_res$draw_ids
+            )
+          }
+          return(order_estimate_columns(result))
+        }
+      }
+    }
+  }
+
   avg <- replay_avg_time_sops(object, conf_level)
   avg <- inferences_internal(
     avg,
