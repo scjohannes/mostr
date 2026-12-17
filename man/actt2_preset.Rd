@@ -79,14 +79,14 @@ worst state down, so \code{intercepts = rev(alpha)} with \code{alpha} the
 an element of \code{alpha} before reversing it to move one threshold.
 }
 \examples{
-actt2 <- sim_markov("actt2", n_participants = 20, seed = 123)
+actt2 <- sim_markov("actt2", n = 20, seed = 123)
 head(actt2)
 
 # The same model with a higher threshold for death
 alpha <- c(-0.6465, -4.9314, -5.2230, -7.4169, -11.5321, -15.2262, -21.5)
 sicker <- sim_markov(
   "actt2",
-  n_participants = 20,
+  n = 20,
   intercepts = rev(alpha),
   seed = 123
 )

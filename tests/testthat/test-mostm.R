@@ -329,7 +329,7 @@ test_that("orm and vglm fits do not load the blrm engine's packages", {
       }
       trajectories <- sim_markov(
         "actt2",
-        n_participants = 40,
+        n = 40,
         times = 1:6,
         seed = 1
       )

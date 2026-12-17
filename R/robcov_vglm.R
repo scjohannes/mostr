@@ -138,7 +138,7 @@
 #'
 #' @examples
 #' # 100 simulated participants followed for 10 days, one row per participant and day
-#' trajectories <- sim_markov("actt2", n_participants = 100, times = 1:10, seed = 1)
+#' trajectories <- sim_markov("actt2", n = 100, times = 1:10, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #'
 #' # A proportional-odds transition model fitted directly with VGAM

@@ -1601,12 +1601,12 @@ refusal_sim_threshold_lp <- function(intercepts, value) {
 simulation_refusals <- list(
   refusal(
     "S01", "no `preset`",
-    function() sim_markov(n_participants = 10),
+    function() sim_markov(n = 10),
     "`preset` is required"
   ),
   refusal(
     "S02", "a preset name that doesn't exist",
-    function() sim_markov("actt3", n_participants = 10),
+    function() sim_markov("actt3", n = 10),
     "`preset` must be one of \"actt1\", \"actt2\", \"violet\", or NULL"
   ),
   refusal(
@@ -1615,15 +1615,15 @@ simulation_refusals <- list(
     "`preset` must be one of"
   ),
   refusal(
-    "S04", "a preset with both `baseline_data` and `n_participants`",
+    "S04", "a preset with both `baseline_data` and `n`",
     function() {
       sim_markov(
         "actt2",
-        n_participants = 2,
+        n = 2,
         baseline_data = data.frame(id = 1:2, yprev = c(5L, 6L), tx = c(0L, 1L))
       )
     },
-    "Supply either `baseline_data` or `n_participants` and `treatment_prob`"
+    "Supply either `baseline_data` or `n` and `treatment_prob`"
   ),
   refusal(
     "S05", "a preset with both `baseline_data` and `treatment_prob`",
@@ -1634,7 +1634,7 @@ simulation_refusals <- list(
         baseline_data = data.frame(id = 1:2, yprev = c(5L, 6L), tx = c(0L, 1L))
       )
     },
-    "Supply either `baseline_data` or `n_participants` and `treatment_prob`"
+    "Supply either `baseline_data` or `n` and `treatment_prob`"
   ),
   refusal(
     "S06", "a user model without `baseline_data`",
@@ -1647,24 +1647,24 @@ simulation_refusals <- list(
     "With `preset = NULL`, supply `intercepts`, `lp_function`."
   ),
   refusal(
-    "S08", "a user model with both `baseline_data` and `n_participants`",
+    "S08", "a user model with both `baseline_data` and `n`",
     function() {
       sim_markov(
         NULL,
-        n_participants = 2,
+        n = 2,
         baseline_data = refusal_sim_patients,
         intercepts = 0,
         lp_function = refusal_sim_lp
       )
     },
-    "Supply either `baseline_data` or `n_participants`"
+    "Supply either `baseline_data` or `n`"
   ),
   refusal(
-    "S09", "a user model with `n_participants` instead of `baseline_data`",
+    "S09", "a user model with `n` instead of `baseline_data`",
     function() {
-      sim_markov(NULL, n_participants = 2, intercepts = 0, lp_function = refusal_sim_lp)
+      sim_markov(NULL, n = 2, intercepts = 0, lp_function = refusal_sim_lp)
     },
-    "`n_participants` and `treatment_prob` sample participants from a preset"
+    "`n` and `treatment_prob` sample participants from a preset"
   ),
   refusal(
     "S10", "`baseline_data` that is not a data frame",

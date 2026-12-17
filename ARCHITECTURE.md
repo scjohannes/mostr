@@ -57,7 +57,7 @@ messages are the package's current ones. `README.md` is rendered from `README.Rm
 
 Every exported function's help page has examples that run in `R CMD check`
 (issue #26). Each example is self-contained: it simulates
-`sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)`, prepares it
+`sim_markov("actt2", n = 200, times = 1:14, seed = 1)`, prepares it
 with `prepare_markov_data(absorb = 8)`, fits `mostm()` with the default orm
 engine, and then calls the function. There is no shared example fit in `data/`
 or in an internal helper. vglm examples use 100 participants over 10 days because
@@ -1518,7 +1518,7 @@ the engine's order (worst state first), a linear-predictor function, its
 coefficients, the covariates passed to it, and the default treatment effect.
 Any non-`NULL` model argument replaces that part of the preset and keeps the
 rest, so a preset with changed thresholds or user-supplied participants needs no
-new code. `n_participants` and `treatment_prob` only drive the preset's participant
+new code. `n` and `treatment_prob` only drive the preset's participant
 sampler: combining them with `baseline_data`, or using them with
 `preset = NULL`, is an error rather than being ignored. With a preset, the
 random-number order is seed, participant sampling, treatment assignment, then

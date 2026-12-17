@@ -48,7 +48,7 @@ ABSORB <- "8"
 
 raw_data <- sim_markov(
   "actt2",
-  n_patients = N_PATIENTS,
+  n = N_PATIENTS,
   times = 1:FOLLOW_UP,
   treatment_prob = 0.5,
   seed = SEED,
@@ -497,36 +497,6 @@ comparisons(
   labs(x = "Day", y = "Difference in probability of being outside hospital")
 ```
 
-## Extract variances and covariances
-
-The output of `inferences()` already contains standard errors and confidence
-limits. To learn how the uncertainty in different estimates is related, for
-example to test a combination of estimates yourself, use `vcov()`. It
-returns the covariance matrix of the estimates: its diagonal entries are
-variances, and the off-diagonal entries are covariances between pairs of
-estimates. The matrix reflects the conditional or unconditional choice made
-in `inferences()`.
-
-The example requests the first six estimates only. The square roots of the
-diagonal are their standard errors, matching the `std.error` column.
-
-```{r accessors}
-rows <- seq_len(min(6L, nrow(avg_conditional)))
-
-conditional_covariance <- stats::vcov(avg_conditional, rows = rows)
-unconditional_covariance <- stats::vcov(avg_unconditional, rows = rows)
-
-sqrt(diag(conditional_covariance))
-sqrt(diag(unconditional_covariance))
-```
-
-Without `rows`, `vcov()` returns a covariance for every pair of estimates.
-This can use a lot of memory, because doubling the number of estimates
-quadruples the number of entries, so request only the rows you need. The
-option `mostr.delta_max_bytes`, 256 MiB by default, caps the largest memory
-allocations made by analytical inference and by `vcov()` (see
-[`?mostr_options`](../reference/mostr_options.html)).
-
 ## Supported models and comparisons
 
 Analytical confidence intervals are available for:
@@ -534,8 +504,7 @@ Analytical confidence intervals are available for:
 - first-order Markov models, where the next state depends only on the
   previous state and the covariates;
 - full proportional-odds models with a reverse cumulative-logit link;
-- frequentist models fitted with `mostm()` and the `"orm"` or `"vglm"` engine
-  (including the `robcov_vglm` object that the `"vglm"` engine returns);
+- frequentist models fitted with `mostm()` and the `"orm"` or `"vglm"` engine;
 - patient-level SOPs from `sops()` with conditional variance, and averaged
   SOPs from `avg_sops()` with conditional or unconditional variance;
 - patient-level comparisons from `comparisons()` with conditional variance,

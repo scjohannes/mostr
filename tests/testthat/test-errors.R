@@ -48,12 +48,12 @@ test_that("errors from public calls name the exported function the user called",
   exports <- getNamespaceExports("mostr")
 
   condition <- tryCatch(
-    sim_markov(preset = "violet", n_participants = -1),
+    sim_markov(preset = "violet", n = -1),
     error = identity
   )
   expect_s3_class(condition, "mostr_error")
   expect_identical(error_call_name(condition), "sim_markov")
-  expect_snapshot(sim_markov(preset = "violet", n_participants = -1), error = TRUE)
+  expect_snapshot(sim_markov(preset = "violet", n = -1), error = TRUE)
 
   # Written in user code, the inner call is the one reported, even though
   # `inferences()` evaluates it.

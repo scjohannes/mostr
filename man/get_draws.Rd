@@ -52,7 +52,7 @@ weights when they are attached.
 \examples{
 # 200 simulated participants followed for 14 days; state 8, death, is
 # absorbing
-trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,

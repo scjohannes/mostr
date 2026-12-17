@@ -59,7 +59,7 @@ Supply them reversed as \code{intercepts} in \code{\link[=sim_markov]{sim_markov
 as shown in \link{actt2_preset}.
 }
 \examples{
-actt1 <- sim_markov("actt1", n_participants = 20, seed = 123)
+actt1 <- sim_markov("actt1", n = 20, seed = 123)
 head(actt1)
 
 }

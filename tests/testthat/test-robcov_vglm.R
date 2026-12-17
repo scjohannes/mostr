@@ -1234,7 +1234,7 @@ describe("robcov_vglm() stress tests", {
 
     trial <- sim_markov(
       "actt2",
-      n_participants = 40,
+      n = 40,
       times = 1:6,
       seed = 1
     )

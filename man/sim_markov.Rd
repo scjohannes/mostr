@@ -6,7 +6,7 @@
 \usage{
 sim_markov(
   preset,
-  n_participants = 1000,
+  n = 1000,
   treatment_prob = 0.5,
   treatment_effect = NULL,
   treatment_effect_decay = 0,
@@ -25,7 +25,7 @@ sim_markov(
 \code{"violet"}, or \code{NULL} to supply your own model through \code{baseline_data},
 \code{intercepts}, and \code{lp_function}. There is no default.}
 
-\item{n_participants}{Number of participants to sample from the preset's population.
+\item{n}{Number of participants to sample from the preset's population.
 Must be a positive integer (default: 1000). Cannot be combined with
 \code{baseline_data}.}
 
@@ -139,7 +139,7 @@ Frank Harrell's model of the VIOLET trial of vitamin D3 in critically ill
 adults (see \link{violet_preset}).
 }
 
-With a preset, \code{n_participants} sets the sample size and \code{treatment_effect} the
+With a preset, \code{n} sets the sample size and \code{treatment_effect} the
 treatment effect. Any model argument you supply, such as \code{intercepts} or
 \code{baseline_data}, replaces that part of the preset and keeps the rest.
 }
@@ -165,13 +165,13 @@ change one of them, start from the preset's help page, which lists them.
 }
 \examples{
 # 50 participants from the ACTT-2 model
-actt2 <- sim_markov("actt2", n_participants = 50, seed = 123)
+actt2 <- sim_markov("actt2", n = 50, seed = 123)
 head(actt2)
 
 # A treatment effect that fades to 1\% of its day-1 size by day 15
 decaying <- sim_markov(
   "actt2",
-  n_participants = 50,
+  n = 50,
   treatment_effect = log(0.8),
   treatment_effect_decay = -log(0.01) / 14,
   seed = 123

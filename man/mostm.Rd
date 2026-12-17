@@ -387,7 +387,7 @@ made by \code{mostm()}; a model fitted directly with \code{\link[rms:orm]{rms::o
 # and 8 is death
 trajectories <- sim_markov(
   "actt2",
-  n_participants = 100,
+  n = 100,
   times = 1:10,
   seed = 1
 )
@@ -430,7 +430,7 @@ if (requireNamespace("rmsb", quietly = TRUE)) {
   # differ between thresholds, and `cppo` sets how: here it grows linearly
   # with the state number of the threshold. Stan's sampling takes about a
   # minute.
-  violet <- sim_markov("violet", n_participants = 60, times = 1:10, seed = 1)
+  violet <- sim_markov("violet", n = 60, times = 1:10, seed = 1)
   violet_data <- prepare_markov_data(violet, absorb = 4)
   fit_blrm <- mostm(
     ordered(y) ~ yprev + time + tx,

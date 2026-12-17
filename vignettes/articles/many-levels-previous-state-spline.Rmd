@@ -123,7 +123,7 @@ mc <- plot_correlation(
   time_var = "time",
   y_var = "y",
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_many$yunique
+  y_levels = fit_many$fit$yunique
 )
 
 ec
@@ -144,7 +144,7 @@ plot_variogram(
   time_var = "time",
   y_var = "y",
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_many$yunique
+  y_levels = fit_many$fit$yunique
 )
 ```
 

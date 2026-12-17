@@ -99,13 +99,13 @@ arms differ slightly in their starting states and covariates (for example,
 independently to every simulated participant, so the arms differ only by chance.
 }
 \examples{
-violet <- sim_markov("violet", n_participants = 20, seed = 123)
+violet <- sim_markov("violet", n = 20, seed = 123)
 head(violet)
 
 # A trial in which treatment has no effect
 null_trial <- sim_markov(
   "violet",
-  n_participants = 20,
+  n = 20,
   treatment_effect = 0,
   seed = 123
 )

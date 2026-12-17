@@ -15,7 +15,7 @@
   `time_in_state()`, and internal `vcov.markov_*` methods) out of the exported
   namespace.
 * Standardized terminology from "patient" to "participant" across functions,
-  warnings, and documentation, including `sim_markov(n_participants = ...)`.
+  warnings, and documentation, including `sim_markov(n = ...)`.
 
 ## New features & improvements
 

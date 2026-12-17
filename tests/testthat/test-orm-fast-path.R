@@ -476,7 +476,7 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
   skip_on_cran()
   skip_if_not_installed("rms")
 
-  data <- sim_markov("actt2", n_participants = 200, seed = 1)
+  data <- sim_markov("actt2", n = 200, seed = 1)
   first_data <- prepare_markov_data(
     data,
     absorb = 8,

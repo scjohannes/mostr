@@ -40,7 +40,7 @@ set.seed(20260526)
 
 trial <- sim_markov(
   "actt2",
-  n_participants = 300,
+  n = 300,
   times = 1:28,
   treatment_prob = 0.5,
   treatment_effect = log(0.8),

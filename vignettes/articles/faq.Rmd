@@ -15,7 +15,7 @@ with `absorb = "8"`.
 ```{r setup}
 library(mostr)
 
-trial <- sim_markov("actt2", n_patients = 150, times = 1:14, seed = 1)
+trial <- sim_markov("actt2", n = 150, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trial, absorb = 8)
 fit <- mostm(
   y ~ yprev + time + tx,
@@ -309,28 +309,9 @@ it is not available for results for each patient from `sops()`,
 (`return_draws = TRUE`). `get_draws()` returns them as a data frame with one
 row per draw and estimate; the `draw` column holds the value in that draw.
 
-### How do I get the covariance between two estimates?
-
-After `inferences(method = "delta")`, `vcov()` returns the covariance matrix
-of the estimates; the square roots of its diagonal are the standard errors.
-The matrix has one row and column per estimate, so it can be large. Pass
-`rows` to request only the estimates you need:
-
-```{r vcov}
-probabilities_ci <- inferences(probabilities, method = "delta")
-covariance <- vcov(probabilities_ci, rows = 1:3)
-unname(sqrt(diag(covariance)))
-probabilities_ci$std.error[1:3]
-```
-
-The option `mostr.delta_max_bytes` caps the memory that these calculations
-may use; [`?mostr_options`](../reference/mostr_options.html) describes it and
-the other options that limit memory use. `vcov()` is not available after simulation or bootstrap; use
-`get_draws()` instead.
-
 ### How can I make the bootstrap faster?
 
-Pass `workers` to `inferences()`, or to `bootstrap_model_coefs()`, to refit
+Pass `workers` to `inferences()` to refit
 the model in several R processes at once. With `engine = "vglm"`,
 `use_coefstart = TRUE` starts each refit from the original coefficients,
 which can shorten the fitting.

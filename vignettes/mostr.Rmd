@@ -47,7 +47,7 @@ library(mostr)
 
 trial <- sim_markov(
   "actt2",
-  n_participants = 250,
+  n = 250,
   times = 1:28,
   treatment_effect = log(0.7),
   seed = 2026

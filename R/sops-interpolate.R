@@ -995,7 +995,7 @@ interpolated_ci_from_draws <- function(
 #' visit_days <- c(3, 7, 14, 28)
 #' trajectories <- sim_markov(
 #'   "actt2",
-#'   n_participants = 200,
+#'   n = 200,
 #'   times = visit_days,
 #'   seed = 1
 #' )

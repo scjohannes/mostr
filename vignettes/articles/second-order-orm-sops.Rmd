@@ -41,7 +41,7 @@ ABSORB <- "8"
 
 raw_data <- sim_markov(
   "actt2",
-  n_patients = N_PATIENTS,
+  n = N_PATIENTS,
   times = 1:FOLLOW_UP,
   treatment_effect = log(0.8),
   seed = SEED
@@ -242,7 +242,7 @@ plot_transitions(
 plot_transitions(
   fit_second,
   times = diagnostic_times,
-  y_levels = fit_second$yunique,
+  y_levels = fit_second$fit$yunique,
   show_values = FALSE
 ) +
   labs(title = "Model-based transition proportions")
@@ -263,7 +263,7 @@ plot_correlation(
   fill_limits = c(0, 1),
   fit_second,
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_second$yunique,
+  y_levels = fit_second$fit$yunique,
   show_values = FALSE
 ) +
   labs(title = "Model-based state correlations")
@@ -281,7 +281,7 @@ plot_variogram(
 plot_variogram(
   fit_second,
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_second$yunique
+  y_levels = fit_second$fit$yunique
 ) +
   labs(title = "Model-based correlation variogram")
 ```

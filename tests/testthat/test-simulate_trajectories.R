@@ -27,7 +27,7 @@ exact_actt_control_occupancy <- function(parameters, days) {
 
 test_that("sim_markov validates preset inputs", {
   skip_on_cran()
-  expect_snapshot(error = TRUE, sim_markov("actt2", n_participants = 0))
+  expect_snapshot(error = TRUE, sim_markov("actt2", n = 0))
   expect_snapshot(error = TRUE, sim_markov("actt2", treatment_prob = 2))
   expect_snapshot(error = TRUE, sim_markov("actt2", treatment_effect = Inf))
   expect_snapshot(
@@ -95,7 +95,7 @@ test_that("presets return reproducible trajectories with their default effect", 
 
   for (case in presets) {
     simulate <- function(...) {
-      args <- list(case$preset, n_participants = case$n_patients, seed = case$seed, ...)
+      args <- list(case$preset, n = case$n_patients, seed = case$seed, ...)
       args$times <- case$times
       do.call(sim_markov, args)
     }
@@ -145,7 +145,7 @@ test_that("ACTT-1 and ACTT-2 presets share their slopes and sample their own sta
 
   parameters <- list(actt1 = actt1, actt2 = actt2)
   for (preset in names(parameters)) {
-    traj <- sim_markov(preset, n_participants = 10000, times = 1, seed = 4815)
+    traj <- sim_markov(preset, n = 10000, times = 1, seed = 4815)
     initial <- traj[traj$time == 1, , drop = FALSE]
     observed <- prop.table(table(factor(initial$yprev, levels = 4:7)))
     expect_equal(
@@ -205,14 +205,14 @@ test_that("ACTT presets code treatment as one", {
   for (preset in c("actt1", "actt2")) {
     control <- sim_markov(
       preset,
-      n_participants = 20,
+      n = 20,
       treatment_prob = 0,
       times = 1,
       seed = 91
     )
     treated <- sim_markov(
       preset,
-      n_participants = 20,
+      n = 20,
       treatment_prob = 1,
       times = 1,
       seed = 91
@@ -441,7 +441,7 @@ test_that("sim_markov simulates one transition at each listed time", {
 
   for (bad in list(c(2, 1), c(1, 1), 0, numeric(), c(1, NA), "1")) {
     expect_error(
-      sim_markov("actt2", n_participants = 2, times = bad),
+      sim_markov("actt2", n = 2, times = bad),
       "`times` must be positive numbers in increasing order",
       fixed = TRUE,
       class = "mostr_error"

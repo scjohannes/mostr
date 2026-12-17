@@ -18,14 +18,14 @@
 #'   Frank Harrell's model of the VIOLET trial of vitamin D3 in critically ill
 #'   adults (see [violet_preset]).
 #'
-#' With a preset, `n_participants` sets the sample size and `treatment_effect` the
+#' With a preset, `n` sets the sample size and `treatment_effect` the
 #' treatment effect. Any model argument you supply, such as `intercepts` or
 #' `baseline_data`, replaces that part of the preset and keeps the rest.
 #'
 #' @param preset The model to simulate from: `"actt1"`, `"actt2"`, or
 #'   `"violet"`, or `NULL` to supply your own model through `baseline_data`,
 #'   `intercepts`, and `lp_function`. There is no default.
-#' @param n_participants Number of participants to sample from the preset's population.
+#' @param n Number of participants to sample from the preset's population.
 #'   Must be a positive integer (default: 1000). Cannot be combined with
 #'   `baseline_data`.
 #' @param treatment_prob Probability that a sampled participant is assigned to
@@ -125,13 +125,13 @@
 #'
 #' @examples
 #' # 50 participants from the ACTT-2 model
-#' actt2 <- sim_markov("actt2", n_participants = 50, seed = 123)
+#' actt2 <- sim_markov("actt2", n = 50, seed = 123)
 #' head(actt2)
 #'
 #' # A treatment effect that fades to 1% of its day-1 size by day 15
 #' decaying <- sim_markov(
 #'   "actt2",
-#'   n_participants = 50,
+#'   n = 50,
 #'   treatment_effect = log(0.8),
 #'   treatment_effect_decay = -log(0.01) / 14,
 #'   seed = 123
@@ -181,7 +181,7 @@
 #' @export
 sim_markov <- function(
   preset,
-  n_participants = 1000,
+  n = 1000,
   treatment_prob = 0.5,
   treatment_effect = NULL,
   treatment_effect_decay = 0,
@@ -203,10 +203,10 @@ sim_markov <- function(
   }
   model <- markov_preset(preset)
 
-  sampling_supplied <- !missing(n_participants) || !missing(treatment_prob)
+  sampling_supplied <- !missing(n) || !missing(treatment_prob)
   if (!is.null(baseline_data) && sampling_supplied) {
     mostr_abort(
-      "Supply either `baseline_data` or `n_participants` and `treatment_prob`, ",
+      "Supply either `baseline_data` or `n` and `treatment_prob`, ",
       "not both: `baseline_data` already fixes the participants and their ",
       "treatment."
     )
@@ -214,7 +214,7 @@ sim_markov <- function(
   if (is.null(model)) {
     if (sampling_supplied) {
       mostr_abort(
-        "`n_participants` and `treatment_prob` sample participants from a preset. ",
+        "`n` and `treatment_prob` sample participants from a preset. ",
         "With `preset = NULL`, supply the participants in `baseline_data`."
       )
     }
@@ -229,7 +229,7 @@ sim_markov <- function(
       )
     }
   } else if (is.null(baseline_data)) {
-    validate_markov_wrapper_inputs(n_participants, treatment_prob)
+    validate_markov_wrapper_inputs(n, treatment_prob)
   }
 
   treatment_effect <- treatment_effect %||% model$treatment_effect %||% 0
@@ -242,7 +242,7 @@ sim_markov <- function(
 
   if (is.null(baseline_data)) {
     baseline_data <- model$sample_participants(
-      as.integer(n_participants),
+      as.integer(n),
       treatment_prob
     )
   }
@@ -351,14 +351,14 @@ sim_markov <- function(
 #' Medicine*, 384(9), 795-807. \doi{10.1056/NEJMoa2031994}
 #'
 #' @examples
-#' actt2 <- sim_markov("actt2", n_participants = 20, seed = 123)
+#' actt2 <- sim_markov("actt2", n = 20, seed = 123)
 #' head(actt2)
 #'
 #' # The same model with a higher threshold for death
 #' alpha <- c(-0.6465, -4.9314, -5.2230, -7.4169, -11.5321, -15.2262, -21.5)
 #' sicker <- sim_markov(
 #'   "actt2",
-#'   n_participants = 20,
+#'   n = 20,
 #'   intercepts = rev(alpha),
 #'   seed = 123
 #' )
@@ -432,7 +432,7 @@ NULL
 #' 383(19), 1813-1826. \doi{10.1056/NEJMoa2007764}
 #'
 #' @examples
-#' actt1 <- sim_markov("actt1", n_participants = 20, seed = 123)
+#' actt1 <- sim_markov("actt1", n = 20, seed = 123)
 #' head(actt1)
 #'
 #' @seealso [sim_markov()] to simulate, and [actt2_preset] for the transition
@@ -548,13 +548,13 @@ NULL
 #' <https://hbiostat.org/data/repo/simlongord>
 #'
 #' @examples
-#' violet <- sim_markov("violet", n_participants = 20, seed = 123)
+#' violet <- sim_markov("violet", n = 20, seed = 123)
 #' head(violet)
 #'
 #' # A trial in which treatment has no effect
 #' null_trial <- sim_markov(
 #'   "violet",
-#'   n_participants = 20,
+#'   n = 20,
 #'   treatment_effect = 0,
 #'   seed = 123
 #' )
@@ -814,16 +814,16 @@ markov_preset <- function(preset) {
 
 actt_markov_preset <- function(parameters) {
   list(
-    sample_participants = function(n_participants, treatment_prob) {
+    sample_participants = function(n, treatment_prob) {
       data.frame(
-        id = seq_len(n_participants),
+        id = seq_len(n),
         yprev = sample(
           parameters$baseline_states,
-          size = n_participants,
+          size = n,
           replace = TRUE,
           prob = parameters$baseline_probabilities
         ),
-        tx = stats::rbinom(n_participants, size = 1L, prob = treatment_prob)
+        tx = stats::rbinom(n, size = 1L, prob = treatment_prob)
       )
     },
     intercepts = rev(parameters$orm_intercepts),
@@ -838,11 +838,11 @@ actt_markov_preset <- function(parameters) {
 violet_markov_preset <- function() {
   violet <- violet_markov_parameters()
   list(
-    sample_participants = function(n_participants, treatment_prob) {
+    sample_participants = function(n, treatment_prob) {
       participants <- violet$baseline[
         sample.int(
           nrow(violet$baseline),
-          size = n_participants,
+          size = n,
           replace = TRUE,
           prob = violet$baseline$n
         ),
@@ -850,11 +850,11 @@ violet_markov_preset <- function() {
         drop = FALSE
       ]
       data.frame(
-        id = seq_len(n_participants),
+        id = seq_len(n),
         yprev = participants$yprev,
         age = participants$age,
         sofa = participants$sofa,
-        tx = stats::rbinom(n_participants, size = 1L, prob = treatment_prob)
+        tx = stats::rbinom(n, size = 1L, prob = treatment_prob)
       )
     },
     intercepts = violet$intercepts,
@@ -1014,16 +1014,16 @@ markov_rcs_basis <- function(day, knots) {
 }
 
 
-validate_markov_wrapper_inputs <- function(n_participants, treatment_prob) {
+validate_markov_wrapper_inputs <- function(n, treatment_prob) {
   if (
-    length(n_participants) != 1L ||
-      !is.numeric(n_participants) ||
-      !is.finite(n_participants) ||
-      n_participants <= 0 ||
-      n_participants > .Machine$integer.max ||
-      n_participants != as.integer(n_participants)
+    length(n) != 1L ||
+      !is.numeric(n) ||
+      !is.finite(n) ||
+      n <= 0 ||
+      n > .Machine$integer.max ||
+      n != as.integer(n)
   ) {
-    mostr_abort("n_participants must be a positive integer")
+    mostr_abort("n must be a positive integer")
   }
 
   if (

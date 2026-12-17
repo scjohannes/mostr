@@ -63,7 +63,7 @@ terminology on `refactor/v1-architecture`:
 4. **`"participant"` terminology.** Renamed `"patient"`/`"patients"` to
    `"participant"`/`"participants"` across R code, roxygen docs, errors,
    warnings, metadata, vignette, README, and developer docs — including
-   `sim_markov(n_participants = )`, `warn_dropped_participants()`, warning class
+   `sim_markov(n = )`, `warn_dropped_participants()`, warning class
    `mostr_warning_dropped_participants`, `"participant_cluster_robust"`, and
    `cluster_level = "participant"` (preserving verbatim published article
    titles such as the VIOLET NEJM citation).

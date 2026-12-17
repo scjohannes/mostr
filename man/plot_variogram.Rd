@@ -117,7 +117,7 @@ every visit, in order.
 \examples{
 # 200 simulated participants followed for 14 days; dead participants stay in
 # state 8
-trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 
 # Rank correlation between a participant's states on two days, against the
 # number of days between them

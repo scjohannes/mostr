@@ -74,7 +74,7 @@ states (e.g., discharge home and death), specify them as a vector. For example,
 # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8 is death. sim_markov()
 # keeps the rows after death, with state 8 on every later day.
-trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 
 # Death is absorbing: remove the rows that start in state 8
 model_data <- prepare_markov_data(trajectories, absorb = 8)

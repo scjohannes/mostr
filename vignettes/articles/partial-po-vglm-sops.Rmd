@@ -66,7 +66,7 @@ ABSORB <- "4"
 
 raw_data <- sim_markov(
   "violet",
-  n_patients = N_PATIENTS,
+  n = N_PATIENTS,
   times = 1:FOLLOW_UP,
   treatment_effect = log(0.8),
   seed = SEED
@@ -122,7 +122,7 @@ proportional-odds model first and edit its constraints. We change two things:
    proportional odds.
 
 ```{r constraints}
-constraints <- fit_po$vglm_fit@constraints
+constraints <- fit_po$fit@constraints
 
 # One row per cut-point: three for four states.
 n_thresholds <- nrow(constraints[["time"]])
@@ -154,7 +154,7 @@ fit_ppo <- mostm(
   engine = "vglm",
   family = VGAM::cumulative(reverse = TRUE, parallel = FALSE),
   constraints = constraints,
-  etastart = fit_po$vglm_fit@predictors
+  etastart = fit_po$fit@predictors
 )
 ```
 
@@ -165,8 +165,8 @@ proportional-odds model has one slope for each time term. We compare both
 with the slopes used by the simulator:
 
 ```{r compare-coefficients}
-coef_po <- coef(fit_po$vglm_fit)
-coef_ppo <- coef(fit_ppo$vglm_fit)
+coef_po <- coef(fit_po$fit)
+coef_ppo <- coef(fit_ppo$fit)
 
 data.frame(
   term = rep(time_terms, each = n_thresholds),
@@ -202,11 +202,11 @@ can also compare them with a likelihood ratio test, `VGAM::lrtest()`.
 data.frame(
   model = c("Proportional odds", "Partial proportional odds"),
   coefficients = c(length(coef_po), length(coef_ppo)),
-  AIC = c(AIC(fit_po$vglm_fit), AIC(fit_ppo$vglm_fit)),
-  BIC = c(BIC(fit_po$vglm_fit), BIC(fit_ppo$vglm_fit))
+  AIC = c(AIC(fit_po$fit), AIC(fit_ppo$fit)),
+  BIC = c(BIC(fit_po$fit), BIC(fit_ppo$fit))
 )
 
-VGAM::lrtest(fit_ppo$vglm_fit, fit_po$vglm_fit)
+VGAM::lrtest(fit_ppo$fit, fit_po$fit)
 ```
 
 AIC and the likelihood ratio test strongly favour the partial

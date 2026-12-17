@@ -28,7 +28,7 @@
 #' to replace the coefficients - not any stored linear predictors.
 #'
 #' @examplesIf rlang::is_installed("rms")
-#' trial <- sim_markov("actt2", n_participants = 40, times = 1:6, seed = 1)
+#' trial <- sim_markov("actt2", n = 40, times = 1:6, seed = 1)
 #' markov_data <- prepare_markov_data(trial, absorb = 8)
 #' fit <- rms::orm(y ~ time + tx + yprev, data = markov_data, x = TRUE, y = TRUE)
 #'
@@ -229,7 +229,7 @@ set_coef.vglm <- function(model, new_coefs) {
 #' @examples
 #' # 200 simulated participants followed for 14 days; state 8, death, is
 #' # absorbing
-#' trajectories <- sim_markov("actt2", n_participants = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
