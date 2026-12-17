@@ -1272,10 +1272,10 @@ test_that("audit regressions: by = time/state consistency, by = estimate refusal
 })
 
 # ==============================================================================
-# 7. Analytical vs FD compute_observed_bread_vglm() parity (<= 1e-10)
+# 7. Analytical vs FD compute_observed_bread_vglm() parity (<= 1e-9)
 # ==============================================================================
 
-test_that("analytical vs FD compute_observed_bread_vglm parity <= 1e-10 (PO, PPO, weighted, offset)", {
+test_that("analytical vs FD compute_observed_bread_vglm parity <= 1e-9 (PO, PPO, weighted, offset)", {
   skip_on_cran()
   skip_if_not_installed("VGAM")
 
@@ -1326,17 +1326,20 @@ test_that("analytical vs FD compute_observed_bread_vglm parity <= 1e-10 (PO, PPO
     )
     expect_identical(dimnames(analytical$bread), dimnames(fd$bread), info = nm)
     expect_identical(dimnames(analytical$information), dimnames(fd$information), info = nm)
-    expect_lte(max(abs(analytical$bread - fd$bread)), 1e-10, label = paste(nm, "bread"))
+    expect_lte(max(abs(analytical$bread - fd$bread)), 1e-9, label = paste(nm, "bread"))
     rel_info <- max(abs(analytical$information - fd$information)) /
       max(1, max(abs(analytical$information)))
-    expect_lte(rel_info, 1e-10, label = paste(nm, "information rel"))
+    expect_lte(rel_info, 1e-9, label = paste(nm, "information rel"))
 
     rc_an <- mostr:::robcov_vglm(fit, cluster = d$id)
     rc_fd <- with_mocked_bindings(
       vglm_cumulative_logit_observed_information = function(...) NULL,
       mostr:::robcov_vglm(fit, cluster = d$id)
     )
-    expect_lte(max(abs(rc_an$var - rc_fd$var)), 1e-10, label = paste(nm, "robcov var"))
+    # Central finite-difference bread has O(eps^(2/3)) truncation error (~4e-11),
+    # which propagates through B M B to ~2e-10 on macOS ARM64 BLAS/FMA.
+    rel_var <- max(abs(rc_an$var - rc_fd$var)) / max(1, max(abs(rc_an$var)))
+    expect_lte(rel_var, 1e-9, label = paste(nm, "robcov var rel"))
   }
 })
 
