@@ -11,7 +11,7 @@
 # penalized, second-order or partial proportional-odds fit, bootstrap refits,
 # or rmsb loaded, are skipped on CRAN. IDs are F (fitting), P (prediction),
 # I (inference), S (simulation) and V (robust variance); the F07 and F10 rows
-# are in the blrm group.
+# are in the borm group.
 #
 # Error-text snapshots elsewhere (`_snaps/`) keep the full wording where it
 # matters; this table checks that each refusal still happens.
@@ -131,33 +131,30 @@ refusal_refit <- function(name, make) {
   grid_cache$fits[[key]]
 }
 
-# A hand-made blrm fit (`fake_blrm()` in helper-mocks.R), as in
-# test-sops-native-blrm-slow-loop.R: the draws are real numbers and only the
-# design matrix is mocked. `cppo = NULL` with `pppo = 1` is an unconstrained
-# partial proportional-odds fit; `cluster = FALSE` is a fit without random
-# effects.
-refusal_fake_blrm <- function(pppo = 0L, cppo = NULL, cluster = TRUE) {
+# A hand-made borm fit (`fake_borm()` in helper-mocks.R), as in
+# test-sops-native-borm-slow-loop.R: the draws are real numbers and only the
+# design matrix is mocked. `ytrans = NULL` with `qyde = 1` lacks a usable
+# `ytrans`; `cluster = FALSE` is a fit without random effects.
+refusal_fake_borm <- function(qyde = 0L, ytrans = NULL, cluster = TRUE) {
   draws <- rbind(
     c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60),
     c(0.9, -0.2, -1.1, 0.10, 0.03, -0.45)
   )
   colnames(draws) <- c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev")
-  tau <- character()
-  if (pppo > 0L) {
-    draws <- cbind(draws, tau_time = c(0.05, -0.10))
-    tau <- "tau_time"
+  if (qyde > 0L) {
+    draws <- cbind(draws, "time * yt1" = c(0.05, -0.10))
   }
-  fake_blrm(
+  fake_borm(
     draws,
-    tau = tau,
-    cppo = cppo,
+    qyde = qyde,
+    ytrans = ytrans,
     cluster = cluster,
     gamma_draws = matrix(0, nrow = 2, ncol = 2),
     absorb = grid_n_states
   )
 }
 
-refusal_fake_design <- fake_blrm_design(c("tx", "time", "yprev"), tau_var = "time")
+refusal_fake_design <- fake_borm_design(c("tx", "time", "yprev"), yde_columns = "time")
 
 refusal_fake_profiles <- function() {
   data.frame(
@@ -198,13 +195,13 @@ refusal_set_start <- function(fun, cell = refusal_orm) {
 
 fit_refusals <- list(
   refusal(
-    "F01", "blrm with case weights",
-    function() refusal_mostm(engine = "blrm", weights = w),
-    "`weights` is not available for `engine = \"blrm\"`"
+    "F01", "borm with case weights",
+    function() refusal_mostm(engine = "borm", weights = w),
+    "`weights` is not available for `engine = \"borm\"`"
   ),
   refusal(
-    "F02", "blrm with a robust-covariance setting",
-    function() refusal_mostm(engine = "blrm", type = "HC1"),
+    "F02", "borm with a robust-covariance setting",
+    function() refusal_mostm(engine = "borm", type = "HC1"),
     "`type` and `cadjust` set the participant-clustered standard errors"
   ),
   refusal(
@@ -479,65 +476,65 @@ test_that("mostm() refuses what it cannot fit", {
   check_refusals(fit_refusals)
 })
 
-# Checking a blrm formula loads rmsb and rstan, which takes seconds.
-fit_refusals_blrm <- list(
+# Checking a borm formula loads rmsb and rstan, which takes seconds.
+fit_refusals_borm <- list(
   refusal(
-    "F07", "blrm with factor() written inside the formula",
-    function() refusal_mostm(formula = y ~ time + factor(tx) + yprev, engine = "blrm"),
+    "F07", "borm with factor() written inside the formula",
+    function() refusal_mostm(formula = y ~ time + factor(tx) + yprev, engine = "borm"),
     "cannot fit a variable that is converted to a factor inside the formula"
   ),
   refusal(
-    "F10", "blrm with a package-prefixed cluster() term",
+    "F10", "borm with a package-prefixed cluster() term",
     function() {
-      refusal_mostm(formula = y ~ time + tx + yprev + rms::cluster(id), engine = "blrm")
+      refusal_mostm(formula = y ~ time + tx + yprev + rms::cluster(id), engine = "borm")
     },
-    "`rmsb::blrm()` would fit"
+    "`rmsb::borm()` would fit"
   ),
   # These rows must stop before sampling, so the sampler is replaced by a stub
   # that fails with another message: reaching it fails the row.
   refusal(
-    "F39", "blrm `ppo` without `cppo` (unconstrained partial proportional odds)",
+    "F39", "borm `yde` without `ytrans`",
     function() {
-      local_mocked_bindings(mostm_fit_blrm = refusal_blrm_sampler_reached)
-      refusal_mostm(engine = "blrm", ppo = ~time)
+      local_mocked_bindings(mostm_fit_borm = refusal_borm_sampler_reached)
+      refusal_mostm(engine = "borm", yde = ~time)
     },
-    "give `cppo` with `ppo`"
+    "`yde` and `ytrans` must be given together"
   ),
   refusal(
-    "F40", "blrm with factor() written inside the `ppo` formula",
+    "F40", "borm with factor() written inside the `yde` formula",
     function() {
-      local_mocked_bindings(mostm_fit_blrm = refusal_blrm_sampler_reached)
+      local_mocked_bindings(mostm_fit_borm = refusal_borm_sampler_reached)
       refusal_mostm(
-        engine = "blrm",
-        ppo = ~ factor(tx),
-        cppo = function(y) as.numeric(y)
+        engine = "borm",
+        yde = ~ factor(tx),
+        ytrans = function(y) as.numeric(y)
       )
     },
-    "converted to a factor inside the `ppo` formula"
+    "converted to a factor inside the `yde` formula"
   ),
   refusal(
-    "F41", "blrm with a spline basis in the `ppo` formula",
+    "F41", "borm with a spline basis in the `yde` formula",
     function() {
-      local_mocked_bindings(mostm_fit_blrm = refusal_blrm_sampler_reached)
-      ppo_formula <- ~ splines::ns(time, 2)
+      local_mocked_bindings(mostm_fit_borm = refusal_borm_sampler_reached)
+      yde_formula <- ~ splines::ns(time, 2)
       refusal_mostm(
-        engine = "blrm",
-        ppo = ppo_formula,
-        cppo = function(y) as.numeric(y)
+        engine = "borm",
+        yde = yde_formula,
+        ytrans = function(y) as.numeric(y)
       )
     },
     "evaluated again on the prediction rows"
   )
 )
 
-refusal_blrm_sampler_reached <- function(...) {
+refusal_borm_sampler_reached <- function(...) {
   stop("mostm() started sampling instead of refusing the call.")
 }
 
-test_that("mostm() refuses blrm formulas it cannot fit", {
+test_that("mostm() refuses borm formulas it cannot fit", {
   skip_on_cran()
   skip_if_not_installed("rmsb")
-  check_refusals(fit_refusals_blrm)
+  check_refusals(fit_refusals_borm)
 })
 
 # ---- Prediction ----
@@ -641,31 +638,31 @@ prediction_refusals <- list(
     "Unused arguments: time_covariates"
   ),
   refusal(
-    "P13", "a blrm partial proportional-odds fit without constrained cut-points",
+    "P13", "a borm yde fit without a usable ytrans function",
     function() {
-      local_mocked_bindings(blrm_design_matrix = refusal_fake_design)
+      local_mocked_bindings(borm_design_matrix = refusal_fake_design)
       sops(
-        refusal_fake_blrm(pppo = 1L),
+        refusal_fake_borm(qyde = 1L, ytrans = NULL),
         newdata = refusal_fake_profiles(),
         times = 1:2,
         n_draws = NULL
       )
     },
-    "Only constrained partial proportional odds `blrm` models are supported."
+    "`borm` model with `yde` does not store a usable `ytrans` function."
   ),
   refusal(
-    "P14", "random effects of a blrm fit without `cluster()`",
+    "P14", "random effects of a borm fit without `cluster()`",
     function() {
-      local_mocked_bindings(blrm_design_matrix = refusal_fake_design)
+      local_mocked_bindings(borm_design_matrix = refusal_fake_design)
       sops(
-        refusal_fake_blrm(cluster = FALSE),
+        refusal_fake_borm(cluster = FALSE),
         newdata = refusal_fake_profiles(),
         times = 1:2,
         n_draws = NULL,
         include_re = TRUE
       )
     },
-    "`include_re = TRUE` requires a `blrm` model fitted with `cluster()`"
+    "`include_re = TRUE` requires a `borm` model fitted with `cluster()`"
   ),
   refusal(
     "P15", "a comparison of two variables at once",
@@ -761,32 +758,32 @@ prediction_refusals <- list(
   refusal(
     "P28", "`include_re = TRUE` on an orm fit, in sops()",
     function() refusal_call(sops, include_re = TRUE),
-    "only models fitted with `rmsb::blrm()`"
+    "only models fitted with `rmsb::borm()`"
   ),
   refusal(
     "P29", "`include_re = TRUE` on an orm fit, in avg_sops()",
     function() refusal_call(avg_sops, include_re = TRUE),
-    "only models fitted with `rmsb::blrm()`"
+    "only models fitted with `rmsb::borm()`"
   ),
   refusal(
     "P30", "`include_re = TRUE` on a vglm fit, in state_time()",
     function() refusal_call(state_time, refusal_vglm, include_re = TRUE),
-    "only models fitted with `rmsb::blrm()`"
+    "only models fitted with `rmsb::borm()`"
   ),
   refusal(
     "P31", "`include_re = TRUE` on a vglm fit, in avg_state_time()",
     function() refusal_call(avg_state_time, refusal_vglm, include_re = TRUE),
-    "only models fitted with `rmsb::blrm()`"
+    "only models fitted with `rmsb::borm()`"
   ),
   refusal(
     "P32", "`include_re = TRUE` on an orm fit, in comparisons()",
     function() refusal_call(comparisons, variables = grid_treatments, include_re = TRUE),
-    "only models fitted with `rmsb::blrm()`"
+    "only models fitted with `rmsb::borm()`"
   ),
   refusal(
     "P33", "`include_re = TRUE` on a vglm fit, in avg_comparisons()",
     function() refusal_contrast(refusal_vglm, include_re = TRUE),
-    "only models fitted with `rmsb::blrm()`"
+    "only models fitted with `rmsb::borm()`"
   ),
   refusal(
     "P34", "no `times`",
@@ -1055,18 +1052,18 @@ test_that("SOP functions refuse second-order and partial proportional-odds cases
 
 inference_refusals <- list(
   refusal(
-    "I01", "analytical inference on a blrm result",
+    "I01", "analytical inference on a borm result",
     function() {
-      local_mocked_bindings(blrm_design_matrix = refusal_fake_design)
+      local_mocked_bindings(borm_design_matrix = refusal_fake_design)
       average <- avg_sops(
-        refusal_fake_blrm(),
+        refusal_fake_borm(),
         newdata = refusal_fake_profiles(),
         times = 1:2,
         n_draws = NULL
       )
       inferences(average, method = "delta")
     },
-    "Analytical delta inference is not available for `blrm` models"
+    "Analytical delta inference is not available for `borm` models"
   ),
   refusal(
     "I02", "unconditional variance for results with one row per profile",

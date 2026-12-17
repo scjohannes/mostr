@@ -14,7 +14,7 @@ median_fixture_model <- function() {
     c(-0.2, -1, 0, 0.9)
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time")
-  fake_blrm(coefficients)
+  fake_borm(coefficients)
 }
 
 median_fixture_profiles <- function() {
@@ -43,7 +43,7 @@ for (summary in c("median", "mean")) {
     "state_time() (posterior_summary = \"", summary, "\")"
   ), {
     local_mocked_bindings(
-      blrm_design_matrix = fake_blrm_design(c("tx", "time"))
+      borm_design_matrix = fake_borm_design(c("tx", "time"))
     )
     args <- median_fixture_args(summary)
     avg <- do.call(avg_sops, c(args, return_draws = TRUE))
@@ -78,7 +78,7 @@ for (summary in c("median", "mean")) {
   ), {
     skip_on_cran() # Slow; the test without time_map checks #40 on CRAN.
     local_mocked_bindings(
-      blrm_design_matrix = fake_blrm_design(c("tx", "time"))
+      borm_design_matrix = fake_borm_design(c("tx", "time"))
     )
     args <- median_fixture_args(summary)
     day_of_visit <- c("1" = 2, "2" = 5, "3" = 9)
@@ -101,7 +101,7 @@ for (summary in c("median", "mean")) {
     "estimates (posterior_summary = \"", summary, "\")"
   ), {
     local_mocked_bindings(
-      blrm_design_matrix = fake_blrm_design(c("tx", "time"))
+      borm_design_matrix = fake_borm_design(c("tx", "time"))
     )
     avg <- do.call(
       avg_sops,
@@ -132,7 +132,7 @@ test_that("interpolated posterior medians are medians of the interpolated draws"
   # Between visits, the median of interpolated draws is not the interpolated
   # median, so each draw is interpolated first.
   local_mocked_bindings(
-    blrm_design_matrix = fake_blrm_design(c("tx", "time"))
+    borm_design_matrix = fake_borm_design(c("tx", "time"))
   )
   avg <- do.call(
     avg_sops,
@@ -171,7 +171,7 @@ test_that("a posterior-median total lies inside its own interval", {
   # so adding up the visit-wise medians would give a total of 0, outside the
   # interval [1, 1].
   local_mocked_bindings(
-    blrm_design_matrix = fake_blrm_design(c("tx", "time"))
+    borm_design_matrix = fake_borm_design(c("tx", "time"))
   )
   args <- median_fixture_args("median")
   args$n_draws <- 3
@@ -206,7 +206,7 @@ test_that("plot_time(scale = \"proportion\") divides by the follow-up length", {
   # With posterior medians, the state totals need not add up to the
   # follow-up, so their sum is the wrong denominator for a share of it.
   local_mocked_bindings(
-    blrm_design_matrix = fake_blrm_design(c("tx", "time"))
+    borm_design_matrix = fake_borm_design(c("tx", "time"))
   )
   args <- median_fixture_args("median")
   average_time <- do.call(avg_state_time, args)

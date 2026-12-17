@@ -136,7 +136,7 @@ get_effective_coef_map <- function(model) {
       paste0("eta", seq_len(M)),
       names(constraints)
     )
-  } else if (inherits(backend, "orm") && !inherits(backend, c("blrm", "borm"))) {
+  } else if (inherits(backend, "orm") && !inherits(backend, "borm")) {
     M <- backend$non.slopes
     if (
       length(M) != 1L ||
@@ -293,7 +293,7 @@ sop_delta_validate_plan <- function(plan, model, map, coef) {
   }
 
   backend <- sop_delta_backend_model(model)
-  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, c("blrm", "borm"))) {
+  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, "borm")) {
     mostr_abort(
       "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
     )

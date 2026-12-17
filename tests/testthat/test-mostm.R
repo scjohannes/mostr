@@ -119,7 +119,7 @@ test_that("mostm() names the engine an argument belongs to", {
 
   data <- make_test_data(n_patients = 20, times = 1:6, seed = 6103)
   expect_snapshot(
-    mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", ppo = ~time),
+    mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", chains = 2),
     error = TRUE
   )
   expect_snapshot(
@@ -138,7 +138,7 @@ test_that("mostm() names the engine an argument belongs to", {
       ordered(y) ~ time + tx + yprev,
       data = data,
       id_var = "id",
-      engine = "blrm",
+      engine = "borm",
       constraints = list()
     ),
     error = TRUE
@@ -190,9 +190,10 @@ test_that("mostm() accepts the engine arguments used in the articles and passes 
       "trace"
     )
   )
-  has_rmsb <- requireNamespace("rmsb", quietly = TRUE)
+  has_rmsb <- requireNamespace("rmsb", quietly = TRUE) &&
+    exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)
   if (has_rmsb) {
-    accepted$blrm <- c("ppo", "cppo", "iter", "warmup", "chains", "refresh", "method", "backend")
+    accepted$borm <- c("yde", "ytrans", "iter", "warmup", "chains", "refresh", "method", "backend")
   }
   for (engine in names(accepted)) {
     expect_contains(mostr:::mostm_engine_args(engine), accepted[[engine]])
@@ -223,12 +224,12 @@ test_that("mostm() accepts the engine arguments used in the articles and passes 
   expect_equal(fit_vglm$fit@control$maxit, 30)
   expect_identical(fit_vglm$fit@control$trace, FALSE)
 
-  # rmsb::blrm() has its own `backend`, which mostm() passes on.
+  # rmsb::borm() has its own `backend`, which mostm() passes on.
   if (has_rmsb) {
     expect_no_error(
       mostr:::mostm_check_engine_args(
-        "blrm",
-        list(backend = "cmdstan", iter = 100, ppo = quote(~time)),
+        "borm",
+        list(backend = "cmdstan", iter = 100, yde = quote(~time)),
         list()
       )
     )
@@ -263,12 +264,12 @@ test_that("mostm() rejects arguments that every fit must keep", {
   )
 })
 
-test_that("the blrm engine rejects `cadjust`", {
+test_that("the borm engine rejects `cadjust` and engine = 'blrm' points to 'borm'", {
   skip_on_cran()
   skip_if_not_installed("rms")
   skip_if_not_installed("rmsb")
 
-  # `type` and case weights with blrm are rows F02 and F01 of test-refusals.R;
+  # `type` and case weights with borm are rows F02 and F01 of test-refusals.R;
   # `cadjust` alone is refused by the same check.
   data <- make_test_data(n_patients = 20, times = 1:6, seed = 6106)
   expect_error(
@@ -276,10 +277,20 @@ test_that("the blrm engine rejects `cadjust`", {
       ordered(y) ~ time + tx + yprev,
       data = data,
       id_var = "id",
-      engine = "blrm",
+      engine = "borm",
       cadjust = FALSE
     ),
     "posterior draws",
+    fixed = TRUE
+  )
+  expect_error(
+    mostm(
+      ordered(y) ~ time + tx + yprev,
+      data = data,
+      id_var = "id",
+      engine = "blrm"
+    ),
+    "`engine = \"blrm\"` has been replaced by `engine = \"borm\"`",
     fixed = TRUE
   )
 })
@@ -304,7 +315,7 @@ test_that("fits without mostm() provenance must be refitted", {
   )
 })
 
-test_that("orm and vglm fits do not load the blrm engine's packages", {
+test_that("orm and vglm fits do not load the borm engine's packages", {
   skip_on_cran()
   skip_if_not_installed("callr")
   skip_if_not_installed("rmsb")
@@ -465,11 +476,14 @@ test_that("orm refits keep the fit's na.action and penalty", {
 
 # Fits each case of a formula table and checks the error message: it must
 # contain every phrase in `must` and none in `must_not`. Cases with
-# `engine = "blrm"` run only when rmsb is installed.
+# `engine = "borm"` run only when rmsb (>= 2.0-0) is installed.
 expect_formula_refusals <- function(cases, data) {
-  has_rmsb <- requireNamespace("rmsb", quietly = TRUE)
+  on_cran <- !identical(Sys.getenv("NOT_CRAN"), "true")
+  has_rmsb <- !on_cran &&
+    requireNamespace("rmsb", quietly = TRUE) &&
+    exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)
   for (case in cases) {
-    if (identical(case$engine, "blrm") && !has_rmsb) {
+    if (identical(case$engine, "borm") && !has_rmsb) {
       next
     }
     args <- list(
@@ -535,10 +549,10 @@ test_that("mostm() refuses factor() written inside the formula unless the engine
         must = c("`factor(day)`", "first_followup_time")
       ),
       list(
-        label = "blrm, factor(time)",
-        engine = "blrm",
+        label = "borm, factor(time)",
+        engine = "borm",
         formula = ordered(y) ~ factor(time) + tx + yprev,
-        must = c("`factor(time)`", "`rmsb::blrm()`", "first_followup_time")
+        must = c("`factor(time)`", "`rmsb::borm()`", "first_followup_time")
       )
     ),
     lapply(other_variables, function(formula) {
@@ -639,7 +653,7 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
   # VGAM would otherwise fit the patient ID number as a straight-line
   # predictor. Stopping before the fit keeps orm the same for every rms
   # version: rms 8.2 and later fit these terms, and earlier versions do not
-  # have the functions. rmsb::blrm() recognizes only `cluster(id)` as a random
+  # have the functions. rmsb::borm() recognizes only `cluster(id)` as a random
   # intercept and would fit the other forms as ordinary predictors.
   cluster <- function(x) x
   cases <- list(
@@ -652,7 +666,7 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
         "does not support random effects",
         "random effect is 0",
         "`id_var`",
-        "`engine = \"blrm\"`"
+        "`engine = \"borm\"`"
       )
     ),
     # Found next to each other, with a package prefix, and inside other calls.
@@ -688,18 +702,18 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
         "`cluster(id)`",
         "does not support random effects",
         "ordinary predictor",
-        "`engine = \"blrm\"`"
+        "`engine = \"borm\"`"
       )
     ),
     list(
-      label = "blrm, rms::cluster()",
-      engine = "blrm",
+      label = "borm, rms::cluster()",
+      engine = "borm",
       formula = ordered(y) ~ time + tx + yprev + rms::cluster(id),
       must = c("`rms::cluster(id)`", "ordinary predictor", "without a package prefix")
     ),
     list(
-      label = "blrm, cluster() and mix_re()",
-      engine = "blrm",
+      label = "borm, cluster() and mix_re()",
+      engine = "borm",
       formula = ordered(y) ~ time + tx + yprev + cluster(id) + mix_re(mre),
       must = "`mix_re(mre)`",
       must_not = "`cluster(id)` and"
@@ -718,6 +732,7 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
   )
   expect_s3_class(fit, "mostm_orm")
 
+  skip_on_cran() # Loading rmsb/rstan takes ~2s on CRAN.
   skip_if_not_installed("rmsb")
   # `standata = TRUE` prepares the data for Stan without sampling. `cluster()`
   # comes from rms from version 8.2 on and from rmsb before that, and rms 8.1
@@ -729,10 +744,10 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
     data = data,
     id_var = "id",
     absorb = 6,
-    engine = "blrm",
+    engine = "borm",
     standata = TRUE
   )
-  expect_identical(mostr:::markov_model_engine(fit), "blrm")
+  expect_identical(mostr:::markov_model_engine(fit), "borm")
   expect_equal(fit$fit$Nc, length(unique(data$id)))
 })
 
@@ -743,7 +758,7 @@ test_that("mostm() refuses strat() terms for every engine", {
   data <- make_test_data(n_patients = 40, times = 1:6, seed = 6310)
   data$g <- factor(ifelse(data$id %% 2 == 0, "a", "b"))
   data$h <- factor(ifelse(data$id %% 3 == 0, "a", "b"))
-  # Measured on 91facf9 (#59): rms::orm() and rmsb::blrm() fit `strat(g)`
+  # Measured on 91facf9 (#59): rms::orm() and rmsb::borm() fit `strat(g)`
   # without `g` and without a warning, and their `sops()` fails for
   # `rms::strat(g)`; VGAM::vglm() fits `g` as an ordinary predictor named
   # `strat(g)b`. The refusal comes before fitting, so `strat()` need not exist.
@@ -758,7 +773,7 @@ test_that("mostm() refuses strat() terms for every engine", {
         "`rms::orm()`",
         "ordinary covariate",
         "`engine = \"vglm\"`",
-        "`engine = \"blrm\"`"
+        "`yde = ~g`"
       )
     ),
     list(
@@ -792,14 +807,14 @@ test_that("mostm() refuses strat() terms for every engine", {
       must = "`rms::strat(g)`"
     ),
     list(
-      label = "blrm, strat()",
-      engine = "blrm",
+      label = "borm, strat()",
+      engine = "borm",
       formula = ordered(y) ~ time + tx + yprev + strat(g),
-      must = c("`strat(g)`", "no meaning", "`rmsb::blrm()`", "ordinary covariate")
+      must = c("`strat(g)`", "no meaning", "`rmsb::borm()`", "ordinary covariate")
     ),
     list(
-      label = "blrm, rms::strat()",
-      engine = "blrm",
+      label = "borm, rms::strat()",
+      engine = "borm",
       formula = ordered(y) ~ time + tx + yprev + rms::strat(g),
       must = "`rms::strat(g)`"
     )
@@ -872,7 +887,7 @@ test_that("a weighted orm fit does not show rms's warning that its bootstrap ign
 test_that("a vglm fit refuses zero weights and points to subset; orm accepts them", {
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
-  data <- make_test_data(n_patients = 40, times = 1:5, seed = 32)
+  data <- make_test_data(n_patients = 40, times = 1:6, seed = 32)
   w <- rep(1, nrow(data))
   w[c(3, 10)] <- 0
 

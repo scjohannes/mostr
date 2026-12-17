@@ -204,31 +204,31 @@ test_that("inference stops when cut-points cross in some draws or refits", {
   }
 })
 
-# A hand-made blrm fit with a partial proportional-odds effect of time,
+# A hand-made borm fit with a Y-dependent effect of time,
 # P(Y >= k) = plogis(alpha_k + x * beta + time * tau * (k - 1)), as in
-# test-sops-native-blrm-slow-loop.R. With tau = 0.5 the first two cut-points
+# test-sops-native-borm-slow-loop.R. With tau = 0.5 the first two cut-points
 # cross once time * tau > 1.1, that is from time 3 on.
-crossed_fake_blrm <- function() {
+crossed_fake_borm <- function() {
   draws <- rbind(
     c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60, 0.05),
     c(1.2, 0.1, -1.3, 0.10, 0.03, -0.45, 0.50),
     c(1.2, 0.1, -1.3, 0.70, 0.12, -0.75, 0.50),
     c(1.2, 0.1, -1.3, 0.25, 0.05, -0.55, 0.02)
   )
-  colnames(draws) <- c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "tau_time")
-  fake_blrm(
+  colnames(draws) <- c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "time * yt1")
+  fake_borm(
     draws,
-    tau = "tau_time",
-    cppo = function(y) as.numeric(y) - 1,
+    qyde = 1L,
+    ytrans = function(y) as.numeric(y) - 1,
     absorb = 4L
   )
 }
 
-crossed_fake_design <- fake_blrm_design(c("tx", "time", "yprev"), tau_var = "time")
+crossed_fake_design <- fake_borm_design(c("tx", "time", "yprev"), yde_columns = "time")
 
-test_that("blrm partial proportional-odds fits stop where cut-points cross", {
-  local_mocked_bindings(blrm_design_matrix = crossed_fake_design)
-  model <- crossed_fake_blrm()
+test_that("borm yde fits stop where cut-points cross", {
+  local_mocked_bindings(borm_design_matrix = crossed_fake_design)
+  model <- crossed_fake_borm()
   profiles <- data.frame(
     id = c("a", "b"),
     time = 1,
@@ -251,15 +251,15 @@ test_that("blrm partial proportional-odds fits stop where cut-points cross", {
 # found so far as a lower bound. Draws 2 and 3 cross; chunks of 2 draws stop
 # in the first chunk, which holds only draw 2.
 test_that("crossed cut-points in chunked posterior draws report the call's draws", {
-  local_mocked_bindings(blrm_design_matrix = crossed_fake_design)
-  model <- crossed_fake_blrm()
+  local_mocked_bindings(borm_design_matrix = crossed_fake_design)
+  model <- crossed_fake_borm()
   profiles <- data.frame(
     id = c("a", "b"),
     time = 1,
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:4)
   )
-  withr::local_options(mostr.blrm_chunk_size = 2L, mostr.blrm_avg_chunk_size = 2L)
+  withr::local_options(mostr.borm_chunk_size = 2L, mostr.borm_avg_chunk_size = 2L)
   calls <- list(
     sops = function() sops(model, newdata = profiles, times = 1:3, n_draws = NULL),
     avg_sops = function() {
@@ -284,14 +284,14 @@ test_that("crossed cut-points in chunked posterior draws report the call's draws
 # previous states in chunks, so its count is a lower bound when there is more
 # than one pair chunk.
 test_that("crossed cut-points in chunked second-order histories are a lower bound", {
-  design <- fake_blrm_design(c("tx", "time", "yprev", "ypprev"), tau_var = "time")
-  local_mocked_bindings(blrm_design_matrix = design)
-  draws <- cbind(crossed_fake_blrm()$fit$draws, ypprev = -0.2)
-  draws <- draws[, c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev", "tau_time")]
-  model <- fake_blrm(
+  design <- fake_borm_design(c("tx", "time", "yprev", "ypprev"), yde_columns = "time")
+  local_mocked_bindings(borm_design_matrix = design)
+  draws <- cbind(crossed_fake_borm()$fit$draws, ypprev = -0.2)
+  draws <- draws[, c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev", "time * yt1")]
+  model <- fake_borm(
     draws,
-    tau = "tau_time",
-    cppo = function(y) as.numeric(y) - 1,
+    qyde = 1L,
+    ytrans = function(y) as.numeric(y) - 1,
     p2_var = "ypprev",
     absorb = 4L
   )
@@ -315,15 +315,15 @@ test_that("crossed cut-points in chunked second-order histories are a lower boun
 
 # The diagnostic plots trace posterior draws in chunks too.
 test_that("crossed cut-points in a chunked diagnostic trace report the call's draws", {
-  local_mocked_bindings(blrm_design_matrix = crossed_fake_design)
-  model <- crossed_fake_blrm()
+  local_mocked_bindings(borm_design_matrix = crossed_fake_design)
+  model <- crossed_fake_borm()
   profiles <- data.frame(
     id = c("a", "b"),
     time = 1,
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:4)
   )
-  withr::local_options(mostr.blrm_avg_chunk_size = 2L)
+  withr::local_options(mostr.borm_avg_chunk_size = 2L)
   error <- expect_error(
     plot_transitions(model, newdata = profiles, times = 1:3, n_draws = NULL),
     "at time 3 in at least 1 of the 4 posterior draws",
@@ -459,7 +459,7 @@ test_that("chunked crossed-draw accumulator tracks posterior and simulation draw
   expect_identical(sim_err$first$time, 2)
   expect_identical(sim_err$first$minimum_probability, -0.05)
 
-  # --- Posterior draws (blrm): complete vs early-stop partial ---
+  # --- Posterior draws (borm): complete vs early-stop partial ---
   post_acc <- mostr:::new_crossed_draw_accumulator(
     n_draws = 4L,
     n_profiles = 2L,
@@ -573,51 +573,51 @@ test_that("soprob_markov_pure_r() matches soprob_markov() with zero C++ calls", 
     )
   }
 
-  # Mock blrm cells: 1st-order PO/cPPO and 2nd-order PO/cPPO (plus single draw).
-  blrm_draws <- rbind(
+  # Mock borm cells: 1st-order PO/yde and 2nd-order PO/yde (plus single draw).
+  borm_draws <- rbind(
     c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60, -0.25),
     c(0.9, -0.2, -1.1, 0.10, 0.03, -0.45, -0.35),
     c(1.5, 0.3, -1.6, 0.70, 0.12, -0.75, -0.15)
   )
-  colnames(blrm_draws) <- c(
+  colnames(borm_draws) <- c(
     "y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev"
   )
-  blrm_design <- fake_blrm_design(
+  borm_design <- fake_borm_design(
     c("tx", "time", "yprev", "ypprev"),
-    tau_var = "time"
+    yde_columns = "time"
   )
-  blrm_profiles <- data.frame(
+  borm_profiles <- data.frame(
     id = c("a", "b"),
     time = 1,
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:4),
     ypprev = factor(c(2, 1), levels = 1:4)
   )
-  local_mocked_bindings(blrm_design_matrix = blrm_design)
+  local_mocked_bindings(borm_design_matrix = borm_design)
 
-  blrm_cases <- list(
-    list(label = "blrm 1st-order PO", ppo = FALSE, second_order = FALSE),
-    list(label = "blrm 1st-order cPPO", ppo = TRUE, second_order = FALSE),
-    list(label = "blrm 2nd-order PO", ppo = FALSE, second_order = TRUE),
-    list(label = "blrm 2nd-order cPPO", ppo = TRUE, second_order = TRUE)
+  borm_cases <- list(
+    list(label = "borm 1st-order PO", yde = FALSE, second_order = FALSE),
+    list(label = "borm 1st-order yde", yde = TRUE, second_order = FALSE),
+    list(label = "borm 2nd-order PO", yde = FALSE, second_order = TRUE),
+    list(label = "borm 2nd-order yde", yde = TRUE, second_order = TRUE)
   )
-  for (case in blrm_cases) {
+  for (case in borm_cases) {
     p2_var <- if (case$second_order) "ypprev"
-    model <- if (case$ppo) {
-      fake_blrm(
-        cbind(blrm_draws, tau_time = c(0.05, -0.10, 0.12)),
-        tau = "tau_time",
-        cppo = function(y) as.numeric(y) - 1,
+    model <- if (case$yde) {
+      fake_borm(
+        cbind(borm_draws, "time * yt1" = c(0.05, -0.10, 0.12)),
+        qyde = 1L,
+        ytrans = function(y) as.numeric(y) - 1,
         p2_var = p2_var,
         absorb = 4L
       )
     } else {
-      fake_blrm(blrm_draws, p2_var = p2_var, absorb = 4L)
+      fake_borm(borm_draws, p2_var = p2_var, absorb = 4L)
     }
     settings <- mostr:::resolve_markov_settings(model)
     expected <- soprob_markov(
       model,
-      newdata = blrm_profiles,
+      newdata = borm_profiles,
       times = 1:4,
       n_draws = NULL
     )
@@ -630,7 +630,7 @@ test_that("soprob_markov_pure_r() matches soprob_markov() with zero C++ calls", 
       cpp_blrm_probabilities = forbid_cpp,
       mostr:::soprob_markov_pure_r(
         model,
-        newdata = blrm_profiles,
+        newdata = borm_profiles,
         times = 1:4,
         settings = settings,
         n_draws = NULL
@@ -643,10 +643,10 @@ test_that("soprob_markov_pure_r() matches soprob_markov() with zero C++ calls", 
       info = case$label
     )
 
-    # Single-draw + single-profile check for blrm.
+    # Single-draw + single-profile check for borm.
     expected_single <- soprob_markov(
       model,
-      newdata = blrm_profiles[1L, , drop = FALSE],
+      newdata = borm_profiles[1L, , drop = FALSE],
       times = 1:3,
       n_draws = 1L,
       seed = 7
@@ -660,7 +660,7 @@ test_that("soprob_markov_pure_r() matches soprob_markov() with zero C++ calls", 
       cpp_blrm_probabilities = forbid_cpp,
       mostr:::soprob_markov_pure_r(
         model,
-        newdata = blrm_profiles[1L, , drop = FALSE],
+        newdata = borm_profiles[1L, , drop = FALSE],
         times = 1:3,
         settings = settings,
         n_draws = 1L,
@@ -675,16 +675,16 @@ test_that("soprob_markov_pure_r() matches soprob_markov() with zero C++ calls", 
     )
   }
 
-  # Pure-R blrm also stops with `mostr_crossed_thresholds` when cut-points cross.
-  local_mocked_bindings(blrm_design_matrix = crossed_fake_design)
-  crossed_model <- crossed_fake_blrm()
+  # Pure-R borm also stops with `mostr_crossed_thresholds` when cut-points cross.
+  local_mocked_bindings(borm_design_matrix = crossed_fake_design)
+  crossed_model <- crossed_fake_borm()
   expect_error(
     with_mocked_bindings(
       cpp_blrm_probabilities = forbid_cpp,
       cpp_markov_update_draws = forbid_cpp,
       mostr:::soprob_markov_pure_r(
         crossed_model,
-        newdata = blrm_profiles[, c("id", "time", "tx", "yprev")],
+        newdata = borm_profiles[, c("id", "time", "tx", "yprev")],
         times = 1:3,
         settings = mostr:::resolve_markov_settings(crossed_model),
         n_draws = NULL

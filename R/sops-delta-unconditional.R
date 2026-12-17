@@ -3,7 +3,7 @@
 delta_validate_full_po_model <- function(model) {
   fit <- sop_delta_backend_model(model)
 
-  if (inherits(fit, c("blrm", "borm"))) {
+  if (inherits(fit, "borm")) {
     mostr_abort(
       "Analytical unconditional inference supports only frequentist full ",
       "proportional-odds orm and vglm models; Bayesian models are not supported."

@@ -1,10 +1,10 @@
 # mostm() names the engine an argument belongs to
 
     Code
-      mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", ppo = ~time)
+      mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", chains = 2)
     Condition
       Error in `mostm()`:
-      ! Not an argument of `engine = "orm"`: `ppo` (an argument of `engine = "blrm"`). See `?mostm` for the arguments each engine accepts.
+      ! Not an argument of `engine = "orm"`: `chains` (an argument of `engine = "borm"`). See `?mostm` for the arguments each engine accepts.
 
 ---
 
@@ -13,16 +13,16 @@
       iter = 100, maxitt = 10)
     Condition
       Error in `mostm()`:
-      ! Not an argument of `engine = "vglm"`: `iter` (an argument of `engine = "blrm"`), `maxitt`. See `?mostm` for the arguments each engine accepts.
+      ! Not an argument of `engine = "vglm"`: `iter` (an argument of `engine = "borm"`), `maxitt`. See `?mostm` for the arguments each engine accepts.
 
 ---
 
     Code
-      mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", engine = "blrm",
+      mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", engine = "borm",
       constraints = list())
     Condition
       Error in `mostm()`:
-      ! Not an argument of `engine = "blrm"`: `constraints` (an argument of `engine = "vglm"`). See `?mostm` for the arguments each engine accepts.
+      ! Not an argument of `engine = "borm"`: `constraints` (an argument of `engine = "vglm"`). See `?mostm` for the arguments each engine accepts.
 
 ---
 
@@ -30,7 +30,7 @@
       mostm(ordered(y) ~ time + tx + yprev, data = data, id_var = "id", backend = "cmdstan")
     Condition
       Error in `mostm()`:
-      ! Not an argument of `engine = "orm"`: `backend` (an argument of `engine = "blrm"`). See `?mostm` for the arguments each engine accepts.
+      ! Not an argument of `engine = "orm"`: `backend` (an argument of `engine = "borm"`). See `?mostm` for the arguments each engine accepts.
 
 ---
 

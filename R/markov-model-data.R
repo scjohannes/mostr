@@ -164,8 +164,8 @@ markov_model_engine <- function(model) {
 
 # Names of the data columns on the right-hand side of the fitted model's
 # formula, including those inside terms such as `rms::rcs(age, 3)`, `poly()`,
-# interactions and a blrm `cluster(id)`, and those of a blrm partial proportional
-# odds formula (`ppo`). They come from the stored formula, never from the
+# interactions and a borm `cluster(id)`, and those of an orm/borm Y-dependent
+# effects formula (`yde`). They come from the stored formula, never from the
 # coefficients. `NULL` when the variables cannot be read from the object, for
 # example a formula with `.`, so that callers can leave such models alone.
 markov_model_variables <- function(model) {
@@ -206,10 +206,10 @@ markov_model_variables <- function(model) {
   if (is.null(variables) || "." %in% variables) {
     return(NULL)
   }
-  # rmsb::blrm() and rmsb::borm() keep `cluster(id)` out of their stored
-  # formula. The random effect of each prediction row is looked up by that
-  # column, which need not be the participant ID (`blrm_cluster_var()`).
-  cluster <- if (inherits(model_chk, c("blrm", "borm"))) {
+  # rmsb::borm() keeps `cluster(id)` out of its stored formula. The random
+  # effect of each prediction row is looked up by that column, which need not
+  # be the participant ID (`borm_cluster_var()`).
+  cluster <- if (inherits(model_chk, "borm")) {
     model_chk$clusterInfo$name
   }
   unique(c(variables, if (is.character(cluster)) cluster))

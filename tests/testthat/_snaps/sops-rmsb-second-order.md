@@ -1,4 +1,4 @@
-# grouped blrm summaries reject entirely incomplete grouping rows
+# grouped borm summaries reject entirely incomplete grouping rows
 
     Code
       sops(model, newdata = newdata, times = 1:2, by = "grp", n_draws = 2)

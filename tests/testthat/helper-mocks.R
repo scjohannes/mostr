@@ -19,6 +19,8 @@ with_fit_settings <- function(
   p2_var = NULL,
   y_levels = if (inherits(model, "mostm")) {
     mostr:::markov_model_ylevels_or_null(model)
+  } else if (is.list(model) && !is.null(model$yunique)) {
+    model$yunique
   } else if (is.list(model) && !is.null(model$ylevels)) {
     model$ylevels
   } else {
@@ -48,8 +50,8 @@ with_fit_settings <- function(
     }
     return(model)
   }
-  engine <- if (inherits(model, "blrm")) {
-    "blrm"
+  engine <- if (inherits(model, "borm")) {
+    "borm"
   } else if (inherits(model, c("vglm", "robcov_vglm"))) {
     "vglm"
   } else {
@@ -77,31 +79,34 @@ with_fit_settings <- function(
   )
 }
 
-# A blrm fit as `mostm(engine = "blrm")` makes it. Sampling from Stan is too slow
+# A borm fit as `mostm(engine = "borm")` makes it. Sampling from Stan is too slow
 # for the default run, so the posterior draws are real numbers given here, and
-# tests mock only the design matrix (see `fake_blrm_design()`).
-# test-slow-blrm.R covers the design matrix with real fits.
+# tests mock only the design matrix (see `fake_borm_design()`).
+# test-borm.R and test-slow-borm.R cover the design matrix with real fits.
 #
 # `draws`: one row per posterior draw. The intercepts come first, named
-#   "y>=2", "y>=3", ..., which also fixes the number of states.
-# `tau`: names of the columns of `draws` that hold the partial
-#   proportional-odds effects (none for a proportional-odds fit).
-# `cppo`: the function that constrains those effects across cut-points, or
-#   NULL for an unconstrained partial proportional-odds fit.
+#   "y>=2", "y>=3", ..., which also fixes the number of states, followed by main
+#   slopes and (when `qyde > 0`) Y-dependent slopes in column-major order
+#   (all `qyde` columns for basis 1, then basis 2, ...).
+# `qyde`: number of columns in the Y-dependent effect design matrix Z (0 for PO).
+# `ytrans`: function of the state labels (`yunique`) returning a vector or
+#   matrix of cut-point basis columns, or a deparsed character vector of one.
 # `cluster`: FALSE for a fit without random effects for participants "a" and "b".
 # `gamma_draws`: random-effect draws, so that no Stan fit is needed to read
 #   them.
-# `class`: the class of the underlying fit; c("blrm", "orm") as for rmsb fits.
+# `class`: the class of the underlying fit; c("borm", "rms") as for rmsb fits.
+# `family`: link family string ("logistic" by default).
 # `p2_var`: the column with the state two visits back for a second-order fit,
 #   recorded as `mostm(p2_var = )` records it.
 # `absorb`: the absorbing states, recorded as `mostm(absorb = )` records them.
-fake_blrm <- function(
+fake_borm <- function(
   draws,
-  tau = character(),
-  cppo = NULL,
+  qyde = 0L,
+  ytrans = NULL,
   cluster = TRUE,
   gamma_draws = NULL,
-  class = c("blrm", "orm"),
+  class = c("borm", "rms"),
+  family = "logistic",
   p2_var = NULL,
   absorb = NULL,
   fit_data = NULL
@@ -110,10 +115,10 @@ fake_blrm <- function(
   fit <- list(
     draws = draws,
     non.slopes = non_slopes,
-    pppo = length(tau),
-    tauInfo = data.frame(name = tau),
-    cppo = cppo,
-    ylevels = seq_len(non_slopes + 1L),
+    qyde = as.integer(qyde),
+    ytrans = ytrans,
+    family = family,
+    yunique = seq_len(non_slopes + 1L),
     yname = "y",
     clusterInfo = if (cluster) list(name = "id", cluster = c("a", "b")),
     gamma_draws = gamma_draws
@@ -131,27 +136,25 @@ fake_blrm <- function(
   )
 }
 
-# A stand-in for `blrm_design_matrix()`: the design matrix is the `columns` of
-# `newdata` as numbers (factor levels are read as numbers), and the design of
-# the partial proportional-odds effect, asked for with `second = TRUE`, is
-# column `tau_var`, named "tau_<tau_var>".
-fake_blrm_design <- function(columns, tau_var = NULL) {
+# A stand-in for `borm_design_matrix()`: the main design matrix (`second = FALSE`)
+# holds `columns` of `newdata` as numbers (factor levels are read as numbers),
+# and the Y-dependent design matrix (`second = TRUE`) holds `yde_columns`.
+fake_borm_design <- function(columns, yde_columns = character()) {
   as_number <- function(x) {
     if (is.factor(x) || is.character(x)) as.numeric(as.character(x)) else x
   }
+  build <- function(newdata, cols) {
+    if (length(cols) == 0L) {
+      return(matrix(numeric(0), nrow = nrow(newdata), ncol = 0L))
+    }
+    out <- do.call(cbind, lapply(cols, function(name) as_number(newdata[[name]])))
+    colnames(out) <- cols
+    out
+  }
   function(model, newdata, second = FALSE) {
     if (second) {
-      return(matrix(
-        as_number(newdata[[tau_var]]),
-        ncol = 1,
-        dimnames = list(NULL, paste0("tau_", tau_var))
-      ))
+      return(build(newdata, yde_columns))
     }
-    if (length(columns) == 0L) {
-      return(matrix(numeric(0), nrow = nrow(newdata), ncol = 0))
-    }
-    out <- do.call(cbind, lapply(columns, function(name) as_number(newdata[[name]])))
-    colnames(out) <- columns
-    out
+    build(newdata, columns)
   }
 }

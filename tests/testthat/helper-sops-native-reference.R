@@ -38,7 +38,7 @@ reference_checked_probabilities <- function(eta) {
   probabilities / rowSums(probabilities)
 }
 
-# The posterior (blrm) kernel returns probabilities for its caller to check:
+# The posterior (borm) kernel returns probabilities for its caller to check:
 # rows whose cut-points cross keep their raw values, negative ones included;
 # the other rows are as in reference_checked_probabilities().
 reference_posterior_probabilities <- function(eta) {
