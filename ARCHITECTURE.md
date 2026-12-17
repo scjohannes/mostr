@@ -131,12 +131,12 @@ covariance accessors are internal.
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET participant table `violet_baseline`; previous-state conditional categorical sampling |
 | Data preparation | `R/markov-data.R`, `R/markov-model-data.R`, `R/states.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); consolidated state label/coercion/absorbing-partition helpers (`as_state_labels`, `state_factor`, `partition_absorbing_states`, `drop_absent_states`, `fitted_state_values`, `match_state_indices`); stored fitted participant profiles and refit data |
-| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-borm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"borm"`) returning Option A1 S3 class `c("mostm_<engine>", "mostm")` with slots `$fit`, `$engine`, `$settings`, `$call`, `$vcov = list(robust, model, info)`, `$data`; unified exported S3 methods (`coef`, `vcov(type = c("robust", "model"))`, `print`, `summary`, `print.summary`, `logLik`, `formula`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`), `yde`/`ytrans` partial proportional-odds support for `orm` and `borm`, and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`) |
-| Settings & constants | `R/markov-settings.R`, `R/mostr-constants.R`, `R/mostr-options.R` | `markov_settings`, `markov_model_settings`, `resolve_markov_settings`, `markov_result_settings`; validated `mostr_const()`, `mostr_option()`, `mostr_state()`, and `with_mostr_state()` registry |
+| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-borm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"borm"`) returning Option A1 S3 class `c("mostm_<engine>", "mostm")` with slots `$fit`, `$engine`, `$settings`, `$call`, `$vcov = list(robust, model, info)`, `$data`; unified exported S3 methods (`coef`, `vcov(type = c("robust", "model"))`, `print`, `summary`, `print.summary`, `logLik`, `formula`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`, `*_design_with_terms`), exact analytical tridiagonal observed Hessian in `robcov_vglm()` (`vglm_cumulative_logit_observed_information`), low-allocation `compute_scores_orm()`, slim `mostm` fits (`compute_influence = FALSE` keeping `$vcov$info$scores`), `yde`/`ytrans` partial proportional-odds support for `orm` and `borm`, and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`) |
+| Settings & constants | `R/markov-settings.R`, `R/mostr-constants.R`, `R/mostr-options.R` | `markov_settings`, `markov_model_settings`, `resolve_markov_settings`, `markov_result_settings`; validated `mostr_const()`, `mostr_option()`, `mostr_state()`, and `with_mostr_state()` registry; OpenMP thread policy `mostr.threads` (`default = 1L`), `mostr_resolve_threads()` (clamped by `OMP_NUM_THREADS`/`OMP_THREAD_LIMIT`), and `mostr_with_single_thread()` |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; visit time resolution (`get_time_info`..`assign_sop_visit`) and `warn_skipped_sop_visits` |
-| Recursion | `R/sops-dispatch.R`, `R/sops-execution-plan.R`, `R/sops-draws-engine.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Two-track C++ architecture: Track 1 prebuilt/streamed point & refit engine (`build_sop_plan`, `run_sop_plan_order1`/`2`, `run_sop_streamed_order1`/`2`), Track 2 unified multi-draw engine (`predict_markov_sops_draws` for `borm` posterior + frequentist MVN, including `orm`/`borm` `yde`/`ytrans`), and opt-in 100% pure-R universal fallback (`soprob_markov_pure_r` via `options(mostr.use_r_engine = TRUE)`); first- and second-order histories; chunked crossed-threshold detection |
-| Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | `inferences(method = "delta")`; native derivative recursion, coefficient uncertainty, and participant sampling contributions |
-| Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences` (default `method = "mvn"`, plus `"delta"`, `"bootstrap"`, `"fwb"`); `get_draws`; MVN draws, posterior draws, ordinary and fractional weighted refits |
+| Recursion | `R/sops-dispatch.R`, `R/sops-execution-plan.R`, `R/sops-draws-engine.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp`, `src/Makevars`, `src/Makevars.win` | Upgraded two-track C++ architecture with OpenMP (`mostr.threads = 1L` default): IEEE-754 profile deduplication (`deduplicate_sop_profiles`, `cpp_dedup_profiles`), post-visit-1 starting-state collapse, split-design in-register first-order kernel (`build_sop_split_plan`, `run_sop_split_plan`, `cpp_run_sop_split_draws`), shared `[D x (G*T*K)]` averaged draw matrix engine (`predict_avg_sops_draws_matrix`), Track 1 prebuilt/streamed fallback (`build_sop_plan`, `run_sop_plan_order1`/`2`, `run_sop_streamed_order1`/`2`), Track 2 general multi-draw engine (`predict_markov_sops_draws`), and unchanged opt-in 100% pure-R zero-C++ oracle (`soprob_markov_pure_r` via `options(mostr.use_r_engine = TRUE)`); first- and second-order histories; chunked crossed-threshold detection |
+| Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | `inferences(method = "delta")`; unchanged native derivative recursion (`cpp_run_sop_delta`), coefficient uncertainty, and participant sampling contributions |
+| Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-reduce.R`, `R/sops-comparisons-inference.R`, `R/sops-comparisons-individual-inference.R` | `inferences` (default `method = "mvn"`, plus `"delta"`, `"bootstrap"`, `"fwb"`); `get_draws`; native draw summarization (`cpp_summarize_draw_matrix`), matrix-level post-processing (`reduce_avg_sops_draw_matrix`, `build_time_benefit_plan`, `build_profile_matrix_plan`), direct `orm.fit()`/`vglm.fit()` FWB refitting (`prepare_fwb_refitter`, `run_fwb_refit`), pre-compiled split-plan reuse across bootstrap/FWB draws, and parallel worker hygiene (`bootstrap_formula_packages`, `strip_bootstrap_worker_model`) |
 | Summaries | `R/sops-interpolate.R`, `R/sops-time-in-state.R`, `R/sops-delta-accessors.R` | `interpolate_sops` (exported visit-time mapping); internal `time_in_state` integration helper and internal `delta_vcov` / `vcov.markov_*` covariance subsets |
 | Errors | `R/mostr-abort.R` | `mostr_abort` raises every package error with class `mostr_error`; `mostr_error_call` picks the exported function shown in the error; centralized shared and classed `stop_*()` helpers |
 | Diagnostics and plots | `R/diagnostic-*.R`, `R/viz-*.R` | Occupancy, average time in states (`plot_time`: stacked bars require non-overlapping state sets read from `time_args`), contrasts, transitions, correlation, variograms, and linear predictor comparisons (`plot_lp_difference`: previous states from `markov_fitted_previous_states()`, the rule SOP prediction applies, so a state never seen as a previous state, such as an absorbing one, is left out by default and refused when requested) |
@@ -304,7 +304,10 @@ flowchart TD
 - `mostm_fit_orm()` and `mostm_fit_borm()` call the engine with
   `x = TRUE, y = TRUE` and rebuild the fitting rows with
   `markov_rms_model_frame()` (passing `secondary_formula = yde` when present).
-  `mostm_fit_orm()` stops when `rms::orm()` returns a failed fit (`fail = TRUE`). `mostm_fit_vglm()` in
+  `mostm_fit_orm()` stops when `rms::orm()` returns a failed fit (`fail = TRUE`),
+  and returns `list(fit = fit, fit_data = NULL)` immediately during
+  coefficient-only bootstrap refits (`markov_refit_coefficients_only()`),
+  skipping `markov_rms_model_frame()`. `mostm_fit_vglm()` in
   `R/engine-vglm.R` builds the model as `VGAM::vglm()` does, with rms formula
   helpers. The returned fit has one VGAM assignment per inline rms basis
   column (`split_rms_basis_assign()`). The fit itself uses that per-column
@@ -329,9 +332,14 @@ flowchart TD
   `$starting_profiles`, `$refit_args`, `$prior_weight_col`,
   `$has_prior_weights`, built by `markov_prepare_stored_data()`). For `"orm"`
   and `"vglm"` fits, `engine_robcov()` computes the participant-clustered
-  sandwich (`robcov_orm()` or internal `robcov_vglm()`) and stores the robust
-  covariance, model-based covariance, and sandwich metadata in `$vcov`; users
-  extract either matrix via `vcov(fit, type = c("robust", "model"))`. Internal
+  sandwich (`robcov_orm()` or internal `robcov_vglm()`) with
+  `compute_influence = FALSE` and stores the robust covariance, model-based
+  covariance, and sandwich metadata (including `$vcov$info$scores`, required by
+  unconditional analytical variance) in `$vcov`, omitting eager
+  `influence_beta_obs = scores %*% bread` allocation (`$vcov$info$influence_beta_obs = NULL`;
+  direct internal calls to `robcov_vglm()` and `robcov_orm_components()` keep
+  `compute_influence = TRUE` by default). Users extract either covariance matrix
+  via `vcov(fit, type = c("robust", "model"))`. Internal
   `get_vcov_robust()` reads `$vcov$robust` unless `cluster`, `bread`, `type`,
   or `cadjust` is overridden, in which case it recomputes from `$fit`. When
   `subset` evaluates to `NA` on any row (outside coefficient-only refits),
@@ -367,13 +375,16 @@ flowchart TD
   consistently with `vglm` PPO fits; users use `method = "mvn"`, `"bootstrap"`,
   or `"fwb"`).
 - `compute_scores_orm()` gives the per-row scores used by `robcov_orm()` and by
-  the unconditional variance. It writes each row's derivative with respect to
-  its linear predictors without `1 - plogis(eta)` or a difference of
-  cumulative probabilities in a denominator: `-plogis(eta_1)` for the lowest
-  state, `plogis(-eta_M)` for the highest, and for a middle state the
-  probability `plogis(a) plogis(-b) (-expm1(b - a))`. The older form rounded
-  to 0 when the observed state's fitted probability fell below about 1e-16, a
-  gross outlier for example (#48).
+  the unconditional variance. It computes `xb = X %*% beta` once, evaluates only
+  the observed threshold(s) per row (avoiding dense `n x M` `eta` and
+  `n_mid x P` gap allocations for both PO and `yde` fits), and populates `d_eta`
+  via sparse flat indexing. Each row's derivative with respect to its linear
+  predictors avoids `1 - plogis(eta)` or a difference of cumulative
+  probabilities in a denominator: `-plogis(eta_1)` for the lowest state,
+  `plogis(-eta_M)` for the highest, and for a middle state the probability
+  `plogis(a) plogis(-b) (-expm1(b - a))`. The older form rounded to 0 when the
+  observed state's fitted probability fell below about 1e-16, a gross outlier
+  for example (#48).
 - Every matrix that robust covariance or unconditional variance inverts is
   accepted or refused by one rule, `markov_correlation_positive_definite()` in
   `R/robcov_orm.R`, which checks the correlation matrix so that covariate
@@ -383,11 +394,18 @@ flowchart TD
   `R/sops-delta-unconditional.R`). Covariances that are only multiplied by
   Jacobians (`positive_semidefinite = TRUE`) keep a raw eigenvalue rule,
   because a zero variance is allowed there and cannot be scaled to a
-  correlation. The vglm observed information
-  (`compute_observed_bread_vglm()`) differentiates the scores with a step of
-  `eps^(1/3) * max(|beta_j|, 1 / max|X_vlm[, j]|)` for each coefficient,
-  which follows the coefficient's units, and measures the asymmetry of the
-  score Jacobian against `sqrt(|J_ii J_jj|)`.
+  correlation. For cumulative-logit `VGAM::cumulative(reverse = TRUE, link = "logitlink")`
+  fits without crossed thresholds, `compute_observed_bread_vglm()` computes the
+  exact analytical tridiagonal observed Hessian
+  (`vglm_cumulative_logit_observed_information()`) using the cancellation-free
+  factored Gram form (setting `jacobian_asymmetry = 0`), while `robcov_vglm()`
+  reuses `X_vlm` across `compute_scores_vglm()` (aggregating only nonzero
+  derivatives) and `compute_observed_bread_vglm()`. For other families or
+  crossed thresholds, `compute_observed_bread_vglm()` falls back to
+  differentiating the scores with a step of
+  `eps^(1/3) * max(|beta_j|, 1 / max|X_vlm[, j]|)` for each coefficient, which
+  follows the coefficient's units, and measures the asymmetry of the score
+  Jacobian against `sqrt(|J_ii J_jj|)`.
 - For a penalized orm fit, `robcov_orm()` subtracts each sandwich unit's
   equal share of the penalty gradient `P beta` (`fit$penalty.matrix` applied
   to the non-intercept coefficients) from that unit's score sum before
@@ -533,14 +551,17 @@ no argument for separate refit data. SOP results carry the stored data in their
 internal `refit_data` attribute, and `stored_refit_bootstrap_data()` in
 `R/sops-bootstrap-inference.R` reads it back or errors when a model has none.
 User-supplied `newdata` only changes the prediction profiles, never the refit
-data. The low-level
-helpers (`fast_group_bootstrap()`, `materialize_bootstrap_sample_indexed()`,
-`apply_to_bootstrap()`, `bootstrap_analysis_wrapper()`, and
-`drop_absent_states()`) are internal. `fast_group_bootstrap()` gives
-each copy of a participant drawn more than once its own character `new_id`
-(`"<id>_1"`, `"<id>_2"`), numbered by sampled position so that factor,
-character, and integer IDs give the same resamples; refits and the averaged
-cohort use `new_id` as the participant ID.
+data. The low-level helpers (`fast_group_bootstrap()`,
+`materialize_bootstrap_sample_indexed()`, `apply_to_bootstrap()`,
+`bootstrap_analysis_wrapper()`, `prepare_fwb_refitter()`, `run_fwb_refit()`,
+and `drop_absent_states()`) are internal. `fast_group_bootstrap()` uses radix
+`order()`, `tabulate()`, and `sequence()` to give each copy of a participant
+drawn more than once its own character `new_id` (`"<id>_1"`, `"<id>_2"`),
+numbered by sampled position so that factor, character, and integer IDs give
+the same resamples; refits and the averaged cohort use `new_id` as the
+participant ID. `materialize_bootstrap_sample_indexed()` extracts resampled
+rows directly via `row_plan$rows[group]` and column-wise indexing with
+`.set_row_names()`, avoiding per-draw `data.table` conversion.
 
 A resample can lack a state as an outcome, as a previous state, or both.
 `drop_absent_states()` (in `R/states.R`) treats the two roles
@@ -724,6 +745,46 @@ arguments are not stored as values:
 `update_bootstrap_model()` still refits a model without stored argument values
 with `stats::update()`, but the bootstrap workflows reach it only through
 internal helpers because they require the refit data stored by `mostm()`.
+
+For fractional weighted bootstrap (FWB), `prepare_fwb_refitter()` and
+`run_fwb_refit()` in `R/bootstrap_helpers.R` bypass formula parsing and model
+frame reconstruction across draws when supported: they map `$data$fit`
+likelihood rows 1-to-1 to participant IDs once and invoke `rms::orm.fit(...,
+compstats = FALSE)` directly (covering PO, prior-weighted, `normwt`, `scale`,
+penalized, and `yde`/`ytrans` models, intentionally omitting `initial`) or
+`VGAM::vglm.fit(..., save.weights = FALSE, qr.arg = FALSE)` directly (with
+pre-expanded `X.vlm.arg` when <= 32 MiB and exact `use_coefstart` retry on
+failure). When a model is unsupported, a draw has non-positive/non-finite
+weights, or a structural mismatch occurs, `run_fwb_refit()` falls back cleanly
+to `update_bootstrap_model()`.
+
+In `apply_to_bootstrap()` and `apply_to_fwb_bootstrap()`, parallel R workers
+attach packages called bare in model formulas (`bootstrap_formula_packages()`,
+`bootstrap_worker_packages()`), receive a stripped copy of the model with heavy
+unused covariance slots (`$vcov$info$scores`, `meat`, `influence_beta_obs`)
+nulled during serialization without mutating the caller's object
+(`strip_bootstrap_worker_model()`), and execute with `options(mostr.threads =
+1L)` (`mostr_with_single_thread()`) so parallel workers never oversubscribe
+OpenMP threads.
+
+In `R/sops-bootstrap-inference.R` (`inferences_bootstrap()`,
+`inferences_bootstrap_sops_fwb()`), `R/sops-comparisons-inference.R`
+(`inferences_avg_comparisons_time_benefit_bootstrap()`), and
+`R/sops-comparisons-individual-inference.R` (`comparison_fwb_draws()`), FWB and
+fixed-`newdata` bootstrap refits compile a deduplicated/collapsed
+`markov_sop_split_plan` once before the loop
+(`prepare_avg_bootstrap_split_plan()`, `prepare_sops_bootstrap_split_plan()`,
+`build_sop_split_plan()`) and reuse it across draws via
+`run_sop_split_plan()` (updating `init_weights` and `chain_weights` per draw).
+Before reusing the pre-compiled plan, `split_plan_compatible_with_refit()` /
+`refit_split_plan_compatible()` verify that `Design`/`zDesign` specs,
+`predvars`, `smart.prediction`, `xlevels`, `contrasts`, `constraints`, column
+names, thresholds, `y_levels`, and `absorb` match the refit, falling back
+cleanly to `predict_avg_sops_draws_matrix()` or `predict_markov_sops()`
+whenever a resample shifts data-dependent spline knots or drops outcome states.
+Draws return compact numeric vectors aligned 1-to-1 with result rows,
+summarized via `summarize_draw_matrix_native()`, and tidy `draws` data frames
+are built column-wise only when `return_draws = TRUE`.
 
 The `vglm` reverse-coding check in `validate_markov_model()` reads `reverse`
 from the fitted family object (`family@infos()`, `vglm_family_reverse()`), not
@@ -1170,13 +1231,23 @@ followed by the mapped visit times (visit times only when
 tidy-SOP `time_in_state()`, and `delta_real_time_weights()` share this default so point, draw, and analytical
 totals cover the same period.
 Simulation, bootstrap, and posterior inference reduce each draw before computing
-time-total summaries. `summarize_comparison_draws()` keeps groups in their
+time-total summaries. For `avg_state_time()` (`borm`), `inferences_avg_time()`
+(`mvn`), `avg_comparisons(estimand = "sop" | "time_in_state")` (`borm`), and
+`inferences_avg_comparisons_linear()` (`mvn`), `compile_real_time_integration_weights()`,
+`compute_avg_baseline_anchor_matrix()`, and `reduce_avg_sops_draw_matrix()`
+(`R/sops-comparisons-reduce.R`) operate directly on the `[D x (G * T * K)]`
+draw matrix returned by `predict_avg_sops_draws_matrix()` via matrix
+multiplication (`dgemm`), summarizing columns through
+`summarize_draw_matrix_native()` and falling back to tidy reduction when
+`options(mostr.use_r_engine = TRUE)` is set or mapped source times contain
+duplicates. `summarize_comparison_draws()` keeps groups in their
 first-appearance order, and `avg_state_time()` additionally joins posterior summaries
 onto the point reduction so posterior rows follow `state_sets` order. Score and refit bootstrap retain their draw-specific
 baseline anchors until interpolation; posterior medians summarize reduced draws.
 Only reduced draws are retained on average-time results.
 Draw-based Wald intervals are centered on the point estimate from the same
-reduction, never on the draw mean: every caller of `compute_ci_from_draws()`,
+reduction, never on the draw mean: every caller of `compute_ci_from_draws()`
+and `summarize_draw_matrix_native()`,
 including `interpolate_sops()` and SOP and time-in-state comparisons reduced
 from average SOPs, passes its point estimates as `point_estimates`.
 
@@ -1231,7 +1302,9 @@ average SOPs goes through `avg_comparison_replay_avg_sops()`, which passes
 sets holds the set value in the averaged SOPs, so for `avg_sops()` and
 `avg_state_time()` a `by` naming such a variable would need the same column
 for two meanings; `stop_by_names_set_variable()` refuses it and tells the user
-to group by a copy of the column. `avg_comparisons()` (and `comparisons(by =)`,
+to group by a copy of the column. `resolve_sops_output_by()` (`R/sops-api.R`)
+and `stop_by_names_estimate()` also refuse `by = "estimate"` and handle
+`by = "time"`/`"state"` consistently. `avg_comparisons()` (and `comparisons(by =)`,
 which hands off to it) does group by the observed value of the compared
 variable. Time benefit groups the paired per-profile values on the
 pre-counterfactual profiles (`average_profile_values()`), so it reads `by` as
@@ -1451,7 +1524,13 @@ flowchart TD
   time benefit of `avg_comparisons()` is this per-profile result followed by
   `average_time_benefit()`, the mean over the profiles of each `by` group, for
   the point estimate (`profile_tidy_reducer()`) and for every draw
-  (`profile_rows_from_stacked_sops()`).
+  (`profile_rows_from_stacked_sops()`). When `options(mostr.use_r_engine =
+  TRUE)` is not set, multi-draw and point `time_benefit` paths route through
+  `build_time_benefit_plan()` and `reduce_time_benefit_chunk_matrix()`
+  (deduplicating baseline profiles, vectorizing `ordinal_pairwise_benefit()`
+  across chunks, and averaging via `W_by`), and individual `state_time()` and
+  `comparisons()` (point, `borm`, MVN, and FWB) route through
+  `build_profile_matrix_plan()` and `reduce_profile_sops_draw_array()`.
 - The output keeps each profile's observed covariates and starting state; in
   `comparisons()` the compared variable keeps its observed value (the contrast
   spans the scenarios), while in `state_time()` it holds the scenario's value.
@@ -1480,10 +1559,13 @@ unchanged and sends frequentist ones to `inferences_profile_results()`
 
 - `method = "mvn"` draws coefficients with
   `generate_sop_coefficient_draws()`, as for individual `sops()`, and predicts
-  the stacked profiles through the compiled execution plan
-  (`comparison_coefficient_predictor()`, with the `soprob_markov()` fallback).
-  `method = "fwb"` refits with `bootstrap_analysis_wrapper()` on the stored
-  refit data and predicts the same stacked profiles. The ordinary resampling
+  the stacked profiles through Track 2 (`predict_markov_sops_draws()` with the
+  vectorized `reduce_profile_sops_draw_array()` chunk reducer, or
+  `comparison_coefficient_predictor()` / `soprob_markov()` fallback).
+  `method = "fwb"` refits via `prepare_fwb_refitter()` / `run_fwb_refit()`
+  (falling back to `bootstrap_analysis_wrapper()`) on the stored
+  refit data and predicts the same stacked profiles, reusing a deduplicated
+  `build_sop_split_plan()` when `refit_split_plan_compatible()` holds. The ordinary resampling
   bootstrap is rejected, as for individual `sops()`. `sets_starting_state()`
   covers only averaged classes, so a set starting state keeps these methods:
   no participant average is formed.
@@ -1507,9 +1589,11 @@ unchanged and sends frequentist ones to `inferences_profile_results()`
   requires them to reproduce the stored estimates, because draws are matched
   to rows by position. `validate_comparison_draw_cells()` stops before drawing
   when draws x rows exceeds `mostr.max_sops_draw_cells`.
-- Intervals come from `summarize_sop_draw_matrix()`, which summarises each
-  cell's draws with the same function as `compute_ci_from_draws()`
-  (`draw_summary_function()`); returned draws carry only
+- Intervals come from `summarize_sop_draw_matrix()`, which routes through
+  `summarize_draw_matrix_native()` (`cpp_summarize_draw_matrix()`, or its
+  pure-R equivalent under `options(mostr.use_r_engine = TRUE)`) with exact
+  percentile/Wald limits, `Inf`/`-Inf` handling, and `warn_undefined_draw_counts()`;
+  returned draws carry only
   the comparison key columns (plus any draw weight), and `get_draws()` joins
   the profile columns.
   Earlier inference columns and metadata are cleared first
@@ -1654,10 +1738,12 @@ their existing data-frame subsetting semantics.
 |---|---|
 | Draw chunks, bootstrap results, diagnostic panels, interpolation pieces | `utils.R`: `bind_rows_fill` uses `rbindlist(use.names = TRUE, fill = TRUE)` and resets row names. |
 | Interpolation, time-in-state and empirical plot metadata | `utils.R`: `left_join_preserve_order` uses a typed data-table join, preserves left row/column order and repeated right matches, and permits many-to-many expansion. Missing keys match missing keys, not the literal string `"NA"`. |
-| Treatment state-set sums, unweighted averages, time-in-state draw totals | `sops-comparisons-reduce.R`: `aggregate_value` groups observed rows without constructing formulas. It preserves aggregate's missing-value omission, factor levels, and ordering with the first grouping column varying fastest; `keep_na_groups = TRUE` keeps missing grouping values as their own groups. |
-| Weighted averages | `sops-result-helpers.R`: `aggregate_sops_estimates` groups through data.table and retains `weighted_sop_mean`, including missing estimates and zero-total-weight groups. |
-| Percentile and Wald intervals | `sops-draws.R`: `compute_ci_from_draws` groups through data.table and retains R's quantile and standard-deviation calculations and point-estimate centering. |
-| Participant bootstrap materialization | `bootstrap_helpers.R`: the existing cached row plan still determines sampled copies and row order; data.table extracts the rows without constructing data-frame row names. |
+| Treatment state-set sums, unweighted averages, time-in-state draw totals | `sops-comparisons-reduce.R`: `aggregate_value` uses `dedup_profiles_native()` + `rowsum(..., reorder = FALSE)` for rectangular atomic sums (falling back to data.table grouping without formulas), preserving missing-value omission, factor levels, and first-column-fastest order (`keep_na_groups = TRUE` keeps missing grouping values as their own groups). `aggregate_auc` uses rectangular `trapezoid_row_totals()` with `trapezoid_auc()` fallback. |
+| Weighted averages and array reductions | `sops-result-helpers.R`: `aggregate_sops_estimates` groups through data.table and retains `weighted_sop_mean`, including missing estimates and zero-total-weight groups. `marginalize_sops_array` uses `colMeans(dims = 1L)` and `crossprod()` without `aperm()`. |
+| Percentile, Wald, and posterior draw summaries | `sops-draws.R`, `sops-inference.R`, `sops-api.R`, `sops-comparisons-reduce.R`: `summarize_sop_draw_matrix`, `summarize_posterior_draw_matrix`, `compute_ci_from_draws`, and `summarize_comparison_draws` route through `dedup_profiles_native()` and `summarize_draw_matrix_native()` (`cpp_summarize_draw_matrix()`), retaining exact R type-7 quantiles, unbiased SD, `Inf`/`-Inf` rules, `NaN` counts, and point-estimate centering (falling back to pure-R under `options(mostr.use_r_engine = TRUE)` or ragged/non-atomic inputs). |
+| Interpolation and real-time integration | `sops-interpolate.R`, `sops-time-in-state.R`: `normalize_interpolated_sops` uses `group_index_keep_na()` + vectorized `rowsum()`; `trapezoid_auc` skips `aggregate()` when times are unique and uses sorted `rowsum()` on duplicates; `time_in_state_tidy_matrix` vectorizes rectangular real-time grids via `trapezoid_row_totals()` with ragged fallback. |
+| Draw-table and anchor replication | `sops-api.R`, `sops-inference.R`, `sops-result-helpers.R`, `sops-interpolate.R`, `sops-bootstrap-inference.R`: `posterior_draw_matrix_to_df`, `sops_draw_matrix_to_df`, `sop_draw_matrix_to_df`, `array_to_df_individual`, `repeat_anchor_for_draws`, `interpolate_sop_table_matrix`, and bootstrap draw builders construct data frames column-wise with `lapply()`/`rep()` and `.set_row_names()`, avoiding `[.data.frame` character row-name allocation. |
+| Participant bootstrap materialization | `bootstrap_helpers.R`: `fast_group_bootstrap` uses radix `order()`, `tabulate()`, and `sequence()`; `materialize_bootstrap_sample_indexed` extracts rows directly via `row_plan$rows[group]` and column-wise indexing with `.set_row_names()`, preserving the cached row plan and exact row order. |
 | Repeated-ID prediction data | `markov-model-data.R`: sort a private row-index table by factor-coded ID and visit, then select the first row per ID. This preserves factor ID order, earliest visits, first-row ties, and missing visits ordered last. Bootstrap and FWB draws do not use it to choose starting rows; see `markov_bootstrap_starting_rows()` under the refit bootstrap. |
 
 The package-wide review also covered simulation output, model-frame preparation,
@@ -1704,7 +1790,7 @@ contract:
 - `mostr_abort(condition)` inside an error handler re-raises a caught condition
   unchanged, adding class `mostr_error` when it lacks it.
 
-Errors raised in C++ with `cpp11::stop()` (36 in `src/sops.cpp`) are plain
+Errors raised in C++ with `cpp11::stop()` (in `src/sops.cpp`) are plain
 `simpleError`s without a call. They check internal invariants (dimensions,
 indices, probability mass) that the R code validates first, so users normally
 meet the R error. Warnings still use `warning()`.
@@ -1848,66 +1934,119 @@ variance and the coverage of the intervals are not tests: they are a one-off
 validation study in the ignored `benchmarks/local/validation-unconditional/`,
 whose scenarios and acceptance bands are in its README.
 
-### Two-Track C++ Execution and Pure-R Universal Fallback
+### Two-Track C++ Execution, Split-Design Kernels, OpenMP, and Pure-R Oracle
 
-SOP prediction and draw-based inference route through two compiled C++ tracks
-plus an explicit opt-in pure-R universal engine (`R/sops-dispatch.R`):
+SOP prediction, draw-based inference, and draw summarization route through the
+upgraded in-place C++ engine (`src/sops.cpp`, `R/sops-native.R`,
+`R/sops-dispatch.R`, `R/sops-execution-plan.R`, `R/sops-draws-engine.R`), with
+an explicit opt-in zero-C++ pure-R verification oracle:
 
 ```mermaid
 flowchart TD
-    A["predict_markov_sops() / predict_markov_sops_draws()"] --> B{"options(mostr.use_r_engine = TRUE)\nor !model_supports_compiled_sops()?"}
-    B -->|yes| R["Universal Pure-R Engine\nsoprob_markov_pure_r() (zero C++ calls)"]
-    B -->|no| C{"Point / Refit or Multi-Draw?"}
-    C -->|"Frequentist point/refit (orm, vglm)"| T1["Track 1 (R/sops-execution-plan.R)"]
-    T1 -->|"design_bytes <= execution_plan_max_bytes"| T1P["build_sop_plan() -> run_sop_plan_order1/2()"]
-    T1 -->|"design_bytes > execution_plan_max_bytes"| T1S["run_sop_streamed_order1/2() (chunked C++, never falls back to R)"]
-    C -->|"borm posterior OR frequentist MVN"| T2["Track 2 (R/sops-draws-engine.R)\npredict_markov_sops_draws()"]
-    T2 --> T2K["PO / 1-col ytrans: cpp_blrm_probabilities\nMulti-col ytrans / vglm PPO: cpp_logits_to_probs_draws\nOrder 1: cpp_markov_update_draws + cpp_reduce_sops_draws\nOrder 2: cpp_markov_update_second_order_draws"]
+    A["predict_markov_sops() / predict_markov_sops_draws() / predict_avg_sops_draws_matrix()"] --> B{"options(mostr.use_r_engine = TRUE)\nor !model_supports_compiled_sops()?"}
+    B -->|yes| R["Universal Pure-R Oracle\nsoprob_markov_pure_r() + pure-R dedup/summary (zero C++ calls)"]
+    B -->|no| D["Profile Deduplication (cpp_dedup_profiles)\n+ Post-Visit-1 Starting-State Collapse (averages)"]
+    D --> C{"1st-order split-eligible\n(no base*yprev, within budget)?"}
+    C -->|yes| SP["Unified Split-Design Engine\nbuild_sop_split_plan() -> run_sop_split_plan()\ncpp_run_sop_split_draws() (in-register, OpenMP across draws,\npoint D=1, MVN, borm + re_offset, bootstrap/FWB reuse, direct grouped [D,G,T,K])"]
+    C -->|no| FB{"Point / Refit or Multi-Draw?"}
+    FB -->|"Frequentist point/refit"| T1["Track 1 (R/sops-execution-plan.R)\nbuild_sop_plan() -> run_sop_plan_order1/2()\nor run_sop_streamed_order1/2() above execution_plan_max_bytes"]
+    FB -->|"borm posterior OR frequentist MVN"| T2["Track 2 (R/sops-draws-engine.R)\nOpenMP across draws: cpp_blrm_probabilities,\ncpp_logits_to_probs_draws_mt, cpp_markov_update_draws,\ncpp_reduce_sops_draws, cpp_markov_update_second_order_draws"]
+    SP --> POST["Matrix Post-Processing & Native Draw Summary\nreduce_avg_sops_draw_matrix() / build_time_benefit_plan() / build_profile_matrix_plan()\ncpp_summarize_draw_matrix() (OpenMP across columns)"]
+    T2 --> POST
 ```
 
-- **Track 1 (`R/sops-execution-plan.R`)** handles single-fit frequentist point
-  predictions and bootstrap/FWB refits (`orm` including `yde`/`ytrans`, and
-  `vglm`, first- and second-order). `sop_plan_setup()` builds visit design
-  matrices in one piece or one combination of previous states at a time above
-  `mostr.max_batched_design_rows` rows. When all visit designs fit within
-  `mostr.execution_plan_max_bytes`, `build_sop_plan()` retains them once and
-  `run_sop_plan_order1()` / `run_sop_plan_order2()` execute the C++ update
-  kernels (`cpp_markov_update_po`, `cpp_markov_update_logits`,
-  `cpp_markov_update_second_order_po`, `cpp_markov_update_second_order`). When
-  the multi-visit footprint exceeds `mostr.execution_plan_max_bytes`,
-  `run_sop_streamed_order1()` and `run_sop_streamed_order2()` stream one visit
-  (and profile / state-pair chunk) at a time through the exact same C++ kernels,
-  so standard `orm`/`vglm` fits never auto-fallback to R. Analytical delta
-  inference (`R/sops-delta-core.R`, `R/sops-delta-inference.R`) continues to
-  call `build_sop_plan(..., require_budget = TRUE)` so oversized designs still
-  abort with `mostr_execution_plan_too_large` for `cpp_run_sop_delta()`.
-- **Track 2 (`R/sops-draws-engine.R`)** unifies all multi-draw SOP workloads in
-  `predict_markov_sops_draws()`: Bayesian `borm` posterior draws (`sops_borm()`,
-  `avg_sops_borm()`, `soprob_markov()`) and all three frequentist MVN callers
-  (`inferences_simulation()`, `comparison_simulation_draws()`, and
-  `inferences_avg_comparisons_time_benefit_simulation()`). Draw chunks are sized
-  by `mostr.posterior_working_bytes` (or explicit `draw_chunk_size`, never
-  smuggled through `...`). PO (`orm` PO, `vglm` PO, `borm` PO) and 1-column
-  `borm` `ytrans` draws use `cpp_blrm_probabilities()`; `orm` `yde` MVN draws,
-  multi-column / `"all"` `borm` `ytrans` draws, and general `vglm` PPO MVN
-  draws use `cpp_logits_to_probs_draws()`; Order 1 uses
-  `cpp_markov_update_draws()` + `cpp_reduce_sops_draws()`; Order 2 uses
-  `cpp_markov_update_second_order_draws()`. When `workers > 1` and multiple draw
-  chunks exist in MVN, chunks execute in parallel via `furrr::future_map()` with
-  zero overhead when `workers == 1`. Crossed thresholds are accumulated across
-  chunks and visits via `new_crossed_draw_accumulator()`,
-  `accumulate_crossed_draw_indices()`, `merge_crossed_draw_accumulators()`, and
-  `abort_if_crossed_draws()`.
-- **Universal Pure-R Fallback (`R/sops-engine.R`)** is `soprob_markov_pure_r()`,
-  which calls zero C++ kernels (and pairs with `reduce_sops_draw_array_pure_r()`
-  for draw averaging). It is never triggered automatically for `orm`, `vglm`, or
-  `borm`; it runs only when `options(mostr.use_r_engine = TRUE)` is set or when
-  a custom `mostm` subclass reports `model_supports_compiled_sops(model) == FALSE`.
-  Because it shares the visit and previous-state helpers (`assign_sop_visit()`,
-  `make_previous_state_column()`) with the compiled tracks, it serves as an
-  opt-in pure-R parity oracle (`MOSTR_TOL_INTERNAL = 1e-12` across Track 1 and
-  Track 2 in `tests/testthat/test-sops-native-slow-loop.R`) alongside the fully
-  independent readable loop in `tests/testthat/helper-slow-loop.R`.
+- **OpenMP build configuration and thread policy (`src/Makevars`,
+  `src/Makevars.win`, `R/mostr-constants.R`, `R/mostr-options.R`):**
+  Native code compiles with `$(SHLIB_OPENMP_CXXFLAGS)` and guards all pragmas
+  with `#ifdef _OPENMP`, with zero R API calls inside OpenMP regions. The
+  package option `mostr.threads` defaults strictly to `1L`. `mostr_resolve_threads()`
+  resolves thread counts from explicit `workers` or `mostr.threads` and clamps
+  them against `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT` (parsing the outermost
+  value of comma-separated OpenMP lists such as `"4,2"`). All OpenMP loops
+  parallelize over independent draws or independent summary columns so `1T` and
+  `NT` results are bit-exact `identical()`. Native MVN and `borm` multi-draw
+  calls parallelize in-process via OpenMP rather than spawning `future.callr`
+  workers, while parallel bootstrap/FWB R workers execute inside
+  `mostr_with_single_thread()` (`options(mostr.threads = 1L)`) to prevent
+  nested oversubscription.
+- **Profile deduplication (`R/sops-dispatch.R`, `src/sops.cpp`):**
+  `deduplicate_sop_profiles()` hashes prediction profiles on the model's used
+  variables (`sop_dedup_model_variables()`, keeping `borm`'s `cluster()` column
+  only when `include_re = TRUE` unless used in the formula) plus `p_var`,
+  `p2_var`, and any grouping columns (excluding `time_var` and `gap_var`) via
+  `dedup_profiles_native()` -> `cpp_dedup_profiles()`. The C++ hash is $O(N)$
+  and IEEE-754 bit-exact (canonicalizing `-0.0` to `+0.0` and distinguishing
+  `NA_real_` from `NaN`). On `mostr_crossed_thresholds`, callers retry without
+  deduplication so reported crossed-profile counts match `nrow(newdata)`.
+- **Post-visit-1 starting-state collapse and shared average draw matrix
+  (`R/sops-draws-engine.R`):**
+  Because the Markov transition probabilities at visits $t \ge 2$ depend on
+  earlier states only through the state distribution after visit 1,
+  `predict_avg_sops_draws_matrix()` (`build_avg_collapse_plan()`) collapses
+  deduplicated profiles that differ only in starting state after visit 1
+  (`p_t1` for Order 1 via `collapse_visit1_order1()` or directly inside
+  `cpp_run_sop_split_draws()`, and `joint_prev` for Order 2 via
+  `collapse_visit1_order2()`), while never collapsing starting-state columns
+  that belong to `group_cols` (such as `variables = list(yprev = ...)` or
+  `by = "yprev"`). It returns `[D x (G * T * K)]` (time fastest, state next,
+  group slowest) for frequentist point (`D = 1` with optional `Gamma`), MVN
+  (`beta_draws`), `borm` (`draw_indices`, `include_re`), and weighted FWB
+  draws, serving `avg_sops()`, `avg_state_time()`, and `avg_comparisons()`.
+- **Split-design in-register first-order kernel (`R/sops-execution-plan.R`,
+  `R/engine-{orm,vglm,borm}.R`, `src/sops.cpp`):**
+  `orm_design_with_terms()`, `vglm_design_with_terms()` (NPO columns read from
+  `VGAM::constraints()`), and `borm_design_with_terms()` expose design
+  matrices with term assignments. `build_sop_split_plan()` classifies every PO
+  and NPO slope column into `pat` (depends only on `p_var`, `time_var`,
+  `gap_var`; rows `(T - 1) * O`, origin fastest), `stat` (static baseline
+  covariates; rows `U_chain`), `vis` (baseline-by-time interactions; rows
+  `U_chain * (T - 1)`, transition fastest), or `other` (`base * yprev`
+  interactions, which fall back to non-split Track 1/2). `map_draws_to_split_coefs()`
+  and `run_sop_split_plan()` invoke `run_sop_split_draws_native()` ->
+  `cpp_run_sop_split_draws()`, which precomputes `a_pat` and `exp(-a_pat)` once
+  per draw, propagates `p_cur -> p_next` in stack/register arrays with chain
+  `c` outer and transition `tv` inner (using `1 / (1 + e_pat * e_b)` when
+  `|a|, |b| <= 300` and `stable_logistic(a + b)` otherwise, checking
+  `kCrossedTolerance = 1e-10` and `NA` on every row including zero-mass
+  origins), optionally adds `borm` random-effect offsets, optionally collapses
+  starting states after visit 1, and optionally accumulates directly into
+  weighted `[D, n_groups, T, K]` output — parallelized across draws `d` with
+  OpenMP. Bootstrap and FWB refits reuse a pre-compiled `markov_sop_split_plan`
+  by supplying refit `Gamma` matrices after verifying design compatibility.
+- **Non-split Track 1 and Track 2 (`R/sops-execution-plan.R`,
+  `R/sops-draws-engine.R`):**
+  Second-order models, `base * yprev` models, and designs exceeding
+  `mostr.execution_plan_max_bytes` continue through Track 1
+  (`build_sop_plan()` -> `run_sop_plan_order1()`/`2()` or chunked
+  `run_sop_streamed_order1()`/`2()`, never auto-falling back to R) for single
+  fits, and Track 2 (`predict_markov_sops_draws()`) for multi-draw `borm` and
+  MVN workloads. All five existing draw kernels (`cpp_blrm_probabilities`,
+  `cpp_logits_to_probs_draws_mt`, `cpp_markov_update_draws`,
+  `cpp_reduce_sops_draws`, `cpp_markov_update_second_order_draws`) accept
+  `n_threads` and parallelize bit-exactly across draws via OpenMP. `orm` `yde`
+  MVN draws (`kind = "orm_yde"`) factor PO and `yde` linear predictors the same
+  way as `borm` (`cpp_blrm_probabilities` for 1-column `ytrans`, `myde`
+  matmuls combined by `H` for multi-column/`"all"` `ytrans`).
+- **Native draw summarization (`src/sops.cpp`, `R/sops-native.R`):**
+  `summarize_draw_matrix_native()` -> `cpp_summarize_draw_matrix()` computes
+  exact R type-7 quantiles (`alpha / 2`, `1 - alpha / 2`, and `0.5` for
+  `summary_mode = 2L`), means (`summary_mode = 1L`), two-pass unbiased standard
+  errors (`NA_real_` when any `Inf`/`-Inf` is present), and per-column `NaN`
+  counts (excluding `NA_real_`) in parallel across columns with OpenMP (`threads > 1 && n_cols >= 16`), matching R bit-exactly across thread counts.
+- **Unchanged analytical `method = "delta"` (`R/sops-delta-*.R`, `src/sops.cpp`):**
+  Analytical delta inference continues to call `build_sop_plan(..., require_budget = TRUE)`
+  and `cpp_run_sop_delta()` unchanged, keeping `mostr_execution_plan_too_large`
+  enforcement and exact analytical covariance semantics intact.
+- **Universal Pure-R Oracle (`options(mostr.use_r_engine = TRUE)`,
+  `R/sops-engine.R`, `R/sops-native.R`):**
+  Setting `options(mostr.use_r_engine = TRUE)` (or using a custom `mostm`
+  subclass with `model_supports_compiled_sops(model) == FALSE`) bypasses every
+  C++ kernel and routes through `soprob_markov_pure_r()`,
+  `reduce_sops_draw_array_pure_r()`, `dedup_profiles_pure_r()`, and
+  `summarize_draw_matrix_pure_r()`, with `run_sop_split_draws_native()`
+  explicitly aborting if ever invoked under `use_r_engine = TRUE`. It remains
+  the sole zero-C++ parity oracle alongside the independent readable loop in
+  `tests/testthat/helper-slow-loop.R`.
 
 The remaining test files are mostly table-driven: tests that differ only in
 inputs share one `test_that()` with a list of cases, each named in the failure

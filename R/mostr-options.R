@@ -23,9 +23,9 @@
 #'     single calls, clamped by `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`.
 #'     Keeping the default of `1L` ensures that running many independent
 #'     simulations in parallel (for example via `future`) does not oversubscribe
-#'     CPU cores. For [inferences()] and [bootstrap_model_coefs()], pass
-#'     `workers` explicitly (`workers = NULL` or `1` stays strictly
-#'     single-threaded). Results are identical regardless of thread count.}
+#'     CPU cores. For [inferences()], pass `workers` explicitly
+#'     (`workers = NULL` or `1` stays strictly single-threaded). Results are
+#'     identical regardless of thread count.}
 #'   \item{`mostr.max_batched_design_rows`}{Default `5e4` rows. For each visit,
 #'     the state occupancy probabilities need one design row for every profile
 #'     and every state a participant can be in before the visit. Up to this many
@@ -139,8 +139,7 @@ mostr_omp_env_cap <- function() {
 
 # Resolve the C++ OpenMP thread count for a mostr call.
 #
-# - When `workers` is provided (or `use_option = FALSE`, used by `inferences()`
-#   and `bootstrap_model_coefs()`):
+# - When `workers` is provided (or `use_option = FALSE`, used by `inferences()`):
 #     * `workers = NULL` or `workers = 1` -> `1L` (strictly single-threaded).
 #     * `workers > 1` -> `min(as.integer(floor(workers)), omp_env_cap)`.
 # - When `workers = NULL` and `use_option = TRUE`:

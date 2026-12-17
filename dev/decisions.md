@@ -12,6 +12,169 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-12-17: In-place v1.0 SOP, post-processing, `robcov`, and FWB performance upgrades
+
+**Decided.** Upgraded the existing v1.0 SOP recursion, draw post-processing,
+robust covariance, and bootstrap/FWB pipelines in place on
+`perf/v1-sops-speedups` (commits `8193e33`, `fa58207`, `69da695`, `758f84c`,
+`821e5f2`, `a4f9916`, `24799ed`, merged at `1c08b70`), rather than porting
+`dev/mostr`'s parallel fast-path stack:
+
+1. **OpenMP with strict single-threaded default (`mostr.threads = 1L`).**
+   Added `src/Makevars` and `src/Makevars.win` (`$(SHLIB_OPENMP_CXXFLAGS)`),
+   registered `mostr.threads` (`default = 1L`) in `R/mostr-constants.R` and
+   `R/mostr-options.R`, and added `mostr_resolve_threads()` (clamped against
+   `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`, including comma-separated lists
+   such as `"4,2"`) and `mostr_with_single_thread()` (applied inside parallel
+   bootstrap/FWB R workers to prevent oversubscription). All OpenMP loops are
+   `#ifdef _OPENMP`-guarded, make zero R API calls, and parallelize over
+   independent draws or summary columns so `1T` and `NT` results are bit-exact
+   `identical()`. Native MVN and `borm` multi-draw workloads parallelize
+   in-process via OpenMP instead of spawning `future.callr` workers.
+2. **Three lean C++ kernels in `src/sops.cpp` plus OpenMP on existing draw
+   kernels.** Added `cpp_dedup_profiles()` ($O(N)$ IEEE-754 bit-exact hashing),
+   `cpp_summarize_draw_matrix()` (OpenMP over columns, exact R type-7 quantiles,
+   two-pass unbiased SD, `Inf`/`-Inf` rules, and `NaN` counts across modes
+   0/1/2), and `cpp_run_sop_split_draws()` (unified first-order in-register
+   split-design kernel supporting point `D = 1`, MVN, `borm` + `re_offset`, PO
+   and NPO/`yde`, optional post-visit-1 starting-state collapse, and direct
+   weighted grouped `[D, n_groups, T, K]` output). Added OpenMP across draws to
+   `cpp_blrm_probabilities()`, `cpp_logits_to_probs_draws_mt()`,
+   `cpp_markov_update_draws()`, `cpp_reduce_sops_draws()`, and
+   `cpp_markov_update_second_order_draws()`.
+3. **Profile deduplication, post-visit-1 starting-state collapse, and unified
+   matrix post-processing.** Added `deduplicate_sop_profiles()` (retrying
+   without dedup on crossed thresholds so reported profile counts match
+   `nrow(newdata)`), `build_sop_split_plan()` / `run_sop_split_plan()` (via
+   `orm_design_with_terms()`, `vglm_design_with_terms()`,
+   `borm_design_with_terms()`), and `predict_avg_sops_draws_matrix()` (collapsing
+   starting states after visit 1 when not in `group_cols`). Wired
+   `avg_state_time()` and `avg_comparisons(sop | time_in_state)` through BLAS
+   `dgemm` matrix reduction (`reduce_avg_sops_draw_matrix()`), `time_benefit`
+   through deduplicated vectorized chunk reduction (`build_time_benefit_plan()`),
+   individual `state_time()`/`comparisons()` through `build_profile_matrix_plan()`,
+   and all matrix/draw summaries through `summarize_draw_matrix_native()`.
+   Replaced `[.data.frame` row-replication with column-wise `lapply()`/`rep()`
+   + `.set_row_names()`, and vectorized `normalize_interpolated_sops()`,
+   `trapezoid_auc()`, `time_in_state_tidy_matrix()`, `marginalize_sops_array()`,
+   `fast_group_bootstrap()`, and `materialize_bootstrap_sample_indexed()`.
+4. **Exact analytical `vglm` observed Hessian and slim `mostm` fits.**
+   Implemented the exact cancellation-free analytical tridiagonal observed
+   Hessian in `compute_observed_bread_vglm()`
+   (`vglm_cumulative_logit_observed_information()`, `jacobian_asymmetry = 0`,
+   retaining the unit-scaled FD fallback for non-cumulative-logit or crossed
+   fits), reused `X_vlm` across `compute_scores_vglm()` and bread computation,
+   eliminated dense `n x M` and `n_mid x P` allocations in
+   `compute_scores_orm()`, omitted eager `influence_beta_obs` allocation on
+   `mostm` fits (`compute_influence = FALSE` while retaining `$vcov$info$scores`
+   and keeping `compute_influence = TRUE` on direct `robcov_vglm()` /
+   `robcov_orm_components()` calls), and skipped `markov_rms_model_frame()` on
+   coefficient-only `mostm_fit_orm()` refits.
+5. **Direct FWB refitting and pre-compiled split-plan reuse.** Added
+   `prepare_fwb_refitter()` and `run_fwb_refit()` (`R/bootstrap_helpers.R`) to
+   invoke `rms::orm.fit(..., compstats = FALSE)` and
+   `VGAM::vglm.fit(..., save.weights = FALSE, qr.arg = FALSE)` (with
+   pre-expanded `X.vlm.arg` <= 32 MiB) directly, falling back cleanly to
+   `update_bootstrap_model()` whenever unsupported or non-positive weights
+   occur. Wired FWB and fixed-`newdata` bootstrap loops (`avg_sops`, `sops`,
+   `time_benefit`, individual `state_time`/`comparisons`) to reuse a
+   pre-compiled `markov_sop_split_plan` across refits after checking
+   `split_plan_compatible_with_refit()` / `refit_split_plan_compatible()`
+   against knot shifts and dropped states, and added
+   `bootstrap_formula_packages()` and `strip_bootstrap_worker_model()` for
+   parallel R workers.
+6. **Scope boundaries preserved.** Left analytical `method = "delta"`
+   (`cpp_run_sop_delta()`, `build_sop_plan(..., require_budget = TRUE)`)
+   untouched for later. Kept `options(mostr.use_r_engine = TRUE)` as the sole
+   zero-C++ pure-R verification oracle (with no `mostr.fast_path` switch).
+
+**Why.** In-place upgrades deliver 10x–1,000x speedups on MVN, Bayesian, and
+comparison workflows and 49x–157x speedups on `vglm` robust covariance while
+keeping one unified code path, zero compiler warnings (`-Wall -Wextra
+-pedantic`), bit-exact `1T == 4T` determinism, and numerical parity within
+`1.53e-13` on all ORM/`borm` benchmarks (`3.22e-10` on `vglm`, where the exact
+analytical Hessian replaces finite differences).
+
+**Rejected:**
+- Importing `dev/mostr`'s parallel fast-path stack (`src/sops_fast.cpp`,
+  `options(mostr.fast_path = ...)`, and duplicate `*_fast()` wrappers): doubles
+  maintenance burden, risks silent divergence between fast and standard paths,
+  and weakens `options(mostr.use_r_engine = TRUE)` as the single verification
+  oracle.
+- Manual 4-wide SIMD unrolling, arm-delta tables, bilinear probing, and custom
+  C++ spline/basis evaluators (`NsBasisCtx`, `Rcs*Spec`, `mostr_nonpo`): high
+  complexity and maintenance risk for marginal benefit over the clean
+  split-design in-register `cpp_run_sop_split_draws()` kernel built directly on
+  each engine's design matrices.
+- Custom `mostr`/`bmostr` fitting engines: out of scope for v1.0; direct
+  `orm.fit()`/`vglm.fit()` FWB refitting and the exact `vglm` observed Hessian
+  capture the main fitting/sandwich speedups on top of standard `rms`/`VGAM`.
+- Modifying `method = "delta"` (`cpp_run_sop_delta()`) in the same change:
+  deferred to isolate scope and preserve exact analytical covariance contracts.
+- Defaulting `mostr.threads > 1` or retaining `future.callr` for native MVN
+  draw chunks: a `1L` default prevents CPU oversubscription in simulation
+  studies that parallelize outer replicates via `future`, while in-process
+  OpenMP avoids worker startup and serialization overhead when users request
+  multiple threads.
+
+**Measured results (installed `-O2` builds, `benchmarks/local/perf-port/benchmark_port.R`):**
+Baseline `0f497fa` vs. upgraded `1c08b70` (`mostr` 0.4.0), installed via
+`R CMD INSTALL --no-multiarch --preclean .` with R 4.6.2 (2026-10-29 ucrt) and
+Rtools45 GCC 14.3.0 (`g++ -std=gnu++20 -fopenmp -O2 -Wall`, **zero compiler
+warnings**) on Windows x86-64 (build 26300, 12 physical / 24 logical cores;
+concurrent swarm workers were active during both `before` and `after` runs).
+Total suite wall time dropped from **15m39s to 54s (~17.4x overall)**.
+Bit-exact threading check on installed `orm_cont_mvn_avg_sops_D200`
+(`return_draws = TRUE`, `1T` vs. `4T`): `identical(r1, r4)` is `TRUE` (both
+estimates and `attr(..., "draws")`). Worst `MaxAbsDiff` across all 34
+benchmarks is `3.216e-10` (from replacing the finite-difference Hessian with
+the exact analytical Hessian in `fit_vglm_ppo_robcov`, propagating `2.822e-11`
+into `vglm_ppo_mvn_avg_sops_D200_1T`); all ORM and `borm` checks are
+`<= 1.528e-13`:
+
+| Benchmark | Before (s) | After (s) | Speedup | MaxAbsDiff |
+|---|---:|---:|---:|---:|
+| `fit_orm_disc` | 2.3400 | 2.1500 | 1.09x | 8.327e-17 |
+| `orm_disc_sops` | 0.2700 | 0.0200 | 13.50x | 4.441e-16 |
+| `orm_disc_avg_sops` | 0.2800 | 0.0200 | 14.00x | 4.441e-16 |
+| `orm_disc_avg_state_time_rt` | 0.2800 | 0.0300 | 9.33x | 5.329e-15 |
+| `orm_disc_avg_comp_sop` | 0.2500 | 0.0300 | 8.33x | 8.882e-16 |
+| `orm_disc_avg_comp_tis_rt` | 0.2800 | 0.0500 | 5.60x | 7.105e-15 |
+| `orm_disc_avg_comp_tb` | 0.4500 | 0.0100 | 45.00x | 6.328e-15 |
+| `orm_disc_mvn_avg_sops_D500_1T` | 48.9500 | 0.0800 | 611.87x | 3.886e-15 |
+| `orm_disc_mvn_avg_time_rt_D500_1T` | 70.6800 | 0.0800 | 883.50x | 3.197e-14 |
+| `orm_disc_mvn_comp_sop_D500_1T` | 60.6900 | 0.0600 | 1011.50x | 6.439e-15 |
+| `orm_disc_mvn_comp_tis_rt_D500_1T` | 59.2300 | 0.0700 | 846.14x | 7.105e-15 |
+| `orm_disc_mvn_comp_tb_D500_1T` | 65.1700 | 0.1100 | 592.45x | 6.328e-15 |
+| `orm_disc_interpolate_draws_D500` | 0.9400 | 0.5600 | 1.68x | 1.665e-15 |
+| `orm_disc_fwb_avg_sops_B15_1T` | 8.7600 | 3.2000 | 2.74x | 5.551e-16 |
+| `orm_disc_boot_avg_sops_B15_1T` | 8.7700 | 3.5600 | 2.46x | 4.441e-16 |
+| `fit_orm_cont_age` | 0.2800 | 0.2700 | 1.04x | 8.327e-17 |
+| `orm_cont_avg_sops` | 0.3600 | 0.0300 | 12.00x | 7.772e-16 |
+| `orm_cont_avg_comp_tb` | 0.5300 | 0.0300 | 17.67x | 3.331e-15 |
+| `orm_cont_mvn_avg_sops_D200_1T` | 24.6100 | 1.7500 | 14.06x | 1.199e-14 |
+| `orm_cont_mvn_avg_sops_D200_4T` | 10.6900 | 0.5000 | 21.38x | 1.199e-14 |
+| `orm_cont_mvn_avg_time_D200_1T` | 26.2000 | 1.5900 | 16.48x | 9.415e-14 |
+| `orm_cont_mvn_comp_tb_D200_1T` | 28.1300 | 5.3800 | 5.23x | 1.021e-14 |
+| `fit_orm_yde_age` | 0.3200 | 0.2600 | 1.23x | 6.939e-17 |
+| `orm_yde_avg_sops` | 0.4100 | 0.0300 | 13.67x | 7.772e-16 |
+| `orm_yde_mvn_avg_sops_D200_1T` | 27.1700 | 2.4700 | 11.00x | 1.632e-14 |
+| `fit_vglm_ppo_robcov` | 5.9700 | 0.8800 | 6.78x | 3.216e-10 |
+| `vglm_ppo_avg_sops` | 0.0800 | 0.0200 | 4.00x | 2.220e-16 |
+| `vglm_ppo_mvn_avg_sops_D200_1T` | 5.9900 | 0.0200 | 299.50x | 2.822e-11 |
+| `vglm_ppo_fwb_avg_sops_B10_1T` | 6.3200 | 6.0500 | 1.04x | 3.331e-16 |
+| `borm_po_avg_sops_D200` | 25.6600 | 1.6600 | 15.46x | 9.881e-15 |
+| `borm_po_re_avg_sops_D200` | 22.3600 | 1.5800 | 14.15x | 7.772e-15 |
+| `borm_po_avg_state_time_D200` | 25.1400 | 1.5700 | 16.01x | 1.528e-13 |
+| `borm_po_avg_comp_tb_D200` | 364.1700 | 4.6500 | 78.32x | 1.865e-14 |
+| `borm_yde_avg_sops_D200` | 22.7500 | 2.6800 | 8.49x | 5.551e-15 |
+
+Component-level measurements (same machine, R 4.6.2):
+- **`robcov_vglm()` & `compute_scores_orm()` (installed builds, ACTT-2 `n = 5,409` rows, `M = 7`, commit `69da695`):**
+  `compute_observed_bread_vglm()` PO `10.10 s -> 0.080 s` (126x), PPO `15.70 s -> 0.100 s` (157x), weighted+offset `7.86 s -> 0.080 s` (98x); full `robcov_vglm()` PO `9.34 s -> 0.190 s` (49x), PPO `16.44 s -> 0.205 s` (80x), max diff vs. FD `<= 3.79e-10` (bread `<= 1.70e-10`); `compute_scores_orm()` `10–15 ms -> <= 5 ms` (max rel diff `<= 4.45e-15`; `robcov_orm()` var diff `2.78e-16`).
+- **Direct FWB refitter (`prepare_fwb_refitter()` / `run_fwb_refit()`, 15 refits on ACTT-2 `n = 200`, `times = 1:14`, 2,704 rows, pure-R refit comparison vs. `materialize_fwb_bootstrap_sample()` + `update_bootstrap_model()` under `pkgload::load_all()`, commit `758f84c`):**
+  `orm` PO `1.130 s -> 0.860 s` (1.31x), `orm` penalized (`penalty = 2`) `1.220 s -> 0.680 s` (1.79x), `orm` `yde` 1-col `1.320 s -> 0.910 s` (1.45x), `vglm` PO `9.920 s -> 7.670 s` (1.29x; `5.420 s -> 4.320 s` with `use_coefstart = TRUE`), `vglm` PPO `11.890 s -> 10.260 s` (1.16x; `7.060 s -> 5.830 s` with `use_coefstart = TRUE`), and `violet` `n = 400`, `times = 1:20` (`parallel = FALSE ~ rcs(time, 3)`) `12.440 s -> 8.140 s` (1.53x from pre-expanded `X.vlm.arg`). Max diff vs. `update_bootstrap_model()` was `0.00e+00` on `coef()`, `model_gamma_matrix()`, and compiled `predict_markov_sops()` across all 19 tested `orm`/`vglm` variants.
+
 ## 2026-12-17: Support `rms 8.3` `yde`/`ytrans` in `orm`, replace `blrm` with `rmsb::borm`, and lock explicit refusals
 
 **Decided.** Adopted `rms (>= 8.3-0)` and `rmsb (>= 2.0-0)` features in `mostr` (requiring `R (>= 4.4.0)` to match `rms 8.3`):

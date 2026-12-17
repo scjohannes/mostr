@@ -4,10 +4,13 @@
 \alias{compute_scores_vglm}
 \title{Compute Observation-Level Score Contributions for vglm}
 \usage{
-compute_scores_vglm(fit)
+compute_scores_vglm(fit, X_vlm = NULL)
 }
 \arguments{
 \item{fit}{A fitted vglm object.}
+
+\item{X_vlm}{Optional precomputed VLM design matrix from
+\code{VGAM::model.matrix(fit, type = "vlm")}. If \code{NULL}, computed from \code{fit}.}
 }
 \value{
 An \eqn{m \times p} matrix of score contributions, where \eqn{m}

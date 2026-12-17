@@ -23,6 +23,10 @@
 #'   default is `TRUE` when `cluster` is supplied and `FALSE` otherwise. When
 #'   explicitly `TRUE` without `cluster`, each fitted row is treated as its own
 #'   cluster for this scalar correction.
+#' @param compute_influence Logical. Whether to compute and store the
+#'   observation-level influence matrix `influence_beta_obs` (`scores %*% bread`).
+#'   Defaults to `TRUE`; internal `mostm()` fits pass `FALSE` to avoid eager
+#'   allocation.
 #'
 #' @return A list with class "robcov_vglm" containing all original model
 #'   information plus robust covariance estimates:
@@ -446,6 +450,8 @@ robcov_vglm <- function(
 #' contributions for each observation in a vglm model.
 #'
 #' @param fit A fitted vglm object.
+#' @param X_vlm Optional precomputed VLM design matrix from
+#'   `VGAM::model.matrix(fit, type = "vlm")`. If `NULL`, computed from `fit`.
 #'
 #' @return An \eqn{m \times p} matrix of score contributions, where \eqn{m}
 #'   is the number of fitting rows and \eqn{p} is the number of coefficients.
