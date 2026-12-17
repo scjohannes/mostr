@@ -451,19 +451,19 @@ test_that("soprob_markov() validates model classes and propagates Bayesian draws
 
   draws <- matrix(stats::qlogis(0.4), nrow = 2, ncol = 1)
   colnames(draws) <- "y>=2"
-  blrm <- fake_blrm(draws, cluster = FALSE, class = "blrm", absorb = 2)
+  borm <- fake_borm(draws, cluster = FALSE, class = "borm", absorb = 2)
   # The fit also records a gap column, as `mostm(gap_var = )` would, so the
   # posterior recursion sets it at each visit.
-  blrm <- markov_set_settings(
-    blrm,
-    markov_settings_update(markov_model_settings(blrm), gap_var = "gap_var")
+  borm <- markov_set_settings(
+    borm,
+    markov_settings_update(markov_model_settings(borm), gap_var = "gap_var")
   )
 
   with_mocked_bindings(
-    blrm_design_matrix = fake_blrm_design(character()),
+    borm_design_matrix = fake_borm_design(character()),
     {
       out <- soprob_markov(
-        model = blrm,
+        model = borm,
         newdata = data.frame(
           id = 1:2,
           yprev = factor(c(1, 1)),
@@ -775,7 +775,7 @@ test_that("inferences_bootstrap() supports fractional weighted refits", {
 
 test_that("inferences() refuses an n_draws that is not a whole number of at least 2", {
   skip_if_not_installed("rms")
-  data <- make_test_data(n_patients = 40, times = 1:5, seed = 31)
+  data <- make_test_data(n_patients = 40, times = 1:6, seed = 31)
   fit <- mostm(
     ordered(y) ~ time + tx + yprev,
     data = data,

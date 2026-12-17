@@ -5,9 +5,9 @@
 #' Adds confidence intervals to SOP, average-time, and comparison objects using
 #' simulation-based, analytical delta, or bootstrap methods. The default is
 #' multivariate-normal coefficient simulation (`method = "mvn"`). Objects
-#' produced from `rmsb::blrm()` models already contain posterior uncertainty, so
+#' produced from `rmsb::borm()` models already contain posterior uncertainty, so
 #' non-delta calls return them unchanged. `method = "delta"` is frequentist-only
-#' and errors for `blrm` objects.
+#' and errors for `borm` objects.
 #'
 #' @param x A result with one row per profile, from [sops()] (`markov_sops`),
 #'   [state_time()] (`markov_state_time`), or [comparisons()]
@@ -28,7 +28,7 @@
 #' @param n_draws Number of simulation draws (for `method = "mvn"`) or
 #'   bootstrap iterations (for `"bootstrap"` and `"fwb"`). Default is 1000.
 #'   Must be a single whole number of at least 2; `method = "delta"` does not
-#'   use it. For `blrm` SOP objects this
+#'   use it. For `borm` SOP objects this
 #'   argument is ignored; rerun `sops()`/`avg_sops()` with `n_draws` and `seed`
 #'   to change posterior draws.
 #' @param vcov For `method = "delta"`, `"conditional"` treats prediction or
@@ -59,7 +59,7 @@
 #' @param workers Number of parallel workers. If NULL (default) or 1, uses
 #'   sequential processing. If > 1, uses parallel processing with that many
 #'   workers.
-#' @param conf_level Confidence level for intervals (default 0.95). For `blrm`
+#' @param conf_level Confidence level for intervals (default 0.95). For `borm`
 #'   SOP objects this argument is ignored; rerun `sops()`/`avg_sops()` with
 #'   `conf_level` to change posterior intervals.
 #' @param seed Optional integer seed. The caller's complete RNG state is
@@ -113,7 +113,7 @@
 #'       `conf_type = "wald"` for a p-value; with `return_draws = TRUE`,
 #'       [get_draws()] returns the draws for any other summary.
 #'   }
-#'   Bayesian `blrm` results are never tested; supplying a number for them
+#'   Bayesian `borm` results are never tested; supplying a number for them
 #'   gives a warning.
 #' @param return_draws Logical. If `TRUE`, stores individual simulation or
 #'   bootstrap draws as an attribute. Extract with [get_draws()]. Delta
@@ -210,7 +210,7 @@
 #' are not currently supported. Participant-cluster robustness protects
 #' variance estimation against within-participant score correlation; it does
 #' not remove bias from a misspecified transition model, informative
-#' observation process, or Markov assumption. `blrm` models are not supported
+#' observation process, or Markov assumption. `borm` models are not supported
 #' by the analytical method.
 #'
 #' ## Simulation Method
@@ -553,9 +553,9 @@ inferences_impl <- function(
       "and inference is computed at the visits. Run `inferences()` on the ",
       "visit SOPs first and interpolate the result: ",
       "`interpolate_sops(inferences(x), time_map = )`.",
-      if (is_blrm_model(attr(x, "model"))) {
+      if (is_borm_model(attr(x, "model"))) {
         paste0(
-          " For a `blrm` model, the SOPs already carry posterior intervals, ",
+          " For a `borm` model, the SOPs already carry posterior intervals, ",
           "and `interpolate_sops()` recomputes them from the stored ",
           "posterior draws."
         )
@@ -607,16 +607,16 @@ inferences_impl <- function(
   }
 
   # A result passed in again keeps nothing of its earlier inference run, so
-  # every method below starts from the estimates. `blrm` results are left as
+  # every method below starts from the estimates. `borm` results are left as
   # they are: their intervals and draws come from the posterior.
-  if (!is_blrm_model(attr(x, "model"))) {
+  if (!is_borm_model(attr(x, "model"))) {
     x <- clear_inference_results(x)
   }
 
   if (identical(method, "delta")) {
-    if (is_blrm_model(attr(x, "model"))) {
+    if (is_borm_model(attr(x, "model"))) {
       mostr_abort(
-        "Analytical delta inference is not available for `blrm` models; ",
+        "Analytical delta inference is not available for `borm` models; ",
         "use the posterior intervals returned by `sops()`, `avg_sops()`, ",
         "`avg_comparisons()`, or `avg_state_time()`."
       )
@@ -666,7 +666,7 @@ inferences_impl <- function(
     ))
   }
 
-  if (is_blrm_model(attr(x, "model"))) {
+  if (is_borm_model(attr(x, "model"))) {
     if (null_requested) {
       warning(
         "Wald null tests are not computed for Bayesian posterior outputs.",
@@ -677,7 +677,7 @@ inferences_impl <- function(
   }
 
   # Every draw-based method (mvn, bootstrap, fwb) passes here; the delta
-  # method and `blrm` results returned above and never use `n_draws`. One draw
+  # method and `borm` results returned above and never use `n_draws`. One draw
   # gives no spread, so the smallest number accepted is 2.
   if (
     !is.numeric(n_draws) ||

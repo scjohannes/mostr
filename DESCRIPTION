@@ -1,6 +1,6 @@
 Package: mostr
 Title: Markov Ordinal State Transition Models
-Version: 0.3.0
+Version: 0.4.0
 Authors@R: c(
     person("Johannes", "Schwenke", , "johannes.schwenke@gmail.com", role = c("aut", "cre", "cph"),
            comment = c(ORCID = "0009-0006-9795-6181")),
@@ -12,7 +12,7 @@ Description: Estimate state occupancy probabilities, expected time in
     <doi:10.1002/sim.10133>. Supports first- and second-order (partial)
     proportional-odds models fitted with 'rms', 'VGAM', or 'rmsb'.
     Confidence intervals come from the delta method, from simulating the
-    model coefficients, or from bootstrap resampling of patients. Also
+    model coefficients, or from bootstrap resampling of participants. Also
     simulates ordinal trajectories from models based on three clinical
     trials and plots observed and estimated trajectories.
 License: GPL (>= 2)
@@ -27,13 +27,13 @@ Imports:
     methods,
     mvtnorm,
     rlang,
-    rms,
+    rms (>= 8.3-0),
     stats,
     VGAM
 LinkingTo:
     cpp11
 Depends: 
-    R (>= 4.1.0)
+    R (>= 4.4.0)
 Suggests:
     callr,
     dplyr,

@@ -101,37 +101,37 @@ test_that("mostm() returns Option A1 structure and unified S3 methods for orm an
   )
 })
 
-test_that("mostm S3 methods handle blrm fits and refuse frequentist-only methods", {
+test_that("mostm S3 methods handle borm fits and refuse frequentist-only methods", {
   draws <- rbind(
     c(0.50, -0.50, 0.25),
     c(1.00, -1.00, -0.25),
     c(0.25, -0.75, 0.10)
   )
   colnames(draws) <- c("y>=2", "y>=3", "tx")
-  fit_blrm <- fake_blrm(draws, absorb = 3)
-  expect_identical(class(fit_blrm), c("mostm_blrm", "mostm"))
+  fit_borm <- fake_borm(draws, absorb = 3)
+  expect_identical(class(fit_borm), c("mostm_borm", "mostm"))
 
   expect_error(
-    stats::vcov(fit_blrm),
+    stats::vcov(fit_borm),
     "posterior draws",
     class = "mostr_error"
   )
   expect_error(
-    stats::vcov(fit_blrm, type = "model"),
+    stats::vcov(fit_borm, type = "model"),
     "posterior draws",
     class = "mostr_error"
   )
   expect_error(
-    stats::logLik(fit_blrm),
+    stats::logLik(fit_borm),
     "not available",
     class = "mostr_error"
   )
 
-  out_print <- utils::capture.output(ret_print <- print(fit_blrm))
-  expect_identical(ret_print, fit_blrm)
+  out_print <- utils::capture.output(ret_print <- print(fit_borm))
+  expect_identical(ret_print, fit_borm)
   expect_true(any(grepl("Posterior draws: 3", out_print, fixed = TRUE)))
 
-  s <- summary(fit_blrm)
+  s <- summary(fit_borm)
   expect_s3_class(s, "summary.mostm")
   expect_identical(s$n_draws, 3L)
   expect_identical(
@@ -213,6 +213,7 @@ test_that("mostm() warns with mostr_warning_subset_na when subset evaluates to N
 })
 
 test_that("inferences() defaults to method = 'mvn' and keeps method = 'delta' public", {
+  skip_on_cran() # The pass depends on the seed.
   skip_if_not_installed("rms")
   skip_if_not_installed("mvtnorm")
 

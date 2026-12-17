@@ -8,7 +8,7 @@ mostm(
   formula,
   data,
   ...,
-  engine = c("orm", "vglm", "blrm"),
+  engine = c("orm", "vglm", "borm"),
   id_var,
   time_var = "time",
   p_var = "yprev",
@@ -24,27 +24,28 @@ mostm(
 }
 \arguments{
 \item{formula}{A model formula with the current state as the response, for
-example \code{ordered(y) ~ yprev + rms::rcs(time, 4) + tx}. Offsets are not
-supported. For the \code{"orm"} and \code{"blrm"} engines, categorical predictors,
-including time, must be factor or character columns of \code{data} rather
-than converted with \code{factor()} inside the formula; for factor time, also
-set \code{first_followup_time}. Random-effect terms are available only for the
-\code{"blrm"} engine; see "Random effects" below. Stratification terms,
-\code{strat(g)} or \code{rms::strat(g)}, are errors for every engine: they give
-each stratum its own baseline hazard in a Cox model fitted with
-\code{\link[rms:cph]{rms::cph()}} and have no meaning for an ordinal model. Enter \code{g} as an
-ordinary covariate instead; to let its effect differ between the
-thresholds between states, use partial proportional odds with
-\code{engine = "vglm"} or \code{"blrm"}.
+example \code{ordered(y) ~ yprev + rms::rcs(time, 4) + tx}. Offsets and
+censored responses (\code{Ocens()}) are not supported. For the \code{"orm"} and
+\code{"borm"} engines, categorical predictors, including time, must be factor
+or character columns of \code{data} rather than converted with \code{factor()}
+inside the formula; for factor time, also set \code{first_followup_time}.
+Random-effect terms are available only for the \code{"borm"} engine via bare
+\code{cluster()}; see "Random effects" below. Stratification terms, \code{strat(g)}
+or \code{rms::strat(g)}, are errors for every engine: they give each stratum
+its own baseline hazard in a Cox model fitted with \code{\link[rms:cph]{rms::cph()}} and have
+no meaning for an ordinal model. Enter \code{g} as an ordinary covariate
+instead; to let its effect differ between the thresholds between states,
+use partial proportional odds (\code{yde}/\code{ytrans} with \code{"orm"} or \code{"borm"},
+or \code{parallel} with \code{"vglm"}).
 
 Time terms are written inline, for example \code{rms::rcs(time, 4)},
 \code{log(time)} or \code{rms::pol(time, 2)}; the prediction functions evaluate
-them at each requested time. For the \code{"orm"} and \code{"blrm"} engines, use
+them at each requested time. For the \code{"orm"} and \code{"borm"} engines, use
 \code{rms::rcs()} and \code{rms::pol()} rather than \code{splines::ns()},
 \code{splines::bs()} or \code{stats::poly()}, for time and for any other variable:
 rms evaluates the latter again on the prediction rows, which gives a
-different basis, so \code{mostm()} refuses them. For \code{"blrm"}, both rules
-apply to the \code{ppo} formula as well.}
+different basis, so \code{mostm()} refuses them. For \code{"orm"} and \code{"borm"},
+both rules apply to the \code{yde} formula as well.}
 
 \item{data}{A data frame with one row per participant and visit.}
 
@@ -53,7 +54,7 @@ argument of the chosen engine; an argument that belongs to a different
 engine is an error that names the engine it belongs to.
 \itemize{
 \item \code{"orm"}: arguments of \code{\link[rms:orm]{rms::orm()}} and \code{\link[rms:orm.fit]{rms::orm.fit()}}, such as
-\code{penalty}, \code{maxit}, or \code{na.action}.
+\code{yde}, \code{ytrans}, \code{penalty}, \code{maxit}, or \code{na.action}.
 \item \code{"vglm"}: arguments of \code{\link[VGAM:vglm]{VGAM::vglm()}}, such as \code{family}, \code{constraints},
 \code{coefstart}, or \code{control}, and of \code{\link[VGAM:vglm.control]{VGAM::vglm.control()}}, such as
 \code{maxit} or \code{trace}. \code{family} defaults to
@@ -62,18 +63,18 @@ are not accepted, neither directly nor inside \code{control}: VGAM uses them
 to give a predictor a different value at each threshold between states,
 but the state occupancy probabilities use one value of each predictor
 at every threshold.
-\item \code{"blrm"}: arguments of \code{\link[rmsb:blrm]{rmsb::blrm()}}, such as \code{ppo} and \code{cppo} (which
+\item \code{"borm"}: arguments of \code{rmsb::borm()}, such as \code{yde} and \code{ytrans} (which
 must be given together; see the description above), \code{iter},
-\code{warmup}, \code{chains}, the prior settings \code{conc} and \code{psigma}, or
-\code{backend}, which chooses between rstan and cmdstan. Settings of the
-Stan sampler that \code{\link[rmsb:blrm]{rmsb::blrm()}} has no argument for go in
-\code{sampling.args}: for example, \code{sampling.args = list(seed = 123)} makes
-the posterior draws reproducible, and \code{cores = 4} in the same list runs
-four chains in parallel. Without \code{cores} or \code{options(mc.cores = ...)},
-the chains run one after another. Other arguments are passed on by
-\code{\link[rmsb:blrm]{rmsb::blrm()}} to the Stan optimizer only, which finds the posterior
-mode before sampling, so a \code{seed} given directly to \code{mostm()} does not
-make the draws reproducible.
+\code{warmup}, \code{chains}, the prior settings \code{conc}, \code{psigma}, and \code{tausd}, or
+\code{backend} (for example \code{"rstan"} or \code{"cmdstan"}). Settings of the Stan sampler
+that \code{rmsb::borm()} has no argument for go in \code{sampling.args}: for
+example, \code{sampling.args = list(seed = 123)} makes the posterior draws
+reproducible, and \code{cores = 4} in the same list runs four chains in
+parallel. Without \code{cores} or \code{options(mc.cores = ...)}, the chains run
+one after another. Other arguments are passed on by \code{rmsb::borm()} to
+the Stan optimizer only, which finds the posterior mode before sampling,
+so a \code{seed} given directly to \code{mostm()} does not make the draws
+reproducible.
 }
 
 The design matrix and response are always kept on the fit, because the
@@ -82,7 +83,7 @@ arguments that control this (\code{x} and \code{y} for rms and rmsb, \code{x.arg
 \code{y.arg} for VGAM) are not accepted.}
 
 \item{engine}{The package that fits the model: \code{"orm"}, \code{"vglm"}, or
-\code{"blrm"}. See the description above.}
+\code{"borm"}. See the description above.}
 
 \item{id_var}{Name of the column in \code{data} that identifies participants, for
 example \code{"id"}. It is required, because the rows of one participant belong
@@ -131,7 +132,7 @@ Factor and character time need an explicit value, such as \code{"day 1"}.}
 \item{weights}{Optional non-negative row weights: a column of \code{data} or a
 vector with one value per row of \code{data}. \code{engine = "vglm"} needs
 positive weights on the rows it fits. Not available for
-\code{engine = "blrm"}. The weights are used only to fit the model:
+\code{engine = "borm"}. The weights are used only to fit the model:
 \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=avg_state_time]{avg_state_time()}}, and \code{\link[=avg_comparisons]{avg_comparisons()}} give every
 profile the same weight, and \code{\link[=inferences]{inferences()}} offers only conditional
 variance for a weighted fit.}
@@ -155,14 +156,14 @@ both factors.}
 An object of class \code{c("mostm_<engine>", "mostm")} (for example
 \code{c("mostm_orm", "mostm")}), with components:
 \itemize{
-\item \code{fit}: the underlying fitted engine object (\code{orm}, \code{vglm}, or \code{blrm}).
-\item \code{engine}: the engine name (\code{"orm"}, \code{"vglm"}, or \code{"blrm"}).
+\item \code{fit}: the underlying fitted engine object (\code{orm}, \code{vglm}, or \code{borm}).
+\item \code{engine}: the engine name (\code{"orm"}, \code{"vglm"}, or \code{"borm"}).
 \item \code{settings}: a \code{markov_settings} object holding column names, Markov
 order, state labels, absorbing states, and gap column.
 \item \code{call}: the matched \code{mostm()} call.
 \item \code{vcov}: a list with \code{robust} (the participant-clustered sandwich covariance
 matrix), \code{model} (the model-based covariance matrix), and \code{info}
-(sandwich metadata); all three are \code{NULL} for \code{"blrm"} fits. For a
+(sandwich metadata); all three are \code{NULL} for \code{"borm"} fits. For a
 penalized \code{"orm"} fit, \code{robust} is the sampling variance of the
 penalized estimates around the values they estimate and does not include
 shrinkage bias.
@@ -186,9 +187,17 @@ The model is a cumulative logit (proportional odds) model. \code{engine}
 chooses the package that fits it:
 \itemize{
 \item \code{"orm"} (the default) fits by maximum likelihood with \code{\link[rms:orm]{rms::orm()}}.
-\item \code{"vglm"} fits by maximum likelihood with \code{\link[VGAM:vglm]{VGAM::vglm()}}. Use it for a
-partial proportional odds model, in which some predictors have a separate
-effect at each threshold between states: supply
+For a partial proportional odds model, name the predictors whose effect
+differs between thresholds in a one-sided \code{yde} formula, such as
+\code{yde = ~time}, and give \code{ytrans} — either a self-contained function of the
+state labels returning one column or a matrix of basis columns across
+thresholds (for example \code{ytrans = function(y) as.numeric(y)}), or
+\code{ytrans = "all"} for a separate effect at every cut-point after the first.
+\code{yde} and \code{ytrans} must be given together.
+\item \code{"vglm"} fits by maximum likelihood with \code{\link[VGAM:vglm]{VGAM::vglm()}}. It also supports
+partial proportional odds models with custom constraint matrices, in which
+some predictors have a separate effect at each threshold between states:
+supply
 \code{family = VGAM::cumulative(reverse = TRUE, parallel = FALSE)} together with
 \code{constraints}, or name the terms with a separate effect at each threshold
 in a \code{parallel} formula, for example
@@ -202,20 +211,15 @@ does not name the spline; \code{mostm()} refuses a \code{parallel} formula that
 names it.
 Without \code{family}, this engine fits the same proportional
 odds model as \code{"orm"}, so changing \code{engine} is enough to compare the two.
-\item \code{"blrm"} fits a Bayesian model with \code{\link[rmsb:blrm]{rmsb::blrm()}}, which samples from the
-posterior distribution with Stan. This engine needs the rmsb package.
-For a partial proportional odds model, name the predictors whose effect
-differs between thresholds in a \code{ppo} formula, such as \code{ppo = ~time},
-and give \code{cppo}, a function that sets how that effect changes from one
-threshold to the next: the effect at the threshold above state \eqn{j}
-is the \code{ppo} coefficient times \code{cppo}'s value for state \eqn{j + 1}.
-\code{ppo} needs \code{cppo}: without it, \code{\link[rmsb:blrm]{rmsb::blrm()}} fits a separate effect
-at every threshold, which \code{\link[=sops]{sops()}} and the other functions that use the
-fit can't use, so \code{mostm()} stops. \code{\link[rmsb:blrm]{rmsb::blrm()}} calls \code{cppo} once,
-with the labels of all states, and it must return one number for each
-state. For a factor response, such as \code{ordered(y)}, the labels are
-character strings, so convert them: \code{cppo = function(y) as.numeric(y)}
-makes the effect grow linearly with the state number.
+\item \code{"borm"} fits a Bayesian model with \code{rmsb::borm()} (requiring \code{rmsb}
+version 2.0-0 or newer), which samples from the posterior distribution
+with Stan. Only the cumulative-logit link (\code{family = "logistic"}, the
+default) is supported. For a partial proportional odds model, supply
+\code{yde} and \code{ytrans} together, using the same syntax as \code{"orm"}: a
+self-contained function returning a single column or multiple basis
+columns across thresholds, or \code{ytrans = "all"} for a separate effect at
+every cut-point after the first. \code{method = "optimizing"} is not supported,
+because state occupancy probabilities require posterior draws.
 }
 
 In a partial proportional odds model the thresholds (cut-points) between
@@ -225,7 +229,7 @@ data, two thresholds can cross. The model then gives a negative probability
 for a state, and state occupancy probabilities aren't defined. \code{\link[=sops]{sops()}},
 \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}}, \code{\link[=comparisons]{comparisons()}} and the other functions that
 use the fit stop with an error that says for how many profiles and at which
-time this happens; for \code{"blrm"} fits it also says in how many posterior
+time this happens; for \code{"borm"} fits it also says in how many posterior
 draws, and \code{\link[=inferences]{inferences()}} says in how many simulation draws or bootstrap
 samples. They never set the negative probability to zero. Check the
 covariate values of those profiles, or simplify the terms with a separate
@@ -329,14 +333,14 @@ estimator that adds up the contributions of each participant, as identified by
 small-sample corrections. Use \code{vcov(fit)} (the default \code{type = "robust"})
 for this cluster-robust covariance, or \code{vcov(fit, type = "model")} for the
 model-based covariance. The cluster-robust covariance is used by
-\code{inferences(method = "mvn")}. For the \code{"blrm"} engine, uncertainty comes
+\code{inferences(method = "mvn")}. For the \code{"borm"} engine, uncertainty comes
 from the posterior draws.
 
 \code{mostm()} stops when this covariance cannot be computed, for example when
 the fitting algorithm has not converged or some coefficients grow without
-bound because a transition never occurs in the data. The \code{"orm"} engine
-also needs the logit link (\code{family = "logistic"}, the default), which the
-state occupancy functions require as well.
+bound because a transition never occurs in the data. The \code{"orm"} and
+\code{"borm"} engines also need the logit link (\code{family = "logistic"}, the
+default), which the state occupancy functions require as well.
 }
 
 \subsection{Random effects}{
@@ -345,11 +349,11 @@ A random effect is a shift on the log-odds scale that belongs to one participant
 and applies at all of that participant's visits. It describes participants who do
 better or worse throughout than their previous state and covariates predict.
 
-Only \code{engine = "blrm"} supports random effects. For a random intercept for
+Only \code{engine = "borm"} supports random effects. For a random intercept for
 each participant, add \code{cluster(id)} to the formula, where \code{id} is the column that
 identifies participants, and attach rms and rmsb with \code{library()} so that
 \code{cluster()} can be found. Write the term without a package prefix:
-\code{\link[rmsb:blrm]{rmsb::blrm()}} would fit \code{rms::cluster(id)} as an ordinary predictor, a
+\code{rmsb::borm()} would fit \code{rms::cluster(id)} as an ordinary predictor, a
 straight-line effect of the ID number, so \code{mostm()} stops with an error. To
 include each participant's estimated random effect in predictions, use
 \code{include_re = TRUE} in \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}}; see
@@ -379,7 +383,7 @@ the refits.
 
 The state occupancy, inference, and diagnostic functions accept only fits
 made by \code{mostm()}; a model fitted directly with \code{\link[rms:orm]{rms::orm()}},
-\code{\link[VGAM:vglm]{VGAM::vglm()}}, or \code{\link[rmsb:blrm]{rmsb::blrm()}} lacks the stored data they need.
+\code{\link[VGAM:vglm]{VGAM::vglm()}}, or \code{rmsb::borm()} lacks the stored data they need.
 }
 }
 \examples{
@@ -422,24 +426,25 @@ sops_by_arm <- avg_sops(
 sops_by_arm[sops_by_arm$time == 10, ]
 
 \donttest{
-if (requireNamespace("rmsb", quietly = TRUE)) {
+if (requireNamespace("rmsb", quietly = TRUE) &&
+  exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)) {
   # A Bayesian model in which the effect of time differs between the state
   # thresholds (partial proportional odds), the kind of model that the
   # VIOLET preset simulates. Its states are 1 (home), 2 (hospital), 3
-  # (ventilator or ARDS) and 4 (dead). `ppo = ~time` lets the time effect
-  # differ between thresholds, and `cppo` sets how: here it grows linearly
+  # (ventilator or ARDS) and 4 (dead). `yde = ~time` lets the time effect
+  # differ between thresholds, and `ytrans` sets how: here it grows linearly
   # with the state number of the threshold. Stan's sampling takes about a
   # minute.
   violet <- sim_markov("violet", n = 60, times = 1:10, seed = 1)
   violet_data <- prepare_markov_data(violet, absorb = 4)
-  fit_blrm <- mostm(
+  fit_borm <- mostm(
     ordered(y) ~ yprev + time + tx,
     data = violet_data,
     id_var = "id",
     absorb = "4",
-    engine = "blrm",
-    ppo = ~time,
-    cppo = function(y) as.numeric(y),
+    engine = "borm",
+    yde = ~time,
+    ytrans = function(y) as.numeric(y),
     iter = 1000,
     chains = 2,
     loo = FALSE,

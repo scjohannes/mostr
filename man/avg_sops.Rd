@@ -21,11 +21,11 @@ avg_sops(
 }
 \arguments{
 \item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
-\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
-\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
-supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
-family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
-are the defaults).}
+\code{engine = "orm"}, \code{"vglm"}, or \code{"borm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::borm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} and \code{"borm"} require
+the logistic family and \code{"vglm"} requires cumulative-logit with
+\code{reverse = TRUE} (all are the defaults).}
 
 \item{newdata}{Optional data frame of standardization profiles. When
 supplied, every row supplies a separate starting state and set of
@@ -78,7 +78,7 @@ in increasing order, for example \code{times = 1:30} for daily visits up to day
 time; see the section "Choosing visits". Numeric time variables use
 numeric values; factor-valued visit indices use fitted visit levels.}
 
-\item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
+\item{include_re}{Logical. For \code{rmsb::borm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
@@ -87,17 +87,17 @@ estimated random effect of its value of that variable, so with
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{seed}{Optional random seed for reproducible random draw sampling.}
 
-\item{posterior_summary}{Summary used for \code{blrm} posterior SOP draws:
+\item{posterior_summary}{Summary used for \code{borm} posterior SOP draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{blrm} posterior intervals.}
+\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
 
-\item{return_draws}{Logical. For \code{blrm}, store posterior SOP draws for
+\item{return_draws}{Logical. For \code{borm}, store posterior SOP draws for
 extraction with \code{get_draws()}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
@@ -111,7 +111,7 @@ a data frame of class \code{markov_avg_sops} with columns:
 \item{state}{State level}
 \item{(variables)}{Values requested in \code{variables}, when supplied}
 \item{estimate}{Average probability across individuals}
-\item{conf.low, conf.high, std.error}{For \code{blrm} fits, posterior
+\item{conf.low, conf.high, std.error}{For \code{borm} fits, posterior
 uncertainty summaries computed directly from marginalized SOP draws}
 }
 \description{
@@ -152,7 +152,7 @@ The average gives every profile the same weight. Case weights given to
 average, so the result is not the same as repeating each participant according
 to their weight.
 
-For \code{rmsb::blrm()} models, participant-level posterior arrays are chunked and
+For \code{rmsb::borm()} models, participant-level posterior arrays are chunked and
 marginalized by draw before summarizing to reduce memory use.
 State-wise medians and interval bounds are not constrained to sum to one
 across states; use \code{posterior_summary = "mean"} when the displayed estimates

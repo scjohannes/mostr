@@ -12,6 +12,27 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-12-17: Support `rms 8.3` `yde`/`ytrans` in `orm`, replace `blrm` with `rmsb::borm`, and lock explicit refusals
+
+**Decided.** Adopted `rms (>= 8.3-0)` and `rmsb (>= 2.0-0)` features in `mostr` (requiring `R (>= 4.4.0)` to match `rms 8.3`):
+
+1. **Replaced `engine = "blrm"` with `engine = "borm"`.** `R/engine-borm.R` replaces `R/engine-blrm.R`, returning `c("mostm_borm", "mostm")` and using `mostr.borm_chunk_size` / `mostr.borm_avg_chunk_size`. Passing `engine = "blrm"` or a raw `blrm` fit aborts with a migration error pointing to `engine = "borm"`. Posterior `gamma` draw extraction supports `rstan` and `cmdstan`, with an internal forward-compatibility branch for `stanli` (`stanli::as_draws_array()`).
+2. **Unified `yde`/`ytrans` partial proportional-odds support for `orm` and `borm`.** Both engines support 1-column `ytrans`, multi-column matrix `ytrans`, and saturated `ytrans = "all"`. No C++ kernel changes were needed: `orm` maps `yde`/`ytrans` onto Track 1's $M \times (1 + p + q)$ effective $\Gamma = [\alpha, \mathbf{1}_M \beta^\top, H\,\mathrm{Tau}^\top]$ (with `.yde::` prefixes preventing column collisions with `X`) and extends `robcov_orm()` (`compute_scores_orm()`, `orm_penalty_gradient()`) and Track 2 MVN draws; `borm` uses `cpp_blrm_probabilities()` for PO and 1-column `ytrans` and `cpp_logits_to_probs_draws()` for multi-column / `"all"` `ytrans`.
+3. **Cumulative-logit link only (`family = "logistic"`).** Non-logistic links (`probit`, `loglog`, `cloglog`, `cauchit`) remain explicitly refused for both `orm` and `borm`.
+4. **Analytical `method = "delta"` stays PO-only.** `delta_validate_full_po_model()` refuses `orm` `yde` fits consistently with `vglm` PPO fits; partial proportional-odds fits use `method = "mvn"` (default), `"bootstrap"`, or `"fwb"`.
+5. **Explicit refusals for unsupported upstream features.** `mostm()` and engine validators explicitly refuse:
+   - `Ocens()` censored responses on all engines (discrete-time Markov recursion requires an observed discrete state to roll forward as `yprev`);
+   - `orm` random effects (`cluster()` and `mix_re()`) (AGQ fits predict conditional median-participant probabilities at $u = 0$ rather than marginal SOPs, and `robcov_orm()` does not apply);
+   - `borm` dual-sigma `mix_re()` (`ormcon.stan` stores unscaled `gamma_raw` under `use_mre == 1` and would require tracking visit-varying random-effect scales across `times`); and
+   - `borm(..., method = "optimizing")` (returns a mode list with no `draws` matrix).
+
+**Why.** `rmsb::borm()` strictly supersedes `rmsb::blrm()` for every capability `mostr` supports (PO, 1-column PPO, multi-column and saturated `ytrans = "all"` PPO, and `cluster()` random intercepts) while matching `rms::orm()`'s exact `yde`/`ytrans` user syntax. Because `mostr` is still pre-1.0, replacing `blrm` now avoids carrying duplicate Bayesian code, incompatible `ppo`/`cppo` vs `yde`/`ytrans` syntaxes, and deprecation debt into v1.0. Explicit fast-fail refusals prevent silently wrong SOPs (such as unscaled `gamma_raw` under `mix_re()`, or undefined transitions under `Ocens()`).
+
+**Rejected:**
+- Supporting both `engine = "borm"` and `engine = "blrm"` side by side: doubles Bayesian docs, validation guards, and Stan test burden for a pre-1.0 package with two conflicting PPO APIs.
+- Supporting non-logistic links in `orm`/`borm`: would duplicate C++ probability/derivative kernels and break unified log-odds interpretation across engines.
+- Enabling `borm(..., mix_re())` or PPO analytical `delta` in this change: deferred so `yde`/`ytrans` and `borm` ship cleanly with tight scope and dedicated verification if added later.
+
 ## 2026-12-16: Two-track C++ SOP recursion engines and opt-in pure-R universal fallback
 
 **Decided.** Replaced the legacy mixed compiled/R fallback SOP execution architecture with two dedicated C++ tracks and an explicit opt-in pure-R universal fallback:

@@ -214,14 +214,14 @@ test_that("posterior comparisons summarize paired draws for each profile", {
     c(-0.4, -2, 1.5, 0.2)
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time")
-  model <- fake_blrm(coefficients)
+  model <- fake_borm(coefficients)
   profiles <- data.frame(
     id = c("a", "b"),
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:3),
     time = 1
   )
-  local_mocked_bindings(blrm_design_matrix = fake_blrm_design(c("tx", "time")))
+  local_mocked_bindings(borm_design_matrix = fake_borm_design(c("tx", "time")))
   posterior_sops <- function(value) {
     newdata <- profiles
     newdata$tx <- value

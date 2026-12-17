@@ -13,7 +13,7 @@
 #' `newdata` for explicit prediction profiles. The column names and states
 #' default to those of the fit, and the absorbing states are those given to
 #' [mostm()]. Model-based correlations are computed from exact first- or
-#' second-order Markov recursions. For `blrm` fits, posterior draws are kept
+#' second-order Markov recursions. For `borm` fits, posterior draws are kept
 #' separate through the moment calculation and summarized only after
 #' correlations are computed for each draw.
 #'
@@ -68,8 +68,8 @@
 #' @param facet_var Optional grouping variable. Correlations are computed
 #'   separately within each observed stratum; rows with a missing value form
 #'   their own stratum.
-#' @param seed Optional random seed for `blrm` posterior draw selection.
-#' @param n_draws Integer number of posterior draws to sample for `blrm`, or
+#' @param seed Optional random seed for `borm` posterior draw selection.
+#' @param n_draws Integer number of posterior draws to sample for `borm`, or
 #'   `NULL` to use all stored draws. Defaults to 100.
 #' @param triangle `"upper"` to show one triangle or `"full"` to show both
 #'   off-diagonal triangles.

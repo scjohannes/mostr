@@ -285,18 +285,18 @@ test_that("a profile whose `yprev` holds integers gives the SOPs of the fitted f
   }
 })
 
-# A fake blrm fit (no Stan) whose design reads `tx`, `time` and `yprev` as
+# A fake borm fit (no Stan) whose design reads `tx`, `time` and `yprev` as
 # numbers, with two hand-built profiles whose factor `yprev` has the fitted
 # states as levels. `sformula` is the formula rmsb stores, from which mostr
 # reads the columns the model uses.
-known_bug_blrm <- function() {
+known_bug_borm <- function() {
   coefficients <- rbind(
     c(0.5, -0.5, 0, 1.2, 0.1),
     c(2, 1, 0, -1.1, 0.2),
     c(-0.4, -2, 0, 0.2, 0.3)
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time", "yprev")
-  model <- fake_blrm(coefficients)
+  model <- fake_borm(coefficients)
   model$fit$sformula <- y ~ tx + time + yprev
   profiles <- data.frame(
     id = c("a", "b"),
@@ -311,13 +311,13 @@ known_bug_blrm <- function() {
   )
 }
 
-test_that("blrm SOPs of a profile whose factor `yprev` has only its own levels are those of the fitted states", {
-  # As for orm and vglm, the later previous state 3 becomes NA, and blrm
-  # stops with "BLRM prediction produced invalid probability mass".
+test_that("borm SOPs of a profile whose factor `yprev` has only its own levels are those of the fitted states", {
+  # As for orm and vglm, the later previous state 3 becomes NA, and borm
+  # stops with "BORM prediction produced invalid probability mass".
   local_mocked_bindings(
-    blrm_design_matrix = fake_blrm_design(c("tx", "time", "yprev"))
+    borm_design_matrix = fake_borm_design(c("tx", "time", "yprev"))
   )
-  fake <- known_bug_blrm()
+  fake <- known_bug_borm()
   own_levels <- fake$profiles
   own_levels$yprev <- factor(c(1, 2))
 
@@ -335,14 +335,14 @@ test_that("blrm SOPs of a profile whose factor `yprev` has only its own levels a
   }
 })
 
-test_that("blrm refuses a profile `yprev` that is not a fitted state, and a missing covariate, naming the column", {
+test_that("borm refuses a profile `yprev` that is not a fitted state, and a missing covariate, naming the column", {
   # A `yprev` of 9 is predicted as if it were a state, and a missing `tx`
-  # stops with "BLRM prediction produced invalid probability mass", which
+  # stops with "BORM prediction produced invalid probability mass", which
   # names no column.
   local_mocked_bindings(
-    blrm_design_matrix = fake_blrm_design(c("tx", "time", "yprev"))
+    borm_design_matrix = fake_borm_design(c("tx", "time", "yprev"))
   )
-  fake <- known_bug_blrm()
+  fake <- known_bug_borm()
   not_a_state <- fake$profiles
   not_a_state$yprev <- c("1", "9")
   missing_tx <- fake$profiles

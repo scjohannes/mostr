@@ -14,15 +14,15 @@
   crossed_threshold_tolerance = 1e-10,
   prior_weight_column = ".mostr_prior_weight",
   internal_column_prefix = ".markov_",
-  engines = c("orm", "vglm", "blrm"),
+  engines = c("orm", "vglm", "borm"),
   matrix_symmetry_tol = 1e-8,
   cor_pd_rel_tol = 1e-10,
   vglm_jacobian_asym_tol = 1e-5,
   replay_abs_tol = 1e-12,
   replay_rel_tol = 1e-10,
   sim_prob_rounding_tol = 1e-12,
-  blrm_chunk_size_fallback = 10L,
-  blrm_avg_chunk_size_fallback = 50L
+  borm_chunk_size_fallback = 10L,
+  borm_avg_chunk_size_fallback = 50L
 )
 
 validate_mostr_key <- function(name, valid_names, kind, call) {
@@ -164,11 +164,11 @@ validate_option_logical_flag <- function(value, option_name) {
     default = 5e7,
     validate = validate_option_positive_number
   ),
-  blrm_chunk_size = list(
+  borm_chunk_size = list(
     default = NULL,
     validate = validate_option_positive_integer_or_null
   ),
-  blrm_avg_chunk_size = list(
+  borm_avg_chunk_size = list(
     default = NULL,
     validate = validate_option_positive_integer_or_null
   ),

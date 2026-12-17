@@ -26,11 +26,11 @@ state_time(
 }
 \arguments{
 \item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
-\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
-\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
-supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
-family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
-are the defaults).}
+\code{engine = "orm"}, \code{"vglm"}, or \code{"borm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::borm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} and \code{"borm"} require
+the logistic family and \code{"vglm"} requires cumulative-logit with
+\code{reverse = TRUE} (all are the defaults).}
 
 \item{newdata}{Optional data frame of prediction profiles. Each row is one
 profile with its own starting state and covariates. If \code{NULL}, uses the
@@ -88,7 +88,7 @@ example, \code{target_times = 7:28} to total only days 7 to 28.}
 
 \item{time_unit}{Optional label stored in output.}
 
-\item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
+\item{include_re}{Logical. For \code{rmsb::borm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
@@ -97,17 +97,17 @@ estimated random effect of its value of that variable, so with
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{seed}{Optional random seed for reproducible random draw sampling.}
 
-\item{posterior_summary}{Summary of total-time posterior draws for \code{blrm}:
+\item{posterior_summary}{Summary of total-time posterior draws for \code{borm}:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{blrm} posterior intervals.}
+\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
 
-\item{return_draws}{Logical. For \code{blrm}, store the posterior draws of each
+\item{return_draws}{Logical. For \code{borm}, store the posterior draws of each
 total for extraction with \code{\link[=get_draws]{get_draws()}}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
@@ -124,7 +124,7 @@ set, value of \code{variables}, and profile:
 \item{(profile columns)}{The profile's covariates and starting state. The
 \code{variables} columns hold the value used for the row.}
 \item{estimate}{The profile's expected total time in the state set.}
-\item{conf.low, conf.high, std.error}{For \code{blrm} fits, posterior
+\item{conf.low, conf.high, std.error}{For \code{borm} fits, posterior
 summaries of the total.}
 If supplied, \code{time_unit} is included as a label.
 }
@@ -161,7 +161,7 @@ The ordinary resampling bootstrap (\code{method = "bootstrap"}) is not
 available, because a resampled data set can lack outcome states that the
 fixed profiles need.
 
-For \code{rmsb::blrm()} models, each posterior draw gives every profile's
+For \code{rmsb::borm()} models, each posterior draw gives every profile's
 totals, and the estimate and interval summarize those draws.
 
 Interval calculations keep every draw of every row, so \code{\link[=inferences]{inferences()}}

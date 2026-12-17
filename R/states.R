@@ -78,7 +78,7 @@ coerce_previous_state_values <- function(values, prototype, p_var) {
 # fitted order; one it reads as a number gets numbers.
 # Values that are not fitted states are refused, naming the column, because
 # vglm would otherwise stop in stats::model.frame() ("factor yprev has new
-# levels 9") and blrm would predict from a state the model never saw.
+# levels 9") and borm would predict from a state the model never saw.
 # Missing values are left for stop_missing_predictors().
 fitted_state_values <- function(model, values, column, states) {
   labels <- as_state_labels(values)

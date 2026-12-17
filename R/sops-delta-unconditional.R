@@ -3,16 +3,24 @@
 delta_validate_full_po_model <- function(model) {
   fit <- sop_delta_backend_model(model)
 
-  if (inherits(fit, "blrm")) {
+  if (inherits(fit, "borm")) {
     mostr_abort(
       "Analytical unconditional inference supports only frequentist full ",
-      "proportional-odds orm and vglm models; blrm models are not supported."
+      "proportional-odds orm and vglm models; Bayesian models are not supported."
     )
   }
   if (!inherits(fit, c("orm", "vglm"))) {
     mostr_abort(
       "Analytical unconditional inference supports only full proportional-odds ",
       "orm and vglm models."
+    )
+  }
+
+  if (inherits(fit, "orm") && orm_has_yde(fit)) {
+    mostr_abort(
+      "Analytical delta inference currently requires a full proportional-odds ",
+      "model; `orm` fits with Y-dependent effects (`yde`) are not supported. ",
+      "Use `method = \"mvn\"` or `method = \"bootstrap\"` instead."
     )
   }
 
@@ -418,15 +426,34 @@ delta_orm_backend_aliases <- function(model, coefficient_names) {
     design$mmcolnames,
     colnames(model$x)
   )
-  aliases <- c(
-    list(coefficient_names),
-    lapply(slope_aliases, function(value) {
-      if (is.null(value) || length(value) != slope_count) {
-        return(NULL)
-      }
-      c(threshold_names, as.character(value))
-    })
-  )
+  if (orm_has_yde(model)) {
+    p_x <- ncol(model$x) %||% length(design$colnames)
+    tau_start <- threshold_count + p_x + 1L
+    tau_names <- if (tau_start <= length(coefficient_names)) {
+      coefficient_names[tau_start:length(coefficient_names)]
+    } else {
+      character(0)
+    }
+    aliases <- c(
+      list(coefficient_names),
+      lapply(slope_aliases, function(value) {
+        if (is.null(value) || length(value) != p_x) {
+          return(NULL)
+        }
+        c(threshold_names, as.character(value), tau_names)
+      })
+    )
+  } else {
+    aliases <- c(
+      list(coefficient_names),
+      lapply(slope_aliases, function(value) {
+        if (is.null(value) || length(value) != slope_count) {
+          return(NULL)
+        }
+        c(threshold_names, as.character(value))
+      })
+    )
+  }
   Filter(
     function(value) {
       length(value) == length(coefficient_names) &&

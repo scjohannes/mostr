@@ -13,9 +13,17 @@
 #' chooses the package that fits it:
 #'
 #' * `"orm"` (the default) fits by maximum likelihood with [rms::orm()].
-#' * `"vglm"` fits by maximum likelihood with [VGAM::vglm()]. Use it for a
-#'   partial proportional odds model, in which some predictors have a separate
-#'   effect at each threshold between states: supply
+#'   For a partial proportional odds model, name the predictors whose effect
+#'   differs between thresholds in a one-sided `yde` formula, such as
+#'   `yde = ~time`, and give `ytrans` — either a self-contained function of the
+#'   state labels returning one column or a matrix of basis columns across
+#'   thresholds (for example `ytrans = function(y) as.numeric(y)`), or
+#'   `ytrans = "all"` for a separate effect at every cut-point after the first.
+#'   `yde` and `ytrans` must be given together.
+#' * `"vglm"` fits by maximum likelihood with [VGAM::vglm()]. It also supports
+#'   partial proportional odds models with custom constraint matrices, in which
+#'   some predictors have a separate effect at each threshold between states:
+#'   supply
 #'   `family = VGAM::cumulative(reverse = TRUE, parallel = FALSE)` together with
 #'   `constraints`, or name the terms with a separate effect at each threshold
 #'   in a `parallel` formula, for example
@@ -29,20 +37,15 @@
 #'   names it.
 #'   Without `family`, this engine fits the same proportional
 #'   odds model as `"orm"`, so changing `engine` is enough to compare the two.
-#' * `"blrm"` fits a Bayesian model with [rmsb::blrm()], which samples from the
-#'   posterior distribution with Stan. This engine needs the rmsb package.
-#'   For a partial proportional odds model, name the predictors whose effect
-#'   differs between thresholds in a `ppo` formula, such as `ppo = ~time`,
-#'   and give `cppo`, a function that sets how that effect changes from one
-#'   threshold to the next: the effect at the threshold above state \eqn{j}
-#'   is the `ppo` coefficient times `cppo`'s value for state \eqn{j + 1}.
-#'   `ppo` needs `cppo`: without it, [rmsb::blrm()] fits a separate effect
-#'   at every threshold, which [sops()] and the other functions that use the
-#'   fit can't use, so `mostm()` stops. [rmsb::blrm()] calls `cppo` once,
-#'   with the labels of all states, and it must return one number for each
-#'   state. For a factor response, such as `ordered(y)`, the labels are
-#'   character strings, so convert them: `cppo = function(y) as.numeric(y)`
-#'   makes the effect grow linearly with the state number.
+#' * `"borm"` fits a Bayesian model with `rmsb::borm()` (requiring `rmsb`
+#'   version 2.0-0 or newer), which samples from the posterior distribution
+#'   with Stan. Only the cumulative-logit link (`family = "logistic"`, the
+#'   default) is supported. For a partial proportional odds model, supply
+#'   `yde` and `ytrans` together, using the same syntax as `"orm"`: a
+#'   self-contained function returning a single column or multiple basis
+#'   columns across thresholds, or `ytrans = "all"` for a separate effect at
+#'   every cut-point after the first. `method = "optimizing"` is not supported,
+#'   because state occupancy probabilities require posterior draws.
 #'
 #' In a partial proportional odds model the thresholds (cut-points) between
 #' states move with the predictors that have a separate effect at each
@@ -51,7 +54,7 @@
 #' for a state, and state occupancy probabilities aren't defined. [sops()],
 #' [avg_sops()], [state_time()], [comparisons()] and the other functions that
 #' use the fit stop with an error that says for how many profiles and at which
-#' time this happens; for `"blrm"` fits it also says in how many posterior
+#' time this happens; for `"borm"` fits it also says in how many posterior
 #' draws, and [inferences()] says in how many simulation draws or bootstrap
 #' samples. They never set the negative probability to zero. Check the
 #' covariate values of those profiles, or simplify the terms with a separate
@@ -59,33 +62,34 @@
 #' comes from rounding, not from crossed thresholds, and is set to zero.
 #'
 #' @param formula A model formula with the current state as the response, for
-#'   example `ordered(y) ~ yprev + rms::rcs(time, 4) + tx`. Offsets are not
-#'   supported. For the `"orm"` and `"blrm"` engines, categorical predictors,
-#'   including time, must be factor or character columns of `data` rather
-#'   than converted with `factor()` inside the formula; for factor time, also
-#'   set `first_followup_time`. Random-effect terms are available only for the
-#'   `"blrm"` engine; see "Random effects" below. Stratification terms,
-#'   `strat(g)` or `rms::strat(g)`, are errors for every engine: they give
-#'   each stratum its own baseline hazard in a Cox model fitted with
-#'   [rms::cph()] and have no meaning for an ordinal model. Enter `g` as an
-#'   ordinary covariate instead; to let its effect differ between the
-#'   thresholds between states, use partial proportional odds with
-#'   `engine = "vglm"` or `"blrm"`.
+#'   example `ordered(y) ~ yprev + rms::rcs(time, 4) + tx`. Offsets and
+#'   censored responses (`Ocens()`) are not supported. For the `"orm"` and
+#'   `"borm"` engines, categorical predictors, including time, must be factor
+#'   or character columns of `data` rather than converted with `factor()`
+#'   inside the formula; for factor time, also set `first_followup_time`.
+#'   Random-effect terms are available only for the `"borm"` engine via bare
+#'   `cluster()`; see "Random effects" below. Stratification terms, `strat(g)`
+#'   or `rms::strat(g)`, are errors for every engine: they give each stratum
+#'   its own baseline hazard in a Cox model fitted with [rms::cph()] and have
+#'   no meaning for an ordinal model. Enter `g` as an ordinary covariate
+#'   instead; to let its effect differ between the thresholds between states,
+#'   use partial proportional odds (`yde`/`ytrans` with `"orm"` or `"borm"`,
+#'   or `parallel` with `"vglm"`).
 #'
 #'   Time terms are written inline, for example `rms::rcs(time, 4)`,
 #'   `log(time)` or `rms::pol(time, 2)`; the prediction functions evaluate
-#'   them at each requested time. For the `"orm"` and `"blrm"` engines, use
+#'   them at each requested time. For the `"orm"` and `"borm"` engines, use
 #'   `rms::rcs()` and `rms::pol()` rather than `splines::ns()`,
 #'   `splines::bs()` or `stats::poly()`, for time and for any other variable:
 #'   rms evaluates the latter again on the prediction rows, which gives a
-#'   different basis, so `mostm()` refuses them. For `"blrm"`, both rules
-#'   apply to the `ppo` formula as well.
+#'   different basis, so `mostm()` refuses them. For `"orm"` and `"borm"`,
+#'   both rules apply to the `yde` formula as well.
 #' @param data A data frame with one row per participant and visit.
 #' @param ... Arguments for the engine, given by name. Each must be an
 #'   argument of the chosen engine; an argument that belongs to a different
 #'   engine is an error that names the engine it belongs to.
 #'   * `"orm"`: arguments of [rms::orm()] and [rms::orm.fit()], such as
-#'     `penalty`, `maxit`, or `na.action`.
+#'     `yde`, `ytrans`, `penalty`, `maxit`, or `na.action`.
 #'   * `"vglm"`: arguments of [VGAM::vglm()], such as `family`, `constraints`,
 #'     `coefstart`, or `control`, and of [VGAM::vglm.control()], such as
 #'     `maxit` or `trace`. `family` defaults to
@@ -94,25 +98,25 @@
 #'     to give a predictor a different value at each threshold between states,
 #'     but the state occupancy probabilities use one value of each predictor
 #'     at every threshold.
-#'   * `"blrm"`: arguments of [rmsb::blrm()], such as `ppo` and `cppo` (which
+#'   * `"borm"`: arguments of `rmsb::borm()`, such as `yde` and `ytrans` (which
 #'     must be given together; see the description above), `iter`,
-#'     `warmup`, `chains`, the prior settings `conc` and `psigma`, or
-#'     `backend`, which chooses between rstan and cmdstan. Settings of the
-#'     Stan sampler that [rmsb::blrm()] has no argument for go in
-#'     `sampling.args`: for example, `sampling.args = list(seed = 123)` makes
-#'     the posterior draws reproducible, and `cores = 4` in the same list runs
-#'     four chains in parallel. Without `cores` or `options(mc.cores = ...)`,
-#'     the chains run one after another. Other arguments are passed on by
-#'     [rmsb::blrm()] to the Stan optimizer only, which finds the posterior
-#'     mode before sampling, so a `seed` given directly to `mostm()` does not
-#'     make the draws reproducible.
+#'     `warmup`, `chains`, the prior settings `conc`, `psigma`, and `tausd`, or
+#'     `backend` (for example `"rstan"` or `"cmdstan"`). Settings of the Stan sampler
+#'     that `rmsb::borm()` has no argument for go in `sampling.args`: for
+#'     example, `sampling.args = list(seed = 123)` makes the posterior draws
+#'     reproducible, and `cores = 4` in the same list runs four chains in
+#'     parallel. Without `cores` or `options(mc.cores = ...)`, the chains run
+#'     one after another. Other arguments are passed on by `rmsb::borm()` to
+#'     the Stan optimizer only, which finds the posterior mode before sampling,
+#'     so a `seed` given directly to `mostm()` does not make the draws
+#'     reproducible.
 #'
 #'   The design matrix and response are always kept on the fit, because the
 #'   state occupancy and inference functions need them, so the engine
 #'   arguments that control this (`x` and `y` for rms and rmsb, `x.arg` and
 #'   `y.arg` for VGAM) are not accepted.
 #' @param engine The package that fits the model: `"orm"`, `"vglm"`, or
-#'   `"blrm"`. See the description above.
+#'   `"borm"`. See the description above.
 #' @param id_var Name of the column in `data` that identifies participants, for
 #'   example `"id"`. It is required, because the rows of one participant belong
 #'   together: `mostm()` uses it to store each participant's starting row for
@@ -153,7 +157,7 @@
 #' @param weights Optional non-negative row weights: a column of `data` or a
 #'   vector with one value per row of `data`. `engine = "vglm"` needs
 #'   positive weights on the rows it fits. Not available for
-#'   `engine = "blrm"`. The weights are used only to fit the model:
+#'   `engine = "borm"`. The weights are used only to fit the model:
 #'   [avg_sops()], [avg_state_time()], and [avg_comparisons()] give every
 #'   profile the same weight, and [inferences()] offers only conditional
 #'   variance for a weighted fit.
@@ -263,14 +267,14 @@
 #' small-sample corrections. Use `vcov(fit)` (the default `type = "robust"`)
 #' for this cluster-robust covariance, or `vcov(fit, type = "model")` for the
 #' model-based covariance. The cluster-robust covariance is used by
-#' `inferences(method = "mvn")`. For the `"blrm"` engine, uncertainty comes
+#' `inferences(method = "mvn")`. For the `"borm"` engine, uncertainty comes
 #' from the posterior draws.
 #'
 #' `mostm()` stops when this covariance cannot be computed, for example when
 #' the fitting algorithm has not converged or some coefficients grow without
-#' bound because a transition never occurs in the data. The `"orm"` engine
-#' also needs the logit link (`family = "logistic"`, the default), which the
-#' state occupancy functions require as well.
+#' bound because a transition never occurs in the data. The `"orm"` and
+#' `"borm"` engines also need the logit link (`family = "logistic"`, the
+#' default), which the state occupancy functions require as well.
 #'
 #' ## Random effects
 #'
@@ -278,11 +282,11 @@
 #' and applies at all of that participant's visits. It describes participants who do
 #' better or worse throughout than their previous state and covariates predict.
 #'
-#' Only `engine = "blrm"` supports random effects. For a random intercept for
+#' Only `engine = "borm"` supports random effects. For a random intercept for
 #' each participant, add `cluster(id)` to the formula, where `id` is the column that
 #' identifies participants, and attach rms and rmsb with `library()` so that
 #' `cluster()` can be found. Write the term without a package prefix:
-#' [rmsb::blrm()] would fit `rms::cluster(id)` as an ordinary predictor, a
+#' `rmsb::borm()` would fit `rms::cluster(id)` as an ordinary predictor, a
 #' straight-line effect of the ID number, so `mostm()` stops with an error. To
 #' include each participant's estimated random effect in predictions, use
 #' `include_re = TRUE` in [sops()] or [avg_sops()]; see
@@ -311,18 +315,18 @@
 #'
 #' The state occupancy, inference, and diagnostic functions accept only fits
 #' made by `mostm()`; a model fitted directly with [rms::orm()],
-#' [VGAM::vglm()], or [rmsb::blrm()] lacks the stored data they need.
+#' [VGAM::vglm()], or `rmsb::borm()` lacks the stored data they need.
 #'
 #' @return An object of class `c("mostm_<engine>", "mostm")` (for example
 #'   `c("mostm_orm", "mostm")`), with components:
-#'   * `fit`: the underlying fitted engine object (`orm`, `vglm`, or `blrm`).
-#'   * `engine`: the engine name (`"orm"`, `"vglm"`, or `"blrm"`).
+#'   * `fit`: the underlying fitted engine object (`orm`, `vglm`, or `borm`).
+#'   * `engine`: the engine name (`"orm"`, `"vglm"`, or `"borm"`).
 #'   * `settings`: a `markov_settings` object holding column names, Markov
 #'     order, state labels, absorbing states, and gap column.
 #'   * `call`: the matched `mostm()` call.
 #'   * `vcov`: a list with `robust` (the participant-clustered sandwich covariance
 #'     matrix), `model` (the model-based covariance matrix), and `info`
-#'     (sandwich metadata); all three are `NULL` for `"blrm"` fits. For a
+#'     (sandwich metadata); all three are `NULL` for `"borm"` fits. For a
 #'     penalized `"orm"` fit, `robust` is the sampling variance of the
 #'     penalized estimates around the values they estimate and does not include
 #'     shrinkage bias.
@@ -372,24 +376,25 @@
 #' sops_by_arm[sops_by_arm$time == 10, ]
 #'
 #' \donttest{
-#' if (requireNamespace("rmsb", quietly = TRUE)) {
+#' if (requireNamespace("rmsb", quietly = TRUE) &&
+#'   exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)) {
 #'   # A Bayesian model in which the effect of time differs between the state
 #'   # thresholds (partial proportional odds), the kind of model that the
 #'   # VIOLET preset simulates. Its states are 1 (home), 2 (hospital), 3
-#'   # (ventilator or ARDS) and 4 (dead). `ppo = ~time` lets the time effect
-#'   # differ between thresholds, and `cppo` sets how: here it grows linearly
+#'   # (ventilator or ARDS) and 4 (dead). `yde = ~time` lets the time effect
+#'   # differ between thresholds, and `ytrans` sets how: here it grows linearly
 #'   # with the state number of the threshold. Stan's sampling takes about a
 #'   # minute.
 #'   violet <- sim_markov("violet", n = 60, times = 1:10, seed = 1)
 #'   violet_data <- prepare_markov_data(violet, absorb = 4)
-#'   fit_blrm <- mostm(
+#'   fit_borm <- mostm(
 #'     ordered(y) ~ yprev + time + tx,
 #'     data = violet_data,
 #'     id_var = "id",
 #'     absorb = "4",
-#'     engine = "blrm",
-#'     ppo = ~time,
-#'     cppo = function(y) as.numeric(y),
+#'     engine = "borm",
+#'     yde = ~time,
+#'     ytrans = function(y) as.numeric(y),
 #'     iter = 1000,
 #'     chains = 2,
 #'     loo = FALSE,
@@ -407,7 +412,7 @@ mostm <- function(
   formula,
   data,
   ...,
-  engine = c("orm", "vglm", "blrm"),
+  engine = c("orm", "vglm", "borm"),
   id_var,
   time_var = "time",
   p_var = "yprev",
@@ -427,80 +432,96 @@ mostm <- function(
     names(formals(sys.function())),
     ...
   )
+  if (identical(engine, "blrm")) {
+    mostr_abort(
+      "`engine = \"blrm\"` has been replaced by `engine = \"borm\"` ",
+      "(which uses `rmsb::borm()` and supports `yde` and `ytrans`). ",
+      "Use `mostm(..., engine = \"borm\")` instead."
+    )
+  }
   engine <- match.arg(engine)
   model_call[[1L]] <- quote(mostm)
   model_call$engine <- engine
   dots <- match.call(expand.dots = FALSE)$...
+
+  if (engine == "borm") {
+    if (!requireNamespace("rmsb", quietly = TRUE)) {
+      mostr_abort(
+        "Package 'rmsb' (>= 2.0-0) is required for `engine = \"borm\"`."
+      )
+    }
+    if (!exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)) {
+      mostr_abort(
+        "`engine = \"borm\"` requires `rmsb` version 2.0-0 or newer ",
+        "(which provides `rmsb::borm()`). Upgrade the 'rmsb' package."
+      )
+    }
+  }
   mostm_check_engine_args(engine, dots, refit_args)
 
-  if (engine == "blrm") {
+  if (engine == "borm") {
     if (!missing(type) || !is.null(cadjust)) {
       mostr_abort(
         "`type` and `cadjust` set the participant-clustered standard errors of the ",
-        "\"orm\" and \"vglm\" engines. `engine = \"blrm\"` takes its ",
+        "\"orm\" and \"vglm\" engines. `engine = \"borm\"` takes its ",
         "uncertainty from the posterior draws."
       )
     }
     if (!is.null(model_call$weights)) {
       mostr_abort(
-        "`weights` is not available for `engine = \"blrm\"`, because ",
-        "`rmsb::blrm()` does not accept row weights."
+        "`weights` is not available for `engine = \"borm\"`, because ",
+        "`rmsb::borm()` does not accept row weights."
       )
     }
-    if (!requireNamespace("rmsb", quietly = TRUE)) {
-      mostr_abort(
-        "Package 'rmsb' is required for `engine = \"blrm\"`."
-      )
+    borm_method <- refit_args[["method"]]
+    if (!is.null(borm_method)) {
+      resolved_method <- if (is.character(borm_method) && length(borm_method) == 1L) {
+        tryCatch(
+          match.arg(tolower(borm_method), c("both", "sampling", "optimizing")),
+          error = function(e) tolower(borm_method)
+        )
+      } else {
+        borm_method
+      }
+      if (identical(resolved_method, "optimizing")) {
+        mostr_abort(
+          "`method = \"optimizing\"` is not supported for `engine = \"borm\"`: ",
+          "it computes only a posterior mode without posterior draws, so ",
+          "`sops()` and other state occupancy functions cannot use it. ",
+          "Use `method = \"both\"` (the default) or `method = \"sampling\"`."
+        )
+      }
     }
-    # `refit_args` holds the evaluated engine arguments, so a `ppo` given as
-    # the name of a formula in the caller's frame is already that formula.
-    ppo_formula <- refit_args[["ppo"]]
-    # Without `cppo`, rmsb::blrm() fits a separate `ppo` effect at every
-    # cut-point (unconstrained partial proportional odds). The prediction code
-    # of mostr scales one effect by the `cppo` scores, so it cannot use such a
-    # fit; refusing here saves the user the Stan sampling.
-    if (!is.null(ppo_formula) && is.null(refit_args[["cppo"]])) {
-      mostr_abort(
-        "For `engine = \"blrm\"`, give `cppo` with `ppo`. mostr predicts only from ",
-        "constrained partial proportional-odds `blrm` fits, in which the `ppo` ",
-        "effects change across the cut-points between states as `cppo` says. ",
-        "For example, `cppo = function(y) as.numeric(y)` makes them change ",
-        "linearly across the cut-points. Without `cppo`, `rmsb::blrm()` fits a ",
-        "separate effect at every cut-point, which `sops()` and the other state ",
-        "occupancy functions can't use."
-      )
+    borm_family <- refit_args[["family"]]
+    if (
+      !is.null(borm_family) &&
+        (!is.character(borm_family) ||
+          length(borm_family) != 1L ||
+          !identical(tolower(borm_family), "logistic"))
+    ) {
+      stop_unsupported_markov_link(borm_family)
     }
   }
   type <- match.arg(type)
   if (missing(data) || !is.data.frame(data)) {
     mostr_abort("`data` must be supplied as a data frame.")
   }
+  mostm_check_ocens(formula)
   if (terms_has_offset(stats::terms(formula, specials = "offset", data = data))) {
     stop_unsupported_offset()
   }
-  if (engine %in% c("orm", "blrm")) {
+  if (engine %in% c("orm", "borm")) {
     mostm_check_inline_factors(formula, engine, time_var)
     mostm_check_data_dependent_bases(formula, engine)
   }
-  # The `ppo` design goes through the same `rms::predictrms()` call
-  # (`second = TRUE`) as the main formula, so it has the same problems: with
-  # `ppo = ~splines::ns(time, 2)`, the `ppo` design matrix of two days' rows
-  # differed from the fitted one by up to 0.99.
-  if (engine == "blrm" && inherits(ppo_formula, "formula")) {
-    mostm_check_inline_factors(
-      ppo_formula,
-      engine,
-      time_var,
-      where = "the `ppo` formula"
-    )
-    mostm_check_data_dependent_bases(
-      ppo_formula,
-      engine,
-      where = "the `ppo` formula"
-    )
-  }
   mostm_check_random_effects(formula, engine)
   mostm_check_strata(formula, engine)
+
+  yde_formula <- if (engine %in% c("orm", "borm")) {
+    mostm_validate_yde_args(engine, refit_args, time_var, data)
+  } else {
+    NULL
+  }
 
   if (missing(id_var) || is.null(id_var)) {
     mostr_abort(
@@ -617,7 +638,14 @@ mostm <- function(
     id_var = id_var,
     time_var = time_var,
     first_followup_time = first_followup_time,
-    starting_profiles = !coefficients_only
+    starting_profiles = !coefficients_only,
+    secondary_formula = if (
+      engine %in% c("orm", "borm") && inherits(yde_formula, "formula")
+    ) {
+      yde_formula
+    } else {
+      NULL
+    }
   )
   # Bootstrap refits store no starting profiles, so they find no dropped
   # participants and stay silent.
@@ -644,7 +672,7 @@ mostm <- function(
   )
   raw_fit <- fitted$fit
   vcov_info <- list(robust = NULL, model = NULL, info = NULL)
-  if (!coefficients_only && engine != "blrm") {
+  if (!coefficients_only && engine != "borm") {
     # The participant-clustered covariance of orm fits needs the logit link, which
     # every state occupancy function also requires.
     if (engine == "orm" && !identical(raw_fit$family, "logistic")) {
@@ -657,6 +685,12 @@ mostm <- function(
       type = type,
       cadjust = cadjust
     )
+  }
+  if (
+    identical(engine, "borm") &&
+      !isTRUE(refit_args$standata)
+  ) {
+    validate_markov_model_borm(raw_fit)
   }
 
   model <- new_mostm(
@@ -710,8 +744,15 @@ new_mostm <- function(
 # Single structural validator for `mostm` objects.
 validate_mostm <- function(x) {
   if (!inherits(x, "mostm") || !is.list(x)) {
-    expected_engine <- if (inherits(x, "blrm")) {
-      "blrm"
+    if (inherits(x, "blrm")) {
+      mostr_abort(
+        "Model-based Markov workflows require fits created by `mostm()`, ",
+        "and `rmsb::blrm()` has been replaced by `rmsb::borm()`. ",
+        "Refit this model with `mostm(engine = \"borm\")`."
+      )
+    }
+    expected_engine <- if (inherits(x, "borm")) {
+      "borm"
     } else if (inherits(x, c("vglm", "robcov_vglm"))) {
       "vglm"
     } else if (inherits(x, "orm")) {
@@ -756,10 +797,10 @@ validate_mostm <- function(x) {
     )
   }
 
-  is_blrm_standata <- identical(engine, "blrm") &&
+  is_borm_standata <- identical(engine, "borm") &&
     is.list(x$fit) &&
     isTRUE(x$data$refit_args$standata)
-  if (is.null(x$fit) || (!inherits(x$fit, engine) && !is_blrm_standata)) {
+  if (is.null(x$fit) || (!inherits(x$fit, engine) && !is_borm_standata)) {
     mostr_abort(
       "`mostm` object with `engine = \"",
       engine,
@@ -800,7 +841,7 @@ validate_mostm <- function(x) {
 #' @param object,x A `mostm` object returned by [mostm()].
 #' @param type Character string for `vcov()`: `"robust"` (the default) returns
 #'   the participant-clustered sandwich covariance matrix, and `"model"` returns
-#'   the model-based covariance matrix. Not available for `engine = "blrm"`,
+#'   the model-based covariance matrix. Not available for `engine = "borm"`,
 #'   which represents uncertainty with posterior draws.
 #' @param digits Minimum number of significant digits to print in
 #'   `print.summary.mostm()`.
@@ -830,9 +871,9 @@ coef.mostm <- function(object, ...) {
 vcov.mostm <- function(object, type = c("robust", "model"), ...) {
   validate_mostm(object)
   type <- match.arg(type)
-  if (identical(object$engine, "blrm")) {
+  if (identical(object$engine, "borm")) {
     mostr_abort(
-      "`vcov()` is not available for `engine = \"blrm\"` fits: Bayesian ",
+      "`vcov()` is not available for `engine = \"borm\"` fits: Bayesian ",
       "models represent uncertainty with posterior draws rather than a ",
       "frequentist covariance matrix."
     )
@@ -856,9 +897,9 @@ vcov.mostm <- function(object, type = c("robust", "model"), ...) {
 #' @export
 logLik.mostm <- function(object, ...) {
   validate_mostm(object)
-  if (identical(object$engine, "blrm")) {
+  if (identical(object$engine, "borm")) {
     mostr_abort(
-      "`logLik()` is not available for `engine = \"blrm\"` fits."
+      "`logLik()` is not available for `engine = \"borm\"` fits."
     )
   }
   stats::logLik(object$fit, ...)
@@ -876,7 +917,7 @@ mostm_engine_label <- function(engine) {
     engine,
     orm = "orm (rms::orm)",
     vglm = "vglm (VGAM::vglm)",
-    blrm = "blrm (rmsb::blrm)",
+    borm = "borm (rmsb::borm)",
     engine
   )
 }
@@ -950,7 +991,7 @@ print.mostm <- function(x, ...) {
     }
     cat("Observations: ", n_obs, cluster_text, "\n", sep = "")
   }
-  if (identical(x$engine, "blrm") && is.matrix(x$fit$draws)) {
+  if (identical(x$engine, "borm") && is.matrix(x$fit$draws)) {
     cat("Posterior draws: ", nrow(x$fit$draws), "\n", sep = "")
   } else if (!is.null(x$vcov$info)) {
     cat(
@@ -989,7 +1030,7 @@ summary.mostm <- function(object, ...) {
   coefs <- tryCatch(stats::coef(object), error = function(e) NULL)
 
   coef_table <- NULL
-  if (identical(object$engine, "blrm")) {
+  if (identical(object$engine, "borm")) {
     draws <- object$fit$draws
     if (is.matrix(draws) && ncol(draws) > 0L) {
       coef_table <- cbind(
@@ -1029,7 +1070,7 @@ summary.mostm <- function(object, ...) {
     NULL
   }
 
-  ll <- if (!identical(object$engine, "blrm")) {
+  ll <- if (!identical(object$engine, "borm")) {
     tryCatch(stats::logLik(object), error = function(e) NULL)
   } else {
     NULL
@@ -1045,7 +1086,7 @@ summary.mostm <- function(object, ...) {
       vcov_info = vcov_summary,
       coefficients = coef_table,
       logLik = ll,
-      n_draws = if (identical(object$engine, "blrm") && is.matrix(object$fit$draws)) {
+      n_draws = if (identical(object$engine, "borm") && is.matrix(object$fit$draws)) {
         nrow(object$fit$draws)
       } else {
         NULL
@@ -1122,7 +1163,7 @@ print.summary.mostm <- function(
 
   if (!is.null(x$coefficients)) {
     cat("\n")
-    if (identical(x$engine, "blrm")) {
+    if (identical(x$engine, "borm")) {
       cat("Posterior coefficient summary:\n")
       print(x$coefficients, digits = digits)
     } else if ("Pr(>|z|)" %in% colnames(x$coefficients)) {
@@ -1229,8 +1270,11 @@ mostm_engine_args <- function(engine) {
       names(formals(VGAM::vglm.control)),
       names(formals(vglm_categorical_control()))
     ),
-    blrm = if (requireNamespace("rmsb", quietly = TRUE)) {
-      names(formals(rmsb::blrm))
+    borm = if (
+      requireNamespace("rmsb", quietly = TRUE) &&
+        exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)
+    ) {
+      names(formals(rmsb::borm))
     }
   )
   if (is.null(args)) {
@@ -1262,16 +1306,16 @@ mostm_check_engine_args <- function(engine, dots, values) {
     )
   }
 
-  # rmsb::blrm() passes other arguments on to the Stan optimizer, so only
+  # rmsb::borm() passes other arguments on to the Stan optimizer, so only
   # arguments that belong to another engine are rejected there. The other
   # engines' arguments are looked up only for names the engine does not
-  # accept: looking up those of "blrm" loads rmsb and rstan, which takes
+  # accept: looking up those of "borm" loads rmsb and rstan, which takes
   # seconds in every orm or vglm fit and bootstrap refit.
   others <- setdiff(markov_engines(), engine)
   rejected <- setdiff(supplied, mostm_engine_args(engine))
   if (length(rejected)) {
     other_args <- lapply(others, mostm_engine_args)
-    if (engine == "blrm") {
+    if (engine == "borm") {
       rejected <- intersect(rejected, unlist(other_args))
     }
   }
@@ -1303,13 +1347,17 @@ mostm_check_engine_args <- function(engine, dots, values) {
   }
 
   if (
-    engine == "orm" &&
+    engine %in% c("orm", "borm") &&
       !is.null(values$family) &&
       !is.character(values$family)
   ) {
+    fitter <- if (engine == "orm") "`rms::orm()`" else "`rmsb::borm()`"
     mostr_abort(
-      "For `engine = \"orm\"`, `family` names the link function of ",
-      "`rms::orm()`, such as \"logistic\". VGAM family objects apply to ",
+      "For `engine = \"",
+      engine,
+      "\"`, `family` names the link function of ",
+      fitter,
+      ", such as \"logistic\". VGAM family objects apply to ",
       "`engine = \"vglm\"`."
     )
   }
@@ -1346,7 +1394,71 @@ mostm_check_vglm_xij <- function(values) {
   )
 }
 
-# rms::orm() and rmsb::blrm() name the design matrix columns of a factor after
+# Validate `yde` and `ytrans` arguments for `orm` and `borm` before fitting.
+# Both arguments must be given together, and `yde` goes through the same
+# Design-based reconstruction as `formula`, so inline factors, data-dependent
+# spline/polynomial bases, random effects, strata, and offsets are checked here.
+mostm_validate_yde_args <- function(engine, refit_args, time_var, data) {
+  yde_formula <- refit_args[["yde"]]
+  ytrans_arg <- refit_args[["ytrans"]]
+  has_yde <- !is.null(yde_formula)
+  has_ytrans <- !is.null(ytrans_arg)
+  if (!has_yde && !has_ytrans) {
+    return(NULL)
+  }
+  if (identical(engine, "orm") && !"yde" %in% names(formals(rms::orm))) {
+    mostr_abort(
+      "`yde` and `ytrans` for `engine = \"orm\"` require `rms` version 8.3-0 ",
+      "or newer. Upgrade the 'rms' package."
+    )
+  }
+  if (has_yde && !has_ytrans) {
+    mostr_abort(
+      "For `engine = \"",
+      engine,
+      "\"`, `yde` and `ytrans` must be given together: supply `ytrans` ",
+      "(a function of the state labels, or `\"all\"`) with `yde`."
+    )
+  }
+  if (!has_yde && has_ytrans) {
+    mostr_abort(
+      "For `engine = \"",
+      engine,
+      "\"`, `yde` and `ytrans` must be given together: supply a one-sided ",
+      "`yde` formula with `ytrans`."
+    )
+  }
+  if (!inherits(yde_formula, "formula")) {
+    mostr_abort("`yde` must be a one-sided formula, for example `yde = ~time`.")
+  }
+  if (terms_has_offset(stats::terms(yde_formula, specials = "offset", data = data))) {
+    stop_unsupported_offset()
+  }
+  mostm_check_inline_factors(
+    yde_formula,
+    engine,
+    time_var,
+    where = "the `yde` formula"
+  )
+  mostm_check_data_dependent_bases(
+    yde_formula,
+    engine,
+    where = "the `yde` formula"
+  )
+  mostm_check_random_effects(
+    yde_formula,
+    engine,
+    where = "the `yde` formula"
+  )
+  mostm_check_strata(
+    yde_formula,
+    engine,
+    where = "the `yde` formula"
+  )
+  yde_formula
+}
+
+# rms::orm() and rmsb::borm() name the design matrix columns of a factor after
 # the variable (`x=2`), but stats::model.matrix() names those of a variable
 # converted inside the formula after the call (`factor(x)2`). rms then fails
 # with "subscript out of bounds", so mostm() rejects such terms before fitting.
@@ -1366,7 +1478,7 @@ mostm_check_inline_factors <- function(
   }
   labels <- unique(vapply(calls, deparse1, character(1)))
   several <- length(labels) > 1L
-  fitter <- switch(engine, orm = "`rms::orm()`", blrm = "`rmsb::blrm()`")
+  fitter <- switch(engine, orm = "`rms::orm()`", borm = "`rmsb::borm()`")
 
   # A call whose first argument is a variable name gives a concrete example.
   bare <- Filter(function(call) length(call) >= 2L && is.name(call[[2L]]), calls)
@@ -1427,9 +1539,9 @@ mostm_subset_row_index <- function(subset_rows, n) {
 
 # `splines::ns()`, `splines::bs()` and `stats::poly()` choose their knots or
 # orthogonal polynomials from the data they are evaluated on. `rms::orm()` and
-# `rmsb::blrm()` keep only the formula, so mostr's orm design matrices and
-# `rms::predictrms()` evaluate these terms again on the prediction rows and
-# get another basis, without any error. Measured on 2026-11-13
+# `rmsb::borm()` keep only the formula, so mostr's orm and borm design matrices
+# evaluate these terms again on the prediction rows and get another basis,
+# without any error. Measured on 2026-11-13
 # (benchmarks/local/settings-refactor/spline-covariates.R): with `ns(age, 3)`
 # for a covariate, the design matrix of 40 profiles differed from the fitted
 # one by up to 0.42 and their average SOPs by up to 0.042; `bs()` and `poly()`
@@ -1458,7 +1570,7 @@ mostm_check_data_dependent_bases <- function(formula, engine, where = NULL) {
     return(invisible(NULL))
   }
   labels <- unique(vapply(calls, deparse1, character(1)))
-  fitter <- switch(engine, orm = "`rms::orm()`", blrm = "`rmsb::blrm()`")
+  fitter <- switch(engine, orm = "`rms::orm()`", borm = "`rmsb::borm()`")
   first <- calls[[1L]]
   variable <- if (length(first) >= 2L && is.name(first[[2L]])) {
     as.character(first[[2L]])
@@ -1485,14 +1597,22 @@ mostm_check_data_dependent_bases <- function(formula, engine, where = NULL) {
 
 # rms 8.2 and later fit `cluster()` and `mix_re()` terms as random effects, and
 # state occupancy probabilities from such a fit would be wrong without any
-# message. VGAM::vglm() and rmsb::blrm() would fit these terms as ordinary
-# predictors, except that rmsb::blrm() recognizes a bare `cluster(id)` as a
-# random intercept. mostm() therefore rejects them before fitting. The variable
-# in a bare `cluster()` need not be the participant ID: predictions look up random
-# intercepts by that variable (`blrm_cluster_var()`).
-mostm_check_random_effects <- function(formula, engine) {
+# message. VGAM::vglm() fits these terms as ordinary predictors, and
+# rmsb::borm() recognizes a bare `cluster(id)` in the main formula as a normal
+# random intercept, while `mix_re()` outputs unscaled `gamma_raw` that mostr
+# does not support. mostm() therefore rejects unsupported random-effect terms
+# before fitting. The variable in a bare `cluster()` need not be the
+# participant ID: predictions look up random intercepts by that variable
+# (`borm_cluster_var()`).
+mostm_check_random_effects <- function(
+  formula,
+  engine,
+  where = "the formula"
+) {
   calls <- formula_rhs_calls(formula, c("cluster", "mix_re"))
-  if (engine == "blrm") {
+  allow_bare_cluster <- identical(engine, "borm") &&
+    identical(where, "the formula")
+  if (allow_bare_cluster) {
     calls <- Filter(
       function(call) !identical(call[[1L]], as.name("cluster")),
       calls
@@ -1505,9 +1625,39 @@ mostm_check_random_effects <- function(formula, engine) {
   several <- length(labels) > 1L
   formatted <- format_sop_visit_list(paste0("`", labels, "`"))
 
-  if (engine == "blrm") {
+  if (identical(engine, "borm")) {
+    has_mix_re <- any(vapply(
+      calls,
+      function(call) {
+        fun <- call[[1L]]
+        name <- as.character(if (is.call(fun)) fun[[3L]] else fun)
+        identical(name, "mix_re")
+      },
+      logical(1)
+    ))
+    if (!identical(where, "the formula")) {
+      mostr_abort(
+        "Random-effect terms (",
+        formatted,
+        ") are not allowed in ",
+        where,
+        ". For a random intercept with `engine = \"borm\"`, write bare ",
+        "`cluster(id)` in the main formula."
+      )
+    }
+    if (has_mix_re) {
+      mostr_abort(
+        "Only normal random intercepts via bare `cluster()` are supported for ",
+        "`engine = \"borm\"`; ",
+        formatted,
+        if (several) " are" else " is",
+        " not supported (dual-sigma `mix_re()` random effects are refused). ",
+        "For a random intercept for each participant, write `cluster(id)` ",
+        "without a package prefix and attach rms and rmsb with `library()`."
+      )
+    }
     mostr_abort(
-      "`rmsb::blrm()` would fit ",
+      "`rmsb::borm()` would fit ",
       formatted,
       if (several) {
         " as ordinary predictors rather than random effects. "
@@ -1516,7 +1666,7 @@ mostm_check_random_effects <- function(formula, engine) {
       },
       "For a random intercept for each participant, write `cluster(id)` without ",
       "a package prefix and attach rms and rmsb with `library()`. Other ",
-      "random-effect terms, such as `mix_re()`, are not available."
+      "random-effect terms, such as `mix_re()`, are not supported."
     )
   }
 
@@ -1525,7 +1675,9 @@ mostm_check_random_effects <- function(formula, engine) {
     engine,
     "\"` does not support random effects, so remove ",
     formatted,
-    " from the formula. ",
+    " from ",
+    where,
+    ". ",
     if (engine == "orm") {
       paste0(
         "State occupancy probabilities from such a fit would describe only a ",
@@ -1539,19 +1691,18 @@ mostm_check_random_effects <- function(formula, engine) {
     },
     "`id_var` already gives standard errors that allow for correlation ",
     "between the transitions of one participant. For a random intercept for each ",
-    "participant, use `engine = \"blrm\"` with `cluster(id)` in the formula."
+    "participant, use `engine = \"borm\"` with `cluster(id)` in the formula."
   )
 }
 
 # `strat()` gives each stratum of a Cox model (`rms::cph()`) its own baseline
 # hazard; it has no meaning for the ordinal models mostm() fits, and none of
 # the engines refuses it (issue #59). Measured on 91facf9: `rms::orm()` and
-# `rmsb::blrm()` fit `strat(g)` with `g` left out of the model and no warning,
-# and their `sops()` then fails for `rms::strat(g)`; `VGAM::vglm()` fits `g`
-# as an ordinary predictor named `strat(g)b`. mostm() therefore rejects these
-# terms before fitting, for every engine. Only calls count, so a column named
-# `strat` is still an ordinary predictor.
-mostm_check_strata <- function(formula, engine) {
+# `rmsb::borm()` fit `strat(g)` with `g` left out of the model and no warning,
+# and `VGAM::vglm()` fits `g` as an ordinary predictor named `strat(g)b`.
+# mostm() therefore rejects these terms before fitting, for every engine. Only
+# calls count, so a column named `strat` is still an ordinary predictor.
+mostm_check_strata <- function(formula, engine, where = "the formula") {
   calls <- formula_rhs_calls(formula, "strat")
   if (!length(calls)) {
     return(invisible(NULL))
@@ -1568,7 +1719,7 @@ mostm_check_strata <- function(formula, engine) {
     engine,
     orm = "`rms::orm()`",
     vglm = "`VGAM::vglm()`",
-    blrm = "`rmsb::blrm()`"
+    borm = "`rmsb::borm()`"
   )
   consequence <- if (engine == "vglm" && several) {
     " would fit these variables as ordinary predictors, not a stratified model. "
@@ -1582,18 +1733,21 @@ mostm_check_strata <- function(formula, engine) {
   ppo_engines <- switch(
     engine,
     orm = paste0(
-      "use `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = ",
-      "TRUE, parallel = FALSE ~ ", variable, ")` or `engine = \"blrm\"` with ",
-      "`ppo = ~", variable, "`."
+      "use `yde = ~", variable, "` with `ytrans = ...` (or `ytrans = \"all\"`), ",
+      "or `engine = \"vglm\"` with `family = VGAM::cumulative(reverse = TRUE, ",
+      "parallel = FALSE ~ ", variable, ")`."
     ),
     vglm = paste0(
       "use `family = VGAM::cumulative(reverse = TRUE, parallel = FALSE ~ ",
       variable, ")`."
     ),
-    blrm = paste0("use `ppo = ~", variable, "`.")
+    borm = paste0(
+      "use `yde = ~", variable, "` with `ytrans = ...` (or `ytrans = \"all\"`)."
+    )
   )
   mostr_abort(
     format_sop_visit_list(paste0("`", labels, "`")),
+    if (!identical(where, "the formula")) paste0(" in ", where),
     if (several) " have" else " has",
     " no meaning in the ordinal models that `mostm()` fits. `strat()` is for ",
     "Cox models fitted with `rms::cph()`, which give each stratum its own ",
@@ -1615,11 +1769,25 @@ mostm_check_strata <- function(formula, engine) {
   )
 }
 
-# Calls to `functions`, with or without a package prefix, on the right-hand side
-# of `formula`, wherever they appear. A matching call is not searched further.
-formula_rhs_calls <- function(formula, functions) {
-  find_calls <- function(expr) {
-    fun <- expr[[1L]]
+# Refuse `Ocens()` calls on the response (LHS) of `formula` for all engines.
+mostm_check_ocens <- function(formula) {
+  if (!inherits(formula, "formula") || length(formula) < 3L) {
+    return(invisible(NULL))
+  }
+  if (length(expr_calls(formula[[2L]], "Ocens"))) {
+    stop_unsupported_ocens()
+  }
+  invisible(NULL)
+}
+
+# Calls to `functions`, with or without a package prefix, anywhere inside `expr`.
+# A matching call is not searched further.
+expr_calls <- function(expr, functions) {
+  if (!is.call(expr)) {
+    return(list())
+  }
+  find_calls <- function(node) {
+    fun <- node[[1L]]
     if (
       is.call(fun) &&
         length(fun) == 3L &&
@@ -1629,14 +1797,16 @@ formula_rhs_calls <- function(formula, functions) {
       fun <- fun[[3L]]
     }
     if (is.name(fun) && as.character(fun) %in% functions) {
-      return(list(expr))
+      return(list(node))
     }
-    args <- Filter(is.call, as.list(expr)[-1L])
+    args <- Filter(is.call, as.list(node)[-1L])
     unlist(lapply(args, find_calls), recursive = FALSE)
   }
-  rhs <- formula[[length(formula)]]
-  if (!is.call(rhs)) {
-    return(list())
-  }
-  find_calls(rhs)
+  find_calls(expr)
+}
+
+# Calls to `functions`, with or without a package prefix, on the right-hand side
+# of `formula`, wherever they appear. A matching call is not searched further.
+formula_rhs_calls <- function(formula, functions) {
+  expr_calls(formula[[length(formula)]], functions)
 }

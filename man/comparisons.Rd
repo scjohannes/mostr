@@ -93,25 +93,25 @@ only.}
 
 \item{time_unit}{Optional label stored in output.}
 
-\item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
-the estimated random effects in posterior predictions. Only \code{blrm} fits
+\item{include_re}{Logical. For \code{rmsb::borm()} fits with \code{cluster()}, include
+the estimated random effects in posterior predictions. Only \code{borm} fits
 have random effects, so \code{TRUE} gives an error for other fits. Each
 profile gets the estimated random effect of its value of the variable
 inside \code{cluster()} of the model formula, usually the participant ID, so
 \code{newdata} must contain that column, with values that were in the fitted
 data.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws.}
 
 \item{seed}{Optional random seed for reproducible posterior draw sampling.}
 
-\item{posterior_summary}{Summary used for \code{blrm} posterior comparison draws:
+\item{posterior_summary}{Summary used for \code{borm} posterior comparison draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{blrm} posterior intervals.}
+\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
 
-\item{return_draws}{Logical. For \code{blrm}, store the posterior draws of each
+\item{return_draws}{Logical. For \code{borm}, store the posterior draws of each
 comparison for extraction with \code{\link[=get_draws]{get_draws()}}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
@@ -134,7 +134,7 @@ contrast is a \code{"difference"} or a \code{"ratio"}.}
 observed. The compared variable keeps the profile's observed value, so
 results can be summarized, for example, among treated participants.}
 \item{estimate}{The comparison for this profile.}
-\item{conf.low, conf.high, std.error}{For \code{blrm} fits, posterior
+\item{conf.low, conf.high, std.error}{For \code{borm} fits, posterior
 summaries of the comparison.}
 }
 \description{
@@ -176,7 +176,7 @@ The ordinary resampling bootstrap (\code{method = "bootstrap"}) is not
 available, because a resampled data set can lack outcome states that the
 fixed profiles need.
 
-For \code{rmsb::blrm()} models, each posterior draw gives a comparison for each
+For \code{rmsb::borm()} models, each posterior draw gives a comparison for each
 profile. The estimate and interval summarize those paired draws, so they
 can differ from a comparison of \code{\link[=sops]{sops()}} posterior summaries, especially
 with \code{posterior_summary = "median"}.

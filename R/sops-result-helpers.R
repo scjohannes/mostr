@@ -20,7 +20,7 @@ validate_by_columns <- function(by, data, data_arg = "newdata") {
 }
 
 # The arguments of a SOP call that are not settings: the resolved visits and,
-# for blrm, the posterior options. The settings are stored separately, in the
+# for borm, the posterior options. The settings are stored separately, in the
 # result's `settings` attribute.
 sops_call_args <- function(times, ...) {
   c(list(times = times), list(...))
@@ -83,7 +83,7 @@ inference_columns <- function() {
 
 # The attributes that an `inferences()` run attaches to its result: stored
 # derivatives or influence values (delta), draws, and the metadata of the run.
-# Posterior results of `blrm` models carry some of the same names, but those
+# Posterior results of `borm` models carry some of the same names, but those
 # come from the model's posterior, not from an inference run, and are never
 # passed through `clear_inference_results()`.
 inference_attributes <- function() {

@@ -6,10 +6,10 @@ title: "State Occupancy Probabilities with Proportional-Odds Models"
 source("../_setup.R", local = TRUE)
 ```
 
-Many clinical trials record a patient's condition repeatedly on an ordered
+Many clinical trials record a participant's condition repeatedly on an ordered
 scale, for example once a day from "at home" to "dead". A natural way to
 summarize such data is the *state occupancy probability* (SOP): the
-probability that a patient is in a given state on a given day. Comparing SOPs
+probability that a participant is in a given state on a given day. Comparing SOPs
 between treatment arms shows when, and in which states, a treatment makes a
 difference.
 
@@ -30,14 +30,14 @@ package and once with the rms package, shows that both give the same answer.
 
 ## Example data
 
-We simulate daily health states for 400 patients over 28 days. The simulation
+We simulate daily health states for 400 participants over 28 days. The simulation
 model is based on data from the
 [Adaptive COVID-19 Treatment Trial 2 (ACTT-2)](https://doi.org/10.1056/NEJMoa2031994),
 which enrolled adults hospitalized with moderate to severe COVID-19,[^niaid]
 so the simulated trajectories resemble those seen in the trial. We choose the
 treatment effect ourselves: `treatment_effect = log(0.8)` means that, on any
-day, treated patients have 0.8 times the odds of being in a worse state than
-control patients who started the day in the same state.
+day, treated participants have 0.8 times the odds of being in a worse state than
+control participants who started the day in the same state.
 
 States follow the trial's
 [NIAID eight-point ordinal scale](https://www.fda.gov/media/144473/download#page=10).
@@ -54,20 +54,20 @@ Higher numbers indicate worse health:
 | 7 | In hospital, needing invasive ventilation or extracorporeal membrane oxygenation (ECMO) |
 | 8 | Death |
 
-Death is an *absorbing* state: once a patient enters it, they stay there for
+Death is an *absorbing* state: once a participant enters it, they stay there for
 the rest of follow-up.
 
 [^niaid]: We thank the National Institute of Allergy and Infectious Diseases
     (NIAID) for sharing the ACTT-2 data, which enabled us to create synthetic
-    trajectories that mimic patterns observed in real patients. Researchers
+    trajectories that mimic patterns observed in real participants. Researchers
     can apply for access through the
     [NIAID clinical-trial data portal](https://accessclinicaldata.niaid.nih.gov/study-viewer/clinical_trials/NCT04401579).
 
-The simulated data have one row per patient and day, with the columns that
-mostr expects by default: `id` (patient), `time` (day), `y` (state on that
+The simulated data have one row per participant and day, with the columns that
+mostr expects by default: `id` (participant), `time` (day), `y` (state on that
 day), `yprev` (state on the previous day), and `tx` (treatment, 0 or 1).
 `prepare_markov_data()` turns them into model-ready data. It drops the rows
-recorded after a patient has died, because those days carry no information
+recorded after a participant has died, because those days carry no information
 about transitions, and converts `yprev` to a factor so that each previous
 state gets its own coefficient.
 
@@ -77,7 +77,7 @@ library(ggplot2)
 library(rms)
 library(VGAM)
 
-N_PATIENTS <- 400
+N_PARTICIPANTS <- 400
 FOLLOW_UP <- 28
 SEED <- 20260527
 STATE_LEVELS <- as.character(1:8)
@@ -85,7 +85,7 @@ ABSORB <- "8"
 
 raw_data <- sim_markov(
   "actt2",
-  n = N_PATIENTS,
+  n = N_PARTICIPANTS,
   times = 1:FOLLOW_UP,
   treatment_effect = log(0.8),
   seed = SEED
@@ -99,7 +99,7 @@ model_data <- prepare_markov_data(
 ```
 
 Before modeling, it helps to look at the data. `plot_sops()` applied to raw
-trajectories shows the observed proportion of patients in each state on each
+trajectories shows the observed proportion of participants in each state on each
 day, separately by arm.
 
 ```{r observed-sops}
@@ -128,11 +128,11 @@ engine's own fitting function can be added to the
 converge reliably.
 
 In both fits, `id_var = "id"` tells mostr which rows belong to the same
-patient. mostr uses it to compute standard errors that account for repeated
-observations of the same patient, and it stores the patient data needed later
+participant. mostr uses it to compute standard errors that account for repeated
+observations of the same participant, and it stores the participant data needed later
 to estimate SOPs and their confidence intervals. `absorb = ABSORB` names
 death as the absorbing state. The fit records it, so every later prediction
-keeps patients who die dead, and `mostm()` checks that no fitted row starts
+keeps participants who die dead, and `mostm()` checks that no fitted row starts
 in it. A state that occurs as an outcome but never as a previous state, and
 is not named in `absorb`, makes `mostm()` warn that it may be absorbing.
 
@@ -161,22 +161,22 @@ fit_orm
 
 The two fits describe the same model, so their coefficients agree. The `tx`
 coefficient is the log odds ratio for treatment; a negative value means that
-treated patients tend to move to better states. Its estimate should be close
+treated participants tend to move to better states. Its estimate should be close
 to the simulated value, $\log(0.8) \approx -0.22$.
 
 ## Estimate state occupancy probabilities
 
 `avg_sops()` answers the question: *what would the probability of each state
-be on each day if every patient in the trial had received control, and if
-every patient had received treatment?* It does so in three steps:
+be on each day if every participant in the trial had received control, and if
+every participant had received treatment?* It does so in three steps:
 
-1. For each patient, it sets `tx` to 0, starts from that patient's observed
+1. For each participant, it sets `tx` to 0, starts from that participant's observed
    state before day 1, and applies the model's one-day transition
-   probabilities day after day to obtain the patient's SOPs.
+   probabilities day after day to obtain the participant's SOPs.
 2. It repeats the calculation with `tx` set to 1.
-3. It averages the patient-level SOPs within each arm.
+3. It averages the participant-level SOPs within each arm.
 
-Because both arms are averaged over the same patients, differences between
+Because both arms are averaged over the same participants, differences between
 them reflect the treatment rather than differences in who was randomized to
 each arm.
 
@@ -188,7 +188,7 @@ The main arguments are:
 `inferences()` then adds standard errors and 95% confidence intervals.
 `method = "delta"` computes them analytically, which is fast and needs no
 random draws. `vcov = "unconditional"` makes the intervals account both for
-uncertainty in the model coefficients and for the particular patients who
+uncertainty in the model coefficients and for the particular participants who
 happened to enroll. See [the analytical confidence intervals article](analytical-confidence-intervals.html) for
 details and alternatives.
 
@@ -241,8 +241,8 @@ plot_sops(
 This section states the calculation behind `avg_sops()` precisely. You can
 skip it on a first reading.
 
-Let $i = 1,\ldots,n$ index patients and $t = 1,\ldots,d$ index follow-up days.
-Patient $i$'s state on day $t$ is $Y_{it}$, one of $K$ ordered states
+Let $i = 1,\ldots,n$ index participants and $t = 1,\ldots,d$ index follow-up days.
+Participant $i$'s state on day $t$ is $Y_{it}$, one of $K$ ordered states
 numbered $1,\ldots,K$, and $Y_{i0}$ is the observed state before the first
 day. The vector $\mathbf{x}_{it}$ holds treatment, time, and any other
 covariates on day $t$, and
@@ -265,7 +265,7 @@ $$
 This is a *first-order Markov* model: given today's state, tomorrow's state
 does not depend on earlier states. For an absorbing state $k$ we do not use
 the model at all but set $T_{it}(l \mid k) = 1$ if $l = k$ and $0$ otherwise,
-so a patient who has died stays dead.
+so a participant who has died stays dead.
 
 To obtain the SOPs, add up the probability of arriving in state $l$ from each
 possible previous state:
@@ -280,13 +280,13 @@ and $0$ for every other state. In matrix form, if $\mathbf{s}_{it}$ is the row
 vector of SOPs and $\mathbf{P}_{it}$ is the $K \times K$ matrix with
 $T_{it}(l \mid k)$ in row $k$ and column $l$, each day's update is
 $\mathbf{s}_{it} = \mathbf{s}_{i,t-1}\mathbf{P}_{it}$. mostr performs this
-update for all patients at once and never has to predict transitions out of
+update for all participants at once and never has to predict transitions out of
 an absorbing state; probability already in such a state is simply carried
 forward.
 
 Finally, write $S_{it}(l; z)$ for the SOP calculated with treatment set to
 $z$ on every day. The arm-specific SOP reported by `avg_sops()` is the
-average over patients,
+average over participants,
 
 $$
 \bar{S}_t(l; z) =
@@ -304,7 +304,7 @@ previous day.
 
 ### Correlation between days
 
-`plot_correlation()` shows the Spearman rank correlation between patients'
+`plot_correlation()` shows the Spearman rank correlation between participants'
 states on every pair of days. The first plot uses the observed data; the
 second uses the correlations implied by the model. Both should show similar
 patterns: high correlation between nearby days that weakens as days get
@@ -341,9 +341,9 @@ mc
 ### Transitions between states
 
 `plot_transitions()` draws, for selected days, a heatmap of the proportion of
-patients who move from each previous state (rows) to each current state
+participants who move from each previous state (rows) to each current state
 (columns). Comparing the observed and model-based heatmaps shows whether the
-model reproduces how patients move between states over follow-up. We show at
+model reproduces how participants move between states over follow-up. We show at
 most sixteen evenly spaced days so each panel stays readable.
 
 ```{r transition-diagnostics, fig.width = 9, fig.height = 9}
@@ -395,7 +395,7 @@ td
 
 `plot_variogram()` condenses the correlation matrix into a single curve: the
 correlation between two days plotted against the number of days between them.
-If the observed correlations fall off more slowly than the model's, patients'
+If the observed correlations fall off more slowly than the model's, participants'
 earlier history matters more than a first-order model allows, and a
 second-order model (see [the second-order article](second-order-orm-sops.html)) may fit better.
 
@@ -423,8 +423,10 @@ plot_variogram(
 
 - [The analytical confidence intervals article](analytical-confidence-intervals.html) explains the confidence
   intervals used here and how to compare arms directly with
-  `avg_comparisons()`, or patient by patient with `comparisons()`.
-- [The partial proportional-odds article](partial-po-vglm-sops.html), [the second-order article](second-order-orm-sops.html),
+  `avg_comparisons()`, or participant by participant with `comparisons()`.
+- [The `orm` partial proportional-odds article](partial-po-orm-sops.html),
+  [the `vglm` partial proportional-odds article](partial-po-vglm-sops.html),
+  [the second-order article](second-order-orm-sops.html),
   [the article on time as a factor](factor-time-orm-sops.html), and
   [the article on many outcome levels](many-levels-previous-state-spline.html) show other model
   specifications.

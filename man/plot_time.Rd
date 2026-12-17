@@ -50,7 +50,7 @@ for example a \code{by} variable. Use a length-two vector for
 the units of \code{x}. \code{"proportion"} divides each average and its confidence
 limits by the length of follow-up: the number of visits, or, when
 \code{\link[=avg_state_time]{avg_state_time()}} used \code{time_map}, the elapsed time it covered. A bar
-then spans 0 to 1. For posterior medians of a \code{blrm} fit (\code{posterior_summary = "median"}), the medians of the state totals need not add up to the
+then spans 0 to 1. For posterior medians of a \code{borm} fit (\code{posterior_summary = "median"}), the medians of the state totals need not add up to the
 follow-up, so a bar can end slightly before or after 1; each share is the
 posterior median of that share of follow-up. \code{"proportion"} requires every
 state to belong to exactly one state set.}

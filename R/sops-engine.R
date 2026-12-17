@@ -23,14 +23,14 @@
 #'   first-order recursion, otherwise second-order recursion with histories
 #'   `(p2_var, p_var)`); `gap_var`, the column with the time since the previous
 #'   visit; and `id_var`, the participant ID column.
-#' @param include_re Logical. For `rmsb::blrm()` fits with `cluster()`, include
+#' @param include_re Logical. For `rmsb::borm()` fits with `cluster()`, include
 #'   fitted random-effect draws in posterior predictions. This does not
 #'   integrate over the random-effects distribution; it uses the fitted effect
 #'   of each row's value of the variable inside `cluster()`
-#'   (`blrm_cluster_var()`), which must be a value that was in the fitted data.
-#' @param n_draws Integer number of posterior draws to sample for `blrm`, or
+#'   (`borm_cluster_var()`), which must be a value that was in the fitted data.
+#' @param n_draws Integer number of posterior draws to sample for `borm`, or
 #'   `NULL` to use all stored draws. Defaults to 100.
-#' @param seed Optional random seed for reproducible `blrm` draw sampling.
+#' @param seed Optional random seed for reproducible `borm` draw sampling.
 #' @param ... Reserved for internal use.
 #'
 #' @details
@@ -69,8 +69,8 @@
 #' @return
 #' An array of state probabilities.
 #' \itemize{
-#'   \item **Frequentist fit:** An array of dimension \code{[n_participants x n_times x n_states]}.
-#'   \item **Bayesian fit:** An array of dimension \code{[n_draws x n_participants x n_times x n_states]}.
+#'   \item **Frequentist fit:** An array of dimension \code{[n_profiles x n_times x n_states]}.
+#'   \item **Bayesian fit:** An array of dimension \code{[n_draws x n_profiles x n_times x n_states]}.
 #' }
 #'
 #' @noRd
@@ -80,9 +80,9 @@
 # the independent pure-R oracle under `options(mostr.use_r_engine = TRUE)` and
 # as the universal fallback for custom `mostm` subclasses without compiled SOP
 # support. Handles first-order, second-order, frequentist (`orm`, `vglm`, and
-# custom backends), and Bayesian (`blrm` PO, cPPO, random effects, or any custom
-# 3D `model_predict_response()` backend), enforcing the same crossed-threshold
-# tolerance as the compiled path.
+# custom backends), and Bayesian (`borm` PO, 1-col & multi-col `yde`, random
+# effects, or any custom 3D `model_predict_response()` backend), enforcing the
+# same crossed-threshold tolerance as the compiled path.
 soprob_markov_pure_r <- function(
   model,
   newdata,
@@ -94,8 +94,7 @@ soprob_markov_pure_r <- function(
   draw_indices = NULL,
   gamma_draws = NULL,
   prediction_cache = NULL,
-  n_draws_total = NULL,
-  cppo_env = parent.frame()
+  n_draws_total = NULL
 ) {
   object <- model
   data <- newdata
@@ -106,7 +105,7 @@ soprob_markov_pure_r <- function(
 
   fit <- sops_model_fit(object)
   engine <- sops_model_engine(object)
-  ftype <- if (identical(engine, "blrm")) {
+  ftype <- if (identical(engine, "borm")) {
     "rmsb"
   } else if (identical(engine, "orm")) {
     "rms"
@@ -150,20 +149,19 @@ soprob_markov_pure_r <- function(
       select_posterior_draws(fit, n_draws, seed)
   }
 
-  # Pure-R prediction callback: `blrm` uses `predict_blrm_response_pure_r()` so
+  # Pure-R prediction callback: `borm` uses `predict_borm_response_pure_r()` so
   # zero C++ kernels are invoked; frequentist and custom backends use
   # `model_predict_response()`.
   prd <- if (ftype == "rmsb") {
     function(obj, d) {
-      predict_blrm_response_pure_r(
+      predict_borm_response_pure_r(
         sops_model_fit(obj),
         d,
         include_re = include_re,
         id_var = settings$id_var,
         draw_indices = draw_indices,
         gamma_draws = gamma_draws,
-        prediction_cache = prediction_cache_arg,
-        cppo_env = cppo_env
+        prediction_cache = prediction_cache_arg
       )
     }
   } else {
@@ -197,7 +195,7 @@ soprob_markov_pure_r <- function(
   check_crossed_thresholds(p_t1, n_pat, times[1L], n_draws = n_draws_total)
   p_t1 <- clip_rounding_negatives(p_t1)
 
-  # Determine draw count (supports `blrm` and custom 3D response backends).
+  # Determine draw count (supports `borm` and custom 3D response backends).
   if (ftype == "rmsb" && length(fit$draws)) {
     nd <- length(draw_indices)
     draw_dimnames <- draw_indices
@@ -313,57 +311,17 @@ soprob_markov_pure_r <- function(
   P
 }
 
-# Pure-R counterpart to `cpp_blrm_probabilities()`.
-#
-# Converts posterior base linear predictors `[draws, obs]`, threshold
-# intercepts `[draws, thresholds]`, and optional constrained partial
-# proportional-odds terms into category probabilities `[draws, obs, states]`.
+# Finalize 3D category probabilities `[draws, obs, states]` in pure R.
 # Rows with crossed cut-points (any probability below
 # `-mostr_const("crossed_threshold_tolerance")`) retain their raw negative
 # entries so `check_crossed_thresholds()` reports them; non-crossed rows clip
 # tiny rounding negatives to zero and rescale to unit mass.
-blrm_probabilities_pure_r <- function(
-  base_eta,
-  intercepts,
-  threshold_eta = numeric(),
-  threshold_scale = numeric()
-) {
-  ndraws <- nrow(base_eta)
-  n_obs <- ncol(base_eta)
-  n_thresh <- ncol(intercepts)
-  n_states <- n_thresh + 1L
-  if (ndraws == 0L || n_obs == 0L) {
-    return(array(0, dim = c(ndraws, n_obs, n_states)))
-  }
-
-  partial <- length(threshold_eta) > 0L || length(threshold_scale) > 0L
-  if (
-    partial &&
-      (length(threshold_eta) != ndraws * n_obs ||
-        length(threshold_scale) != n_thresh)
-  ) {
-    mostr_abort("BLRM partial-PO dimensions do not match the posterior plan.")
-  }
-
+finalize_draw_probs_pure_r <- function(out) {
+  dims <- dim(out)
+  ndraws <- dims[1L]
+  n_obs <- dims[2L]
+  n_states <- dims[3L]
   tol <- mostr_const("crossed_threshold_tolerance")
-  cum_probs <- array(0, dim = c(ndraws, n_obs, n_thresh))
-  for (k in seq_len(n_thresh)) {
-    # Column-major recycling adds each draw's k-th intercept across all obs.
-    eta_k <- base_eta + intercepts[, k]
-    if (partial) {
-      eta_k <- eta_k + threshold_scale[k] * threshold_eta
-    }
-    cum_probs[, , k] <- stats::plogis(eta_k)
-  }
-
-  out <- array(0, dim = c(ndraws, n_obs, n_states))
-  out[, , 1L] <- 1 - cum_probs[, , 1L]
-  if (n_thresh > 1L) {
-    for (s in 2:n_thresh) {
-      out[, , s] <- cum_probs[, , s - 1L] - cum_probs[, , s]
-    }
-  }
-  out[, , n_states] <- cum_probs[, , n_thresh]
 
   raw_out <- out
   crossed_cell <- !is.na(out) & out < -tol
@@ -383,7 +341,7 @@ blrm_probabilities_pure_r <- function(
   non_crossed <- !crossed_row
   invalid <- non_crossed & !is.na(totals) & (!is.finite(totals) | totals <= 0)
   if (any(invalid)) {
-    mostr_abort("BLRM prediction produced invalid probability mass.")
+    mostr_abort("`borm` prediction produced invalid probability mass.")
   }
 
   rescale <- non_crossed & is.finite(totals) & totals > 0
@@ -401,118 +359,108 @@ blrm_probabilities_pure_r <- function(
   out
 }
 
-# Pure-R `blrm` transition probability prediction (calls zero C++ kernels).
-# Mirrors `predict_blrm_response_markov()` in `R/engine-blrm.R` while routing
-# cumulative-logit conversion through `blrm_probabilities_pure_r()`.
-predict_blrm_response_pure_r <- function(
+# Pure-R counterpart to `cpp_blrm_probabilities()`.
+#
+# Converts posterior base linear predictors `[draws, obs]`, threshold
+# intercepts `[draws, thresholds]`, and optional single-basis `yde` terms into
+# category probabilities `[draws, obs, states]`.
+borm_probabilities_pure_r <- function(
+  base_eta,
+  intercepts,
+  threshold_eta = numeric(),
+  threshold_scale = numeric()
+) {
+  ndraws <- nrow(base_eta)
+  n_obs <- ncol(base_eta)
+  n_thresh <- ncol(intercepts)
+  n_states <- n_thresh + 1L
+  if (ndraws == 0L || n_obs == 0L) {
+    return(array(0, dim = c(ndraws, n_obs, n_states)))
+  }
+
+  partial <- length(threshold_eta) > 0L || length(threshold_scale) > 0L
+  if (
+    partial &&
+      (length(threshold_eta) != ndraws * n_obs ||
+        length(threshold_scale) != n_thresh)
+  ) {
+    mostr_abort("`borm` partial-PO dimensions do not match the posterior plan.")
+  }
+
+  cum_probs <- array(0, dim = c(ndraws, n_obs, n_thresh))
+  for (k in seq_len(n_thresh)) {
+    # Column-major recycling adds each draw's k-th intercept across all obs.
+    eta_k <- base_eta + intercepts[, k]
+    if (partial) {
+      eta_k <- eta_k + threshold_scale[k] * threshold_eta
+    }
+    cum_probs[, , k] <- stats::plogis(eta_k)
+  }
+
+  out <- array(0, dim = c(ndraws, n_obs, n_states))
+  out[, , 1L] <- 1 - cum_probs[, , 1L]
+  if (n_thresh > 1L) {
+    for (s in 2:n_thresh) {
+      out[, , s] <- cum_probs[, , s - 1L] - cum_probs[, , s]
+    }
+  }
+  out[, , n_states] <- cum_probs[, , n_thresh]
+  finalize_draw_probs_pure_r(out)
+}
+
+# Pure-R counterpart to `cpp_logits_to_probs_draws()`.
+#
+# Converts a 3D cumulative-logit array `[draws, obs, thresholds]` into category
+# probabilities `[draws, obs, states]` without calling any compiled C++ kernel.
+logits_to_probs_draws_pure_r <- function(logits) {
+  dims <- dim(logits)
+  if (length(dims) != 3L) {
+    mostr_abort(
+      "Draw logit array must have dimensions [draws, observations, thresholds]."
+    )
+  }
+  ndraws <- dims[1L]
+  n_obs <- dims[2L]
+  n_thresh <- dims[3L]
+  n_states <- n_thresh + 1L
+  if (ndraws == 0L || n_obs == 0L) {
+    return(array(0, dim = c(ndraws, n_obs, n_states)))
+  }
+
+  cum_probs <- stats::plogis(logits)
+  out <- array(0, dim = c(ndraws, n_obs, n_states))
+  out[, , 1L] <- 1 - cum_probs[, , 1L]
+  if (n_thresh > 1L) {
+    for (s in 2:n_thresh) {
+      out[, , s] <- cum_probs[, , s - 1L] - cum_probs[, , s]
+    }
+  }
+  out[, , n_states] <- cum_probs[, , n_thresh]
+  finalize_draw_probs_pure_r(out)
+}
+
+# Pure-R `borm` transition probability prediction (calls zero C++ kernels).
+# Mirrors `predict_borm_response_markov()` in `R/engine-borm.R` while routing
+# cumulative-logit conversion through pure-R probability helpers.
+predict_borm_response_pure_r <- function(
   object,
   newdata,
   include_re = FALSE,
   id_var = NULL,
   draw_indices = NULL,
   gamma_draws = NULL,
-  prediction_cache = NULL,
-  cppo_env = parent.frame()
+  prediction_cache = NULL
 ) {
-  id_var_resolved <- id_var %||% markov_model_id_var(object)
-  object <- unwrap_blrm_fit(object)
-  if (is.null(draw_indices)) {
-    draw_indices <- seq_len(nrow(object$draws))
-  }
-  cache_index <- NULL
-  if (!is.null(prediction_cache)) {
-    prediction_cache$cursor <- prediction_cache$cursor + 1L
-    cache_index <- prediction_cache$cursor
-  }
-  X <- if (
-    !is.null(cache_index) && length(prediction_cache$X) >= cache_index
-  ) {
-    prediction_cache$X[[cache_index]]
-  } else {
-    value <- blrm_design_matrix(object, newdata = newdata, second = FALSE)
-    if (!is.null(cache_index)) {
-      prediction_cache$X[[cache_index]] <- value
-    }
-    value
-  }
-
-  draws <- object$draws[draw_indices, , drop = FALSE]
-  ndraws <- nrow(draws)
-  ns <- object$non.slopes
-  cn <- colnames(draws)
-  tauinfo <- object$tauInfo
-  tau_names <- if (!is.null(tauinfo) && length(tauinfo$name) > 0L) {
-    tauinfo$name
-  } else {
-    character()
-  }
-
-  intercept_draws <- draws[, seq_len(ns), drop = FALSE]
-  beta_names <- setdiff(cn, c(cn[seq_len(ns)], tau_names))
-  if (length(beta_names) == 0L) {
-    xb <- matrix(0, nrow = ndraws, ncol = nrow(newdata))
-  } else {
-    beta_draws <- draws[, beta_names, drop = FALSE]
-    missing_beta <- setdiff(beta_names, colnames(X))
-    if (length(missing_beta) > 0L) {
-      mostr_abort(
-        "Could not match `blrm` posterior coefficients to prediction ",
-        "design columns. Missing columns: ",
-        paste(utils::head(missing_beta, 10), collapse = ", "),
-        if (length(missing_beta) > 10L) " ..." else "",
-        "."
-      )
-    }
-    X <- X[, beta_names, drop = FALSE]
-    xb <- tcrossprod(beta_draws, X)
-  }
-
-  pppo <- object$pppo %||% 0L
-  has_npo <- pppo > 0
-  if (has_npo) {
-    cppo <- resolve_blrm_cppo(object$cppo, envir = cppo_env)
-    Z <- if (
-      !is.null(cache_index) && length(prediction_cache$Z) >= cache_index
-    ) {
-      prediction_cache$Z[[cache_index]]
-    } else {
-      value <- blrm_design_matrix(object, newdata = newdata, second = TRUE)
-      if (!is.null(cache_index)) {
-        prediction_cache$Z[[cache_index]] <- value
-      }
-      value
-    }
-    tau_draws <- draws[, tau_names, drop = FALSE]
-    zt <- tcrossprod(tau_draws, Z)
-    cppos <- blrm_cppo_scores(cppo, object$ylevels)
-  }
-
-  u_draws <- matrix(0, nrow = ndraws, ncol = nrow(newdata))
-  if (include_re) {
-    id_var <- markov_require_id_var(object, id_var_resolved)
-    u_draws <- blrm_random_effect_matrix(
-      object,
-      newdata,
-      id_var,
-      draw_indices,
-      gamma_draws = gamma_draws
-    )
-  }
-
-  ynam <- if (!is.null(object$yname)) {
-    paste(object$yname, object$ylevels, sep = "=")
-  } else {
-    as_state_labels(object$ylevels)
-  }
-  base_eta <- xb + u_draws
-  out <- blrm_probabilities_pure_r(
-    base_eta,
-    intercept_draws,
-    threshold_eta = if (has_npo) zt else numeric(),
-    threshold_scale = if (has_npo) cppos else numeric()
+  predict_borm_response_impl(
+    object = object,
+    newdata = newdata,
+    include_re = include_re,
+    id_var = id_var,
+    draw_indices = draw_indices,
+    gamma_draws = gamma_draws,
+    prediction_cache = prediction_cache,
+    use_native = FALSE
   )
-  dimnames(out) <- list(draw_indices, rownames(newdata), ynam)
-  out
 }
 
 # Clip negative rounding artifacts in [-crossed_threshold_tolerance, 0) to zero
@@ -613,9 +561,9 @@ markov_update_second_order_pure_r <- function(
 
 # The number of cut-points (threshold coefficients) of a fitted model, or NULL
 # when the object does not record it. A `vglm` fit has one row per cut-point
-# in each constraint matrix (as in `model_gamma_matrix()`); `orm` and `blrm`
+# in each constraint matrix (as in `model_gamma_matrix()`); `orm` and `borm`
 # fits store their number of intercepts, one per cut-point, in `non.slopes`.
-# A `blrm` partial proportional odds fit adds `tau` coefficients, not
+# A `borm` `yde` partial proportional odds fit adds `tau` coefficients, not
 # intercepts, so `non.slopes` still counts its cut-points.
 fitted_threshold_count <- function(model) {
   fit <- sops_model_fit(model)
@@ -628,7 +576,7 @@ fitted_threshold_count <- function(model) {
     }
     return(nrow(constraint_list[[1L]]))
   }
-  if (inherits(fit, c("orm", "blrm"))) {
+  if (inherits(fit, c("orm", "borm"))) {
     count <- fit$non.slopes
     if (length(count) == 1L && is.numeric(count) && !is.na(count)) {
       return(as.integer(count))

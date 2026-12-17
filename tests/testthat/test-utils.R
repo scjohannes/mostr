@@ -234,15 +234,15 @@ test_that("mostr_const() returns registered package constants", {
   expect_identical(mostr:::mostr_const("crossed_threshold_tolerance"), 1e-10)
   expect_identical(mostr:::mostr_const("prior_weight_column"), ".mostr_prior_weight")
   expect_identical(mostr:::mostr_const("internal_column_prefix"), ".markov_")
-  expect_identical(mostr:::mostr_const("engines"), c("orm", "vglm", "blrm"))
+  expect_identical(mostr:::mostr_const("engines"), c("orm", "vglm", "borm"))
   expect_identical(mostr:::mostr_const("matrix_symmetry_tol"), 1e-8)
   expect_identical(mostr:::mostr_const("cor_pd_rel_tol"), 1e-10)
   expect_identical(mostr:::mostr_const("vglm_jacobian_asym_tol"), 1e-5)
   expect_identical(mostr:::mostr_const("replay_abs_tol"), 1e-12)
   expect_identical(mostr:::mostr_const("replay_rel_tol"), 1e-10)
   expect_identical(mostr:::mostr_const("sim_prob_rounding_tol"), 1e-12)
-  expect_identical(mostr:::mostr_const("blrm_chunk_size_fallback"), 10L)
-  expect_identical(mostr:::mostr_const("blrm_avg_chunk_size_fallback"), 50L)
+  expect_identical(mostr:::mostr_const("borm_chunk_size_fallback"), 10L)
+  expect_identical(mostr:::mostr_const("borm_avg_chunk_size_fallback"), 50L)
 })
 
 test_that("mostr_option() returns defaults and validates overrides", {
@@ -253,8 +253,8 @@ test_that("mostr_option() returns defaults and validates overrides", {
     mostr.delta_max_bytes = NULL,
     mostr.posterior_working_bytes = NULL,
     mostr.max_sops_draw_cells = NULL,
-    mostr.blrm_chunk_size = NULL,
-    mostr.blrm_avg_chunk_size = NULL,
+    mostr.borm_chunk_size = NULL,
+    mostr.borm_avg_chunk_size = NULL,
     mostr.use_r_engine = NULL
   ))
 
@@ -264,23 +264,23 @@ test_that("mostr_option() returns defaults and validates overrides", {
   expect_identical(mostr:::mostr_option("delta_max_bytes"), 256 * 1024^2)
   expect_identical(mostr:::mostr_option("posterior_working_bytes"), 256 * 1024^2)
   expect_identical(mostr:::mostr_option("max_sops_draw_cells"), 5e7)
-  expect_null(mostr:::mostr_option("blrm_chunk_size"))
-  expect_null(mostr:::mostr_option("blrm_avg_chunk_size"))
+  expect_null(mostr:::mostr_option("borm_chunk_size"))
+  expect_null(mostr:::mostr_option("borm_avg_chunk_size"))
   expect_false(mostr:::mostr_option("use_r_engine"))
 
   withr::local_options(list(
     mostr.max_batched_design_rows = 0,
     mostr.execution_plan_max_bytes = Inf,
     mostr.max_sops_draw_cells = Inf,
-    mostr.blrm_chunk_size = 4,
-    mostr.blrm_avg_chunk_size = 12,
+    mostr.borm_chunk_size = 4,
+    mostr.borm_avg_chunk_size = 12,
     mostr.use_r_engine = TRUE
   ))
   expect_identical(mostr:::mostr_option("max_batched_design_rows"), 0)
   expect_identical(mostr:::mostr_option("execution_plan_max_bytes"), Inf)
   expect_identical(mostr:::mostr_option("max_sops_draw_cells"), Inf)
-  expect_identical(mostr:::mostr_option("blrm_chunk_size"), 4L)
-  expect_identical(mostr:::mostr_option("blrm_avg_chunk_size"), 12L)
+  expect_identical(mostr:::mostr_option("borm_chunk_size"), 4L)
+  expect_identical(mostr:::mostr_option("borm_avg_chunk_size"), 12L)
   expect_true(mostr:::mostr_option("use_r_engine"))
   withr::with_options(
     list(mostr.use_r_engine = FALSE),
@@ -300,12 +300,12 @@ test_that("mostr_option() returns defaults and validates overrides", {
     list(key = "posterior_working_bytes", value = 0),
     list(key = "posterior_working_bytes", value = Inf),
     list(key = "max_sops_draw_cells", value = 0),
-    list(key = "blrm_chunk_size", value = 0),
-    list(key = "blrm_chunk_size", value = 1.5),
-    list(key = "blrm_chunk_size", value = Inf),
-    list(key = "blrm_chunk_size", value = "2"),
-    list(key = "blrm_avg_chunk_size", value = -2),
-    list(key = "blrm_avg_chunk_size", value = 2.5),
+    list(key = "borm_chunk_size", value = 0),
+    list(key = "borm_chunk_size", value = 1.5),
+    list(key = "borm_chunk_size", value = Inf),
+    list(key = "borm_chunk_size", value = "2"),
+    list(key = "borm_avg_chunk_size", value = -2),
+    list(key = "borm_avg_chunk_size", value = 2.5),
     list(key = "use_r_engine", value = NA),
     list(key = "use_r_engine", value = 1),
     list(key = "use_r_engine", value = "true"),

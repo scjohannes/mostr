@@ -1,7 +1,8 @@
-make_fake_blrm <- function(
+make_fake_borm <- function(
   draws = NULL,
   gamma_draws = NULL,
-  pppo = 0L,
+  qyde = 0L,
+  ytrans = NULL,
   p2_var = NULL
 ) {
   if (is.null(draws)) {
@@ -13,22 +14,30 @@ make_fake_blrm <- function(
     colnames(draws) <- c("y>=2", "y>=3", "tx")
   }
 
-  fake_blrm(
+  fake_borm(
     draws,
-    tau = if (pppo > 0) "tau_tx" else character(),
+    qyde = qyde,
+    ytrans = ytrans,
     gamma_draws = gamma_draws,
     p2_var = p2_var
   )
 }
 
-tx_blrm_design <- fake_blrm_design("tx", tau_var = "tx")
+tx_borm_design <- fake_borm_design("tx", yde_columns = "tx")
 
-test_that("Markov workflows reject raw blrm fits", {
-  model <- make_fake_blrm()$fit
+test_that("Markov workflows reject raw borm and blrm fits", {
+  model <- make_fake_borm()$fit
 
   expect_error(
     mostr:::validate_markov_model(model),
-    "Refit this model with `mostm(engine = \"blrm\")`",
+    "Refit this model with `mostm(engine = \"borm\")`",
+    fixed = TRUE
+  )
+
+  raw_blrm <- structure(list(), class = c("blrm", "orm"))
+  expect_error(
+    mostr:::validate_markov_model(raw_blrm),
+    "`rmsb::blrm()` has been replaced by `rmsb::borm()`",
     fixed = TRUE
   )
 })
@@ -280,10 +289,10 @@ test_that("compiled second-order ORM plans match the reference recursion", {
   expect_equal(actual, expected, tolerance = 1e-11, ignore_attr = TRUE)
 })
 
-test_that("blrm posterior draw sampling is random, capped, and reproducible", {
+test_that("borm posterior draw sampling is random, capped, and reproducible", {
   draws <- matrix(0, nrow = 150, ncol = 3)
   colnames(draws) <- c("y>=2", "y>=3", "tx")
-  model <- make_fake_blrm(draws = draws)
+  model <- make_fake_borm(draws = draws)
 
   draw_ids_a <- mostr:::select_posterior_draws(
     model,
@@ -306,8 +315,8 @@ test_that("blrm posterior draw sampling is random, capped, and reproducible", {
 })
 
 
-test_that("manual blrm prediction supports PO, constrained PPO, and random effects", {
-  local_mocked_bindings(blrm_design_matrix = tx_blrm_design)
+test_that("manual borm prediction supports PO, yde/ytrans, and random effects", {
+  local_mocked_bindings(borm_design_matrix = tx_borm_design)
 
   gamma <- rbind(
     c(0.50, -0.50),
@@ -315,7 +324,7 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
     c(0.25, -0.25)
   )
   colnames(gamma) <- c("a", "b")
-  model <- make_fake_blrm(gamma_draws = gamma)
+  model <- make_fake_borm(gamma_draws = gamma)
   newdata <- data.frame(
     id = c("a", "b"),
     tx = c(1, 0),
@@ -323,7 +332,7 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
   )
 
   # Hand calculation: with linear predictors eta_k = alpha_k + tx * beta +
-  # u_id + tau * tx * cppo(k + 1) for the two cut-points, the state
+  # u_id + tau * tx * ytrans(k + 1) for the two cut-points, the state
   # probabilities are 1 - P(y >= 2), P(y >= 2) - P(y >= 3) and P(y >= 3).
   state_probabilities <- function(eta) {
     p <- stats::plogis(eta)
@@ -342,12 +351,12 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
     out
   }
 
-  no_re <- mostr:::predict_blrm_response_markov(
+  no_re <- mostr:::predict_borm_response_markov(
     model,
     newdata,
     draw_indices = 1:2
   )
-  with_re <- mostr:::predict_blrm_response_markov(
+  with_re <- mostr:::predict_borm_response_markov(
     model,
     newdata,
     include_re = TRUE,
@@ -367,46 +376,49 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
   expect_equal(unname(no_re), expected_array(1:2, FALSE), tolerance = 1e-12)
   expect_equal(unname(with_re), expected_array(1:2, TRUE), tolerance = 1e-12)
 
-  # Constrained partial proportional odds: cppo(y) = y - 1 scales the tau
-  # effect by 1 at the first cut-point and 2 at the second.
-  ppo_draws <- cbind(model$fit$draws, tau_tx = c(0.10, -0.20, 0.15))
-  ppo_model <- make_fake_blrm(draws = ppo_draws, pppo = 1L)
-  ppo_model$fit$cppo <- function(y) as.numeric(y) - 1
-  ppo <- mostr:::predict_blrm_response_markov(
-    ppo_model,
+  # Y-dependent effects: ytrans(y) = y - 1 scales the tau effect by 1 at the
+  # first cut-point and 2 at the second.
+  yde_draws <- cbind(model$fit$draws, "tx * yt1" = c(0.10, -0.20, 0.15))
+  yde_model <- make_fake_borm(
+    draws = yde_draws,
+    qyde = 1L,
+    ytrans = function(y) as.numeric(y) - 1
+  )
+  yde_out <- mostr:::predict_borm_response_markov(
+    yde_model,
     newdata[1, , drop = FALSE],
     draw_indices = 1
   )
   expect_equal(
-    unname(ppo[1, 1, ]),
+    unname(yde_out[1, 1, ]),
     state_probabilities(c(0.50, -0.50) + 0.25 + 0.10 * c(1, 2)),
     tolerance = 1e-12
   )
 
-  cppo_string_test <- function(y) as.numeric(y) - 1
-  ppo_model$fit$cppo <- "cppo_string_test"
-  ppo_string <- mostr:::predict_blrm_response_markov(
-    ppo_model,
+  # Deparsed character vector ytrans (as stored by rmsb 2.0-0) matches function form.
+  yde_model$fit$ytrans <- deparse(function(y) as.numeric(y) - 1)
+  yde_deparsed <- mostr:::predict_borm_response_markov(
+    yde_model,
     newdata[1, , drop = FALSE],
     draw_indices = 1
   )
-  expect_equal(ppo_string, ppo, tolerance = 1e-12)
+  expect_equal(yde_deparsed, yde_out, tolerance = 1e-12)
 
-  ppo_model$fit$cppo <- "function(y) as.numeric(y) - 1"
+  yde_model$fit$ytrans <- "not a valid function"
   expect_error(
-    mostr:::predict_blrm_response_markov(
-      ppo_model,
+    mostr:::predict_borm_response_markov(
+      yde_model,
       newdata[1, , drop = FALSE],
       draw_indices = 1
     ),
-    "Inline expressions are not supported",
+    "usable `ytrans` function",
     fixed = TRUE
   )
 
   unknown <- newdata[1, , drop = FALSE]
   unknown$id <- "z"
   expect_error(
-    mostr:::predict_blrm_response_markov(
+    mostr:::predict_borm_response_markov(
       model,
       unknown,
       include_re = TRUE,
@@ -417,8 +429,8 @@ test_that("manual blrm prediction supports PO, constrained PPO, and random effec
   )
 })
 
-test_that("sops() summarizes blrm posterior SOP draws and stores optional draws", {
-  model <- make_fake_blrm()
+test_that("sops() summarizes borm posterior SOP draws and stores optional draws", {
+  model <- make_fake_borm()
   newdata <- data.frame(
     id = "a",
     tx = 1,
@@ -427,7 +439,7 @@ test_that("sops() summarizes blrm posterior SOP draws and stores optional draws"
   )
 
   with_mocked_bindings(
-    blrm_design_matrix = tx_blrm_design,
+    borm_design_matrix = tx_borm_design,
     {
       result <- sops(
         model,
@@ -464,14 +476,14 @@ test_that("sops() summarizes blrm posterior SOP draws and stores optional draws"
   expect_s3_class(plot_sops(result, geom = "line"), "ggplot")
 })
 
-test_that("avg_sops() streams and summarizes blrm posterior draws", {
+test_that("avg_sops() streams and summarizes borm posterior draws", {
   gamma <- rbind(
     c(0.50, -0.50),
     c(1.00, -1.00),
     c(0.25, -0.25)
   )
   colnames(gamma) <- c("a", "b")
-  model <- make_fake_blrm(gamma_draws = gamma)
+  model <- make_fake_borm(gamma_draws = gamma)
   model$fit$clusterInfo <- list(name = "subject", cluster = c("a", "b"))
   # As for `mostm(..., id_var = "subject")` with `cluster(subject)`
   model <- with_fit_settings(model, id_var = "subject")
@@ -484,14 +496,14 @@ test_that("avg_sops() streams and summarizes blrm posterior draws", {
 
   gamma_calls <- 0L
   with_mocked_bindings(
-    blrm_design_matrix = tx_blrm_design,
-    get_blrm_gamma_draws = function(model, draw_indices) {
+    borm_design_matrix = tx_borm_design,
+    get_borm_gamma_draws = function(model, draw_indices) {
       gamma_calls <<- gamma_calls + 1L
       raw <- if (inherits(model, "mostm")) model$fit else model
       raw$gamma_draws[draw_indices, , drop = FALSE]
     },
     {
-      withr::local_options(list(mostr.blrm_avg_chunk_size = 1L))
+      withr::local_options(list(mostr.borm_avg_chunk_size = 1L))
       result <- avg_sops(
         model,
         newdata = newdata,
@@ -524,15 +536,15 @@ test_that("avg_sops() streams and summarizes blrm posterior draws", {
   expect_s3_class(plot_sops(result, geom = "line", facet_var = "tx"), "ggplot")
 })
 
-test_that("observed blrm averages reduce individual posterior draws", {
-  model <- make_fake_blrm()
+test_that("observed borm averages reduce individual posterior draws", {
+  model <- make_fake_borm()
   newdata <- data.frame(
     id = c("a", "b"),
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:3),
     time = 1
   )
-  local_mocked_bindings(blrm_design_matrix = tx_blrm_design)
+  local_mocked_bindings(borm_design_matrix = tx_borm_design)
   individual <- sops(
     model,
     newdata = newdata,
@@ -565,8 +577,8 @@ test_that("observed blrm averages reduce individual posterior draws", {
   }
 })
 
-test_that("second-order blrm posterior results are invariant to outer draw chunks", {
-  model <- make_fake_blrm(p2_var = "ypprev")
+test_that("second-order borm posterior results are invariant to outer draw chunks", {
+  model <- make_fake_borm(p2_var = "ypprev")
   newdata <- data.frame(
     id = "a",
     tx = 1,
@@ -578,7 +590,7 @@ test_that("second-order blrm posterior results are invariant to outer draw chunk
   run_chunked <- function(chunk_size) {
     withr::with_options(
       list(
-        mostr.blrm_chunk_size = chunk_size,
+        mostr.borm_chunk_size = chunk_size,
         mostr.second_order_working_bytes = 144
       ),
       sops(
@@ -592,7 +604,7 @@ test_that("second-order blrm posterior results are invariant to outer draw chunk
   }
 
   with_mocked_bindings(
-    blrm_design_matrix = tx_blrm_design,
+    borm_design_matrix = tx_borm_design,
     {
       one <- run_chunked(1L)
       two <- run_chunked(2L)
@@ -606,10 +618,10 @@ test_that("second-order blrm posterior results are invariant to outer draw chunk
   expect_equal(attr(one, "draws"), attr(all, "draws"))
 })
 
-test_that("grouped blrm summaries refuse a missing grouping value", {
+test_that("grouped borm summaries refuse a missing grouping value", {
   # A profile with a missing `by` value would be left out of every group, so
   # the posterior averages refuse it like the frequentist ones.
-  model <- make_fake_blrm()
+  model <- make_fake_borm()
   newdata <- data.frame(
     id = c("a", "b", "c"),
     tx = c(0, 1, 0),
@@ -620,7 +632,7 @@ test_that("grouped blrm summaries refuse a missing grouping value", {
   complete <- newdata[!is.na(newdata$grp), , drop = FALSE]
 
   with_mocked_bindings(
-    blrm_design_matrix = tx_blrm_design,
+    borm_design_matrix = tx_borm_design,
     {
       expect_error(
         sops(model, newdata = newdata, times = 1:2, by = "grp", n_draws = 3),
@@ -654,9 +666,9 @@ test_that("grouped blrm summaries refuse a missing grouping value", {
   expect_setequal(unique(avg_complete$grp), c("a", "b"))
 })
 
-test_that("grouped blrm summaries reject entirely incomplete grouping rows", {
+test_that("grouped borm summaries reject entirely incomplete grouping rows", {
   skip_on_cran()
-  model <- make_fake_blrm()
+  model <- make_fake_borm()
   newdata <- data.frame(
     id = c("a", "b"),
     tx = c(0, 1),
@@ -666,7 +678,7 @@ test_that("grouped blrm summaries reject entirely incomplete grouping rows", {
   )
 
   with_mocked_bindings(
-    blrm_design_matrix = tx_blrm_design,
+    borm_design_matrix = tx_borm_design,
     {
       expect_snapshot(
         sops(

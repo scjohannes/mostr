@@ -1,4 +1,4 @@
-# Track 2: Unified multi-draw SOP engine for Bayesian `blrm` posterior draws
+# Track 2: Unified multi-draw SOP engine for Bayesian `borm` posterior draws
 # and frequentist MVN simulation draws (Order 1 & Order 2, PO, cPPO, and PPO).
 
 # Extract one draw's [n_pat, n_times, n_states] slice from a 4D draw array
@@ -35,6 +35,62 @@ build_mvn_coef_mapper <- function(fit, is_orm, col_names, X_init) {
   if (is_orm) {
     M <- as.integer(fit$non.slopes)
     intercept <- grep("Intercept", col_names, fixed = TRUE)
+    if (orm_has_yde(fit)) {
+      H <- orm_ytrans_cut_matrix(fit)
+      myde <- ncol(H)
+      q <- as.integer(fit$qyde)
+      p_x <- if (!is.null(fit$x)) ncol(fit$x) else length(fit$Design$colnames)
+      prefix <- orm_yde_col_prefix()
+      z_cols <- which(startsWith(col_names, prefix))
+      x_cols <- setdiff(seq_along(col_names), c(intercept, z_cols))
+      if (
+        length(intercept) != 1L ||
+          length(x_cols) != p_x ||
+          length(z_cols) != q
+      ) {
+        mostr_abort(
+          "Could not align `orm` `yde` coefficients with prediction design ",
+          "columns."
+        )
+      }
+      contractions <- yde_threshold_contractions(H, q)
+      expected_coef <- M + p_x + q * myde
+      return(list(
+        po = FALSE,
+        M = M,
+        map_chunk = function(beta_chunk) {
+          if (ncol(beta_chunk) != expected_coef) {
+            mostr_abort(
+              "Simulated `orm` coefficient draws (",
+              ncol(beta_chunk),
+              ") do not match expected parameter count (",
+              expected_coef,
+              ")."
+            )
+          }
+          B <- nrow(beta_chunk)
+          P <- length(col_names)
+          x_slopes <- if (p_x > 0L) {
+            beta_chunk[, M + seq_len(p_x), drop = FALSE]
+          } else {
+            NULL
+          }
+          tau_chunk <- beta_chunk[,
+            seq.int(M + p_x + 1L, expected_coef),
+            drop = FALSE
+          ]
+          lapply(seq_len(M), function(m) {
+            mat <- matrix(0, nrow = B, ncol = P)
+            mat[, intercept] <- beta_chunk[, m]
+            if (p_x > 0L) {
+              mat[, x_cols] <- x_slopes
+            }
+            mat[, z_cols] <- tau_chunk %*% contractions[[m]]
+            mat
+          })
+        }
+      ))
+    }
     is_po <- length(intercept) == 1L && all(X_init[, intercept] == 1)
     slope_cols <- setdiff(seq_along(col_names), intercept)
     if (is_po) {
@@ -170,7 +226,7 @@ mvn_chunk_probabilities <- function(X, mapped, mapper) {
       X_slopes <- X[, mapper$slope_cols, drop = FALSE]
       tcrossprod(mapped$slopes, X_slopes)
     }
-    return(blrm_probabilities_native(base_eta, mapped$intercepts))
+    return(borm_probabilities_native(base_eta, mapped$intercepts))
   }
   M <- mapper$M
   B <- nrow(mapped[[1L]])
@@ -182,7 +238,7 @@ mvn_chunk_probabilities <- function(X, mapped, mapper) {
   logits_to_probs_draws_native(logits)
 }
 
-# Unified Track 2 multi-draw SOP engine for both Bayesian `blrm` posterior
+# Unified Track 2 multi-draw SOP engine for both Bayesian `borm` posterior
 # draws and frequentist (`orm`/`vglm` PO & PPO) MVN simulation draws.
 #
 # When `mostr_option("use_r_engine")` is TRUE or `!model_supports_compiled_sops(model)`,
@@ -204,7 +260,6 @@ predict_markov_sops_draws <- function(
   draw_chunk_size = NULL,
   workers = NULL,
   rows_prepared = FALSE,
-  cppo_env = parent.frame(),
   chunk_reducer = NULL
 ) {
   if (!rows_prepared) {
@@ -212,12 +267,12 @@ predict_markov_sops_draws <- function(
     newdata <- prepare_prediction_rows(model, newdata, settings)
   }
 
-  is_blrm <- is_blrm_model(model)
+  is_borm <- is_borm_model(model)
   use_pure_r <- isTRUE(mostr_option("use_r_engine")) ||
     !model_supports_compiled_sops(model)
 
-  if (is_blrm) {
-    return(predict_blrm_sops_draws(
+  if (is_borm) {
+    return(predict_borm_sops_draws(
       model = model,
       newdata = newdata,
       times = times,
@@ -227,7 +282,6 @@ predict_markov_sops_draws <- function(
       n_draws = n_draws,
       seed = seed,
       draw_chunk_size = draw_chunk_size,
-      cppo_env = cppo_env,
       chunk_reducer = chunk_reducer,
       use_pure_r = use_pure_r
     ))
@@ -314,9 +368,9 @@ resolve_draw_chunk_positions <- function(
   )
 }
 
-# --- Track 2: Bayesian `blrm` posterior draws --------------------------------
+# --- Track 2: Bayesian `borm` posterior draws --------------------------------
 
-predict_blrm_sops_draws <- function(
+predict_borm_sops_draws <- function(
   model,
   newdata,
   times,
@@ -326,11 +380,10 @@ predict_blrm_sops_draws <- function(
   n_draws = 100L,
   seed = NULL,
   draw_chunk_size = NULL,
-  cppo_env = parent.frame(),
   chunk_reducer = NULL,
   use_pure_r = FALSE
 ) {
-  fit <- unwrap_blrm_fit(sops_model_fit(model))
+  fit <- unwrap_borm_fit(sops_model_fit(model))
   y_levels <- settings$y_levels
   p_var <- settings$p_var
   p2_var <- settings$p2_var
@@ -381,7 +434,7 @@ predict_blrm_sops_draws <- function(
     n_states = n_states,
     draw_chunk_size = draw_chunk_size
   )
-  gamma_draws <- cache_blrm_gamma_draws(fit, draw_ids, include_re)
+  gamma_draws <- cache_borm_gamma_draws(fit, draw_ids, include_re)
 
   if (isTRUE(use_pure_r)) {
     prediction_cache <- if (is.null(p2_var)) {
@@ -410,8 +463,7 @@ predict_blrm_sops_draws <- function(
         draw_indices = chunk_ids,
         gamma_draws = subset_cached_draw_matrix(gamma_draws, draw_ids, chunk_ids),
         prediction_cache = prediction_cache,
-        n_draws_total = n_total_draws,
-        cppo_env = cppo_env
+        n_draws_total = n_total_draws
       )
       chunk_results[[ci]] <- if (is.null(chunk_reducer)) {
         arr
@@ -438,27 +490,26 @@ predict_blrm_sops_draws <- function(
     ))
   }
 
-  # --- Compiled C++ Track 2 for `blrm` (PO & cPPO, Order 1 & Order 2) ---
-  ns <- as.integer(fit$non.slopes)
-  cn <- colnames(fit$draws)
-  tauinfo <- fit$tauInfo
-  tau_names <- if (!is.null(tauinfo) && length(tauinfo$name) > 0L) {
-    tauinfo$name
+  # --- Compiled C++ Track 2 for `borm` (PO, 1-col & multi-col yde, Order 1 & 2) ---
+  blocks <- borm_draw_blocks(fit)
+  ns <- blocks$ns
+  has_yde <- blocks$has_yde
+  q <- blocks$q
+  myde <- blocks$myde
+  H <- blocks$H
+  beta_cols <- blocks$beta_cols
+  beta_names <- blocks$beta_names
+  tau_cols <- blocks$tau_cols
+  h_scale_1col <- if (has_yde && myde == 1L) H[, 1L] else numeric()
+  contractions <- if (has_yde && myde > 1L) {
+    yde_threshold_contractions(H, q)
   } else {
-    character()
-  }
-  beta_names <- setdiff(cn, c(cn[seq_len(ns)], tau_names))
-  has_npo <- (fit$pppo %||% 0L) > 0L
-  cppos <- if (has_npo) {
-    cppo <- resolve_blrm_cppo(fit$cppo, envir = cppo_env)
-    blrm_cppo_scores(cppo, fit$ylevels)
-  } else {
-    numeric()
+    NULL
   }
 
   u_draws_all <- if (isTRUE(include_re)) {
     id_var <- markov_require_id_var(fit, settings$id_var)
-    blrm_random_effect_matrix(
+    borm_random_effect_matrix(
       fit,
       newdata,
       id_var,
@@ -470,44 +521,57 @@ predict_blrm_sops_draws <- function(
   }
 
   all_draws <- fit$draws[draw_ids, , drop = FALSE]
-  intercept_all <- all_draws[, seq_len(ns), drop = FALSE]
-  beta_all <- if (length(beta_names) > 0L) {
-    all_draws[, beta_names, drop = FALSE]
+  intercept_all <- all_draws[, blocks$alpha_cols, drop = FALSE]
+  beta_all <- if (length(beta_cols) > 0L) {
+    all_draws[, beta_cols, drop = FALSE]
   } else {
     NULL
   }
-  tau_all <- if (has_npo) {
-    all_draws[, tau_names, drop = FALSE]
+  tau_all <- if (has_yde) {
+    all_draws[, tau_cols, drop = FALSE]
   } else {
     NULL
   }
 
-  build_blrm_X <- function(data_sub) {
-    if (length(beta_names) == 0L) {
+  build_borm_X <- function(data_sub) {
+    if (length(beta_cols) == 0L) {
       return(NULL)
     }
-    X <- blrm_design_matrix(fit, newdata = data_sub, second = FALSE)
-    missing_beta <- setdiff(beta_names, colnames(X))
-    if (length(missing_beta) > 0L) {
+    X <- borm_design_matrix(fit, newdata = data_sub, second = FALSE)
+    if (length(beta_names) > 0L) {
+      missing_beta <- setdiff(beta_names, colnames(X))
+      if (length(missing_beta) > 0L) {
+        mostr_abort(
+          "Could not match `borm` posterior coefficients to prediction ",
+          "design columns. Missing columns: ",
+          paste(utils::head(missing_beta, 10L), collapse = ", "),
+          if (length(missing_beta) > 10L) " ..." else "",
+          "."
+        )
+      }
+      X <- X[, beta_names, drop = FALSE]
+    }
+    X
+  }
+
+  build_borm_Z <- function(data_sub) {
+    if (!has_yde) {
+      return(NULL)
+    }
+    Z <- borm_design_matrix(fit, newdata = data_sub, second = TRUE)
+    if (ncol(Z) != q) {
       mostr_abort(
-        "Could not match `blrm` posterior coefficients to prediction ",
-        "design columns. Missing columns: ",
-        paste(utils::head(missing_beta, 10), collapse = ", "),
-        if (length(missing_beta) > 10L) " ..." else "",
-        "."
+        "`borm` `yde` design matrix column count (",
+        ncol(Z),
+        ") does not match `qyde` (",
+        q,
+        ")."
       )
     }
-    X[, beta_names, drop = FALSE]
+    Z
   }
 
-  build_blrm_Z <- function(data_sub) {
-    if (!has_npo) {
-      return(NULL)
-    }
-    blrm_design_matrix(fit, newdata = data_sub, second = TRUE)
-  }
-
-  blrm_chunk_probs <- function(X, Z, pos, n_blocks, n_obs) {
+  borm_chunk_probs <- function(X, Z, pos, n_blocks, n_obs) {
     B <- length(pos)
     xb <- if (is.null(beta_all)) {
       matrix(0, nrow = B, ncol = n_obs)
@@ -521,17 +585,31 @@ predict_blrm_sops_draws <- function(
     } else {
       xb + u_draws_all[pos, rep(seq_len(n_pat), times = n_blocks), drop = FALSE]
     }
-    zt <- if (has_npo) {
-      tcrossprod(tau_all[pos, , drop = FALSE], Z)
-    } else {
-      numeric()
+    intercepts_chunk <- intercept_all[pos, , drop = FALSE]
+    if (!has_yde) {
+      return(borm_probabilities_native(
+        base_eta = base_eta,
+        intercepts = intercepts_chunk
+      ))
     }
-    blrm_probabilities_native(
-      base_eta = base_eta,
-      intercepts = intercept_all[pos, , drop = FALSE],
-      threshold_eta = zt,
-      threshold_scale = cppos
-    )
+    tau_chunk <- tau_all[pos, , drop = FALSE]
+    if (myde == 1L) {
+      zt <- tcrossprod(tau_chunk, Z)
+      return(borm_probabilities_native(
+        base_eta = base_eta,
+        intercepts = intercepts_chunk,
+        threshold_eta = zt,
+        threshold_scale = h_scale_1col
+      ))
+    }
+    logits <- array(0, dim = c(B, n_obs, ns))
+    for (m in seq_len(ns)) {
+      gamma_z_m <- tau_chunk %*% contractions[[m]]
+      logits[, , m] <- base_eta +
+        intercepts_chunk[, m] +
+        tcrossprod(gamma_z_m, Z)
+    }
+    logits_to_probs_draws_native(logits)
   }
 
   data_t1 <- assign_sop_visit(
@@ -541,8 +619,8 @@ predict_blrm_sops_draws <- function(
     index = 1L,
     time_info = time_info
   )
-  X_t1 <- build_blrm_X(data_t1)
-  Z_t1 <- build_blrm_Z(data_t1)
+  X_t1 <- build_borm_X(data_t1)
+  Z_t1 <- build_borm_Z(data_t1)
 
   # Pre-build or cache 1st-order visit designs when total design bytes fit in
   # `mostr.execution_plan_max_bytes`; otherwise build one visit at a time.
@@ -551,7 +629,7 @@ predict_blrm_sops_draws <- function(
   Z_visits <- NULL
   edata_base <- NULL
   if (is.null(p2_var) && n_times >= 2L) {
-    n_design_cols <- length(beta_names) + if (has_npo) length(tau_names) else 0L
+    n_design_cols <- length(beta_cols) + if (has_yde) q else 0L
     est_bytes <- as.double(n_times - 1L) *
       as.double(n_pat * n_yna) *
       as.double(max(1L, n_design_cols)) *
@@ -566,8 +644,8 @@ predict_blrm_sops_draws <- function(
       p_var = p_var
     )
     if (cache_order1) {
-      X_visits <- if (length(beta_names) > 0L) vector("list", n_times) else NULL
-      Z_visits <- if (has_npo) vector("list", n_times) else NULL
+      X_visits <- if (length(beta_cols) > 0L) vector("list", n_times) else NULL
+      Z_visits <- if (has_yde) vector("list", n_times) else NULL
       for (it in 2:n_times) {
         edata_it <- assign_sop_visit(
           edata_base,
@@ -577,10 +655,10 @@ predict_blrm_sops_draws <- function(
           time_info = time_info
         )
         if (!is.null(X_visits)) {
-          X_visits[[it]] <- build_blrm_X(edata_it)
+          X_visits[[it]] <- build_borm_X(edata_it)
         }
         if (!is.null(Z_visits)) {
-          Z_visits[[it]] <- build_blrm_Z(edata_it)
+          Z_visits[[it]] <- build_borm_Z(edata_it)
         }
       }
     }
@@ -614,7 +692,7 @@ predict_blrm_sops_draws <- function(
       unit = "posterior draws"
     )
 
-    p_t1 <- blrm_chunk_probs(X_t1, Z_t1, pos, n_blocks = 1L, n_obs = n_pat)
+    p_t1 <- borm_chunk_probs(X_t1, Z_t1, pos, n_blocks = 1L, n_obs = n_pat)
     check_no_na_values(p_t1, "the first SOP time point")
     acc <- accumulate_crossed_draw_indices(
       acc,
@@ -649,10 +727,10 @@ predict_blrm_sops_draws <- function(
             index = it,
             time_info = time_info
           )
-          X_it <- build_blrm_X(edata_it)
-          Z_it <- build_blrm_Z(edata_it)
+          X_it <- build_borm_X(edata_it)
+          Z_it <- build_borm_Z(edata_it)
         }
-        trans_probs <- blrm_chunk_probs(
+        trans_probs <- borm_chunk_probs(
           X_it,
           Z_it,
           pos,
@@ -739,9 +817,9 @@ predict_blrm_sops_draws <- function(
             n = n_pat,
             p_var = p_var
           )
-          X_p <- build_blrm_X(edata)
-          Z_p <- build_blrm_Z(edata)
-          trans_probs <- blrm_chunk_probs(
+          X_p <- build_borm_X(edata)
+          Z_p <- build_borm_Z(edata)
+          trans_probs <- borm_chunk_probs(
             X_p,
             Z_p,
             pos,

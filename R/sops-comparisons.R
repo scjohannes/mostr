@@ -23,7 +23,7 @@
 #'   column can't change any prediction, so the comparison is 0 for a
 #'   difference and 1 for a ratio, with no uncertainty to report: its standard
 #'   error, test and confidence interval from [inferences()], and the
-#'   posterior interval of a `blrm` fit, are `NA`, as in the marginaleffects
+#'   posterior interval of a `borm` fit, are `NA`, as in the marginaleffects
 #'   package. Check the spelling if this happens unexpectedly. The model's
 #'   time column and its `gap_var` column cannot be compared: they are set at
 #'   each visit from `times`.
@@ -79,20 +79,20 @@
 #'   With `baseline_time = NULL`, the omitted grid is the mapped visit times
 #'   only.
 #' @param time_unit Optional label stored in output.
-#' @param include_re Logical. For `rmsb::blrm()` fits with `cluster()`, include
-#'   the estimated random effects in posterior predictions. Only `blrm` fits
+#' @param include_re Logical. For `rmsb::borm()` fits with `cluster()`, include
+#'   the estimated random effects in posterior predictions. Only `borm` fits
 #'   have random effects, so `TRUE` gives an error for other fits. Each
 #'   profile gets the estimated random effect of its value of the variable
 #'   inside `cluster()` of the model formula, usually the participant ID, so
 #'   `newdata` must contain that column, with values that were in the fitted
 #'   data.
-#' @param n_draws Integer number of posterior draws to sample for `blrm`, or
+#' @param n_draws Integer number of posterior draws to sample for `borm`, or
 #'   `NULL` to use all stored draws.
 #' @param seed Optional random seed for reproducible posterior draw sampling.
-#' @param posterior_summary Summary used for `blrm` posterior comparison draws:
+#' @param posterior_summary Summary used for `borm` posterior comparison draws:
 #'   `"mean"` or `"median"`.
-#' @param conf_level Confidence level for `blrm` posterior intervals.
-#' @param return_draws Logical. For `blrm`, store posterior comparison draws.
+#' @param conf_level Confidence level for `borm` posterior intervals.
+#' @param return_draws Logical. For `borm`, store posterior comparison draws.
 #'   Frequentist uncertainty draws are stored by [inferences()].
 #' @param ... Additional arguments reserved for future extensions. The column
 #'   names and states recorded by [mostm()] can't be given here; see the
@@ -117,7 +117,7 @@
 #' proportional-odds frequentist models, `inferences(method = "delta")` also
 #' provides analytical intervals for differences in SOPs or time in state (with
 #' `vcov = "unconditional"` by default for averages, or `vcov = "conditional"`
-#' when `newdata` is supplied or models use case weights). Bayesian `blrm`
+#' when `newdata` is supplied or models use case weights). Bayesian `borm`
 #' models use their posterior SOP draws directly and therefore return
 #' uncertainty from `avg_comparisons()`.
 #'
@@ -194,7 +194,7 @@ avg_comparisons <- function(
   ...
 ) {
   check_unused_dots(...)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   extra_args <- list(...)
   estimand <- match.arg(estimand)
   comparison <- match.arg(comparison)
@@ -293,7 +293,7 @@ avg_comparisons <- function(
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
-      return_draws = is_blrm_model(model) || isTRUE(return_draws),
+      return_draws = is_borm_model(model) || isTRUE(return_draws),
       extra_args = extra_args
     )
     # `time_map` applies to time totals only; SOP contrasts stay at visits.

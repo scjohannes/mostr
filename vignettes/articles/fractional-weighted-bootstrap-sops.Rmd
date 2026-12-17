@@ -6,40 +6,40 @@ title: "Fractional Weighted Bootstrap for SOPs"
 source("../_setup.R", local = TRUE)
 ```
 
-The ordinary patient bootstrap ([the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html))
-draws patients with replacement, so each resample leaves out about a third of
-the patients and counts others several times. In small samples or subgroups,
-a resample can then lack patients in a rare state, and the model cannot be
+The ordinary participant bootstrap ([the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html))
+draws participants with replacement, so each resample leaves out about a third of
+the participants and counts others several times. In small samples or subgroups,
+a resample can then lack participants in a rare state, and the model cannot be
 refitted, or a subgroup can be missing altogether.
 
 The *fractional weighted bootstrap* (FWB) avoids this. Instead of resampling,
-it keeps every patient in every replicate and gives each patient a random
+it keeps every participant in every replicate and gives each participant a random
 positive weight, drawn from an exponential distribution and scaled to have
 mean 1. For each replicate it
 
-1. refits the transition model, applying each patient's weight to all of
-   that patient's rows; and
-2. averages the patient-level state occupancy probabilities (SOPs) using the
+1. refits the transition model, applying each participant's weight to all of
+   that participant's rows; and
+2. averages the participant-level state occupancy probabilities (SOPs) using the
    same weights.
 
 Like the ordinary bootstrap, the FWB reflects both uncertainty in the model
-coefficients and which patients happened to be sampled.
+coefficients and which participants happened to be sampled.
 
 This article uses the FWB to estimate SOPs within subgroups defined by the
-patients' state at baseline, and to compare time benefit between arms in
+participants' state at baseline, and to compare time benefit between arms in
 these subgroups.
 
 ## Fit the model
 
-We simulate 160 patients over 10 days with `sim_markov("actt2")`, which uses
+We simulate 160 participants over 10 days with `sim_markov("actt2")`, which uses
 the eight-state NIAID scale described in [the proportional-odds article](full-po-sops.html). We record
-each patient's state at baseline, the value of `yprev` on day 1, in a new
+each participant's state at baseline, the value of `yprev` on day 1, in a new
 column `baseline_state`. Unlike `yprev`, which changes from day to day,
-`baseline_state` is fixed for each patient.
+`baseline_state` is fixed for each participant.
 
 The model includes `baseline_state` as a covariate next to `yprev`, so a
-patient's transitions on every day, not only on the first, can depend on how
-ill the patient was at baseline. We keep only the baseline states that occur,
+participant's transitions on every day, not only on the first, can depend on how
+ill the participant was at baseline. We keep only the baseline states that occur,
 so that the model has no coefficient for an empty category.
 
 ```{r setup}
@@ -48,7 +48,7 @@ library(ggplot2)
 library(dplyr)
 library(rms)
 
-N_PATIENTS <- 160
+N_PARTICIPANTS <- 160
 FOLLOW_UP <- 10
 N_BOOT <- 30
 SEED <- 20260606
@@ -57,7 +57,7 @@ ABSORB <- "8"
 
 raw_data <- sim_markov(
   "actt2",
-  n = N_PATIENTS,
+  n = N_PARTICIPANTS,
   times = 1:FOLLOW_UP,
   treatment_effect = -0.03,
   seed = SEED
@@ -86,10 +86,10 @@ fit <- mostm(
 
 ## Define SOPs by subgroup
 
-`by = "baseline_state"` asks `avg_sops()` to average the patient-level SOPs
-separately within each baseline state, after setting every patient to each
+`by = "baseline_state"` asks `avg_sops()` to average the participant-level SOPs
+separately within each baseline state, after setting every participant to each
 treatment value. Because the model was fitted with `mostm()`, the full
-longitudinal data needed for refitting and each patient's starting row are
+longitudinal data needed for refitting and each participant's starting row are
 stored with the fit, so neither needs to be passed again.
 
 ```{r avg-sops}
@@ -106,7 +106,7 @@ head(sop_by_start)
 ## Run the fractional weighted bootstrap
 
 `method = "fwb"` selects the FWB. Within each replicate, the subgroup
-averages use the same patient weights as the refit. We use only 30 replicates
+averages use the same participant weights as the refit. We use only 30 replicates
 to keep this example fast; a real analysis needs many more, typically 1,000
 or more.
 
@@ -121,7 +121,7 @@ sop_fwb <- inferences(
 )
 ```
 
-Each panel shows one baseline state. Subgroups with few patients have wider
+Each panel shows one baseline state. Subgroups with few participants have wider
 intervals.
 
 ```{r compare}
@@ -135,7 +135,7 @@ plot_sops(
 ## Compare time benefit by subgroup
 
 Time benefit summarizes the whole ordinal scale in one number: on each day,
-the probability that a patient would be in a better state under treatment
+the probability that a participant would be in a better state under treatment
 than under control, minus the probability of a worse state, summed over days.
 See [the article on many outcome levels](many-levels-previous-state-spline.html) for a fuller explanation.
 With `by = "baseline_state"`, it is reported separately for each baseline

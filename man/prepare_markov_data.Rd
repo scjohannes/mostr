@@ -63,7 +63,7 @@ effects
 
 \strong{Engines}: The \code{"vglm"} engine of \code{\link[=mostm]{mostm()}} needs an ordered response,
 which \code{ordered_response = TRUE} provides (or write \code{ordered(y)} in the
-formula). The \code{"orm"} and \code{"blrm"} engines also accept an integer response.
+formula). The \code{"orm"} and \code{"borm"} engines also accept an integer response.
 
 \strong{Multiple absorbing states}: When modeling scenarios with multiple absorbing
 states (e.g., discharge home and death), specify them as a vector. For example,

@@ -40,7 +40,7 @@
 #'
 #' **Engines**: The `"vglm"` engine of [mostm()] needs an ordered response,
 #' which `ordered_response = TRUE` provides (or write `ordered(y)` in the
-#' formula). The `"orm"` and `"blrm"` engines also accept an integer response.
+#' formula). The `"orm"` and `"borm"` engines also accept an integer response.
 #'
 #' **Multiple absorbing states**: When modeling scenarios with multiple absorbing
 #' states (e.g., discharge home and death), specify them as a vector. For example,

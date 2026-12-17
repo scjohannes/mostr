@@ -1,16 +1,19 @@
-# The blrm prediction and recursion code, checked draw by draw against the readable
+# The borm prediction and recursion code, checked draw by draw against the readable
 # loops in helper-slow-loop.R. Sampling from Stan is too slow for the default run,
 # so these fits are made by hand: the draws are real numbers, the transition
 # probabilities depend on time, treatment and both previous states, and only the
-# design matrix is mocked. test-slow-blrm.R covers the design matrix with real fits.
+# design matrix is mocked. test-borm.R and test-slow-borm.R cover the design
+# matrix with real fits.
 
 # `absorb`: the absorbing states the hand-made fit records, as
 # `mostm(absorb = )` records them on a real fit.
-markov_fake_blrm <- function(
-  partial_odds = FALSE,
+# `yde_mode`: "none" (PO), "single" (1-col ytrans), or "multi" (2-col ytrans).
+markov_fake_borm <- function(
+  yde_mode = c("none", "single", "multi"),
   second_order = FALSE,
   absorb = 4L
 ) {
+  yde_mode <- match.arg(yde_mode)
   p2_var <- if (second_order) "ypprev"
   draws <- rbind(
     c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60, -0.25),
@@ -19,33 +22,57 @@ markov_fake_blrm <- function(
     c(1.1, 0.0, -1.2, 0.25, 0.05, -0.55, -0.30)
   )
   colnames(draws) <- c("y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev")
-  if (!partial_odds) {
-    return(fake_blrm(draws, p2_var = p2_var, absorb = absorb))
+  if (yde_mode == "none") {
+    return(fake_borm(draws, p2_var = p2_var, absorb = absorb))
   }
-  fake_blrm(
-    cbind(draws, tau_time = c(0.05, -0.10, 0.15, 0.02)),
-    tau = "tau_time",
-    cppo = function(y) as.numeric(y) - 1,
+  if (yde_mode == "single") {
+    return(fake_borm(
+      cbind(draws, "time * yt1" = c(0.05, -0.10, 0.15, 0.02)),
+      qyde = 1L,
+      ytrans = function(y) as.numeric(y) - 1,
+      p2_var = p2_var,
+      absorb = absorb
+    ))
+  }
+  # Multi-column ytrans (m = 2) with 1 yde predictor (`time`) -> 2 tau columns.
+  fake_borm(
+    cbind(
+      draws,
+      "time * g1" = c(0.04, -0.06, 0.08, 0.02),
+      "time * g2" = c(-0.01, 0.02, -0.02, 0.01)
+    ),
+    qyde = 1L,
+    ytrans = function(y) {
+      yn <- as.numeric(y) - 1
+      cbind(yn, yn^2)
+    },
     p2_var = p2_var,
     absorb = absorb
   )
 }
 
-markov_fake_design <- fake_blrm_design(
+markov_fake_design <- fake_borm_design(
   c("tx", "time", "yprev", "ypprev"),
-  tau_var = "time"
+  yde_columns = "time"
 )
 
 # One draw's transition probabilities for one row, written from the model:
-# P(Y >= k) = plogis(alpha_k + x * beta + time * tau * cppo(k)).
+# P(Y >= k) = plogis(alpha_k + x * beta + z * (H_k %*% tau)).
 markov_fake_transition <- function(model, draw) {
   raw <- model$fit
   coefficient <- raw$draws[draw, ]
+  qyde <- raw$qyde %||% 0L
+  H <- if (qyde > 0L) {
+    mat <- raw$ytrans(raw$yunique)
+    if (!is.matrix(mat)) mat <- matrix(mat, ncol = 1L)
+    mat[-1L, , drop = FALSE]
+  }
   function(row) {
     x <- markov_fake_design(model, row)
     linear <- sum(x[1, ] * coefficient[colnames(x)])
-    tau <- if (raw$pppo > 0L) {
-      row$time * coefficient[["tau_time"]] * raw$cppo(2:4)
+    tau <- if (qyde > 0L) {
+      tau_vec <- coefficient[seq.int(length(coefficient) - ncol(H) + 1L, length(coefficient))]
+      as.numeric(row$time * (H %*% tau_vec))
     } else {
       0
     }
@@ -81,20 +108,22 @@ markov_fake_reference <- function(model, profiles, times, absorb, second_order) 
 }
 
 markov_fake_cases <- list(
-  list(label = "first order", partial_odds = FALSE, second_order = FALSE),
-  list(label = "first order, partial odds", partial_odds = TRUE, second_order = FALSE),
-  list(label = "second order", partial_odds = FALSE, second_order = TRUE),
-  list(label = "second order, partial odds", partial_odds = TRUE, second_order = TRUE)
+  list(label = "first order PO", yde_mode = "none", second_order = FALSE),
+  list(label = "first order 1-col yde", yde_mode = "single", second_order = FALSE),
+  list(label = "first order multi-col yde", yde_mode = "multi", second_order = FALSE),
+  list(label = "second order PO", yde_mode = "none", second_order = TRUE),
+  list(label = "second order 1-col yde", yde_mode = "single", second_order = TRUE),
+  list(label = "second order multi-col yde", yde_mode = "multi", second_order = TRUE)
 )
 
-test_that("blrm sops() draws match the readable loop draw by draw", {
-  local_mocked_bindings(blrm_design_matrix = markov_fake_design)
+test_that("borm sops() draws match the readable loop draw by draw", {
+  local_mocked_bindings(borm_design_matrix = markov_fake_design)
   profiles <- markov_fake_profiles()
   times <- 1:4
 
   for (case in markov_fake_cases) {
     for (absorb in list(4L, c(3L, 4L))) {
-      model <- markov_fake_blrm(case$partial_odds, case$second_order, absorb)
+      model <- markov_fake_borm(case$yde_mode, case$second_order, absorb)
       # SOP calls refuse a start in an absorbing state, and for second-order
       # models also an absorbing state two visits back.
       keep <- !as.character(profiles$yprev) %in% as.character(absorb)
@@ -164,13 +193,13 @@ test_that("blrm sops() draws match the readable loop draw by draw", {
   }
 })
 
-test_that("blrm avg_sops() draws match averaging the loop within unequal groups", {
-  local_mocked_bindings(blrm_design_matrix = markov_fake_design)
+test_that("borm avg_sops() draws match averaging the loop within unequal groups", {
+  local_mocked_bindings(borm_design_matrix = markov_fake_design)
   profiles <- markov_fake_profiles()
   times <- 1:3
 
   for (case in markov_fake_cases) {
-    model <- markov_fake_blrm(case$partial_odds, case$second_order)
+    model <- markov_fake_borm(case$yde_mode, case$second_order)
     args <- list(
       model,
       newdata = profiles,

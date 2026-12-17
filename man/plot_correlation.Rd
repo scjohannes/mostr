@@ -69,9 +69,9 @@ Supplying it for trajectory data is an error.}
 separately within each observed stratum; rows with a missing value form
 their own stratum.}
 
-\item{seed}{Optional random seed for \code{blrm} posterior draw selection.}
+\item{seed}{Optional random seed for \code{borm} posterior draw selection.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{triangle}{\code{"upper"} to show one triangle or \code{"full"} to show both
@@ -103,7 +103,7 @@ contain the ID, time, and state columns named by \code{id_var}, \code{time_var},
 \code{newdata} for explicit prediction profiles. The column names and states
 default to those of the fit, and the absorbing states are those given to
 \code{\link[=mostm]{mostm()}}. Model-based correlations are computed from exact first- or
-second-order Markov recursions. For \code{blrm} fits, posterior draws are kept
+second-order Markov recursions. For \code{borm} fits, posterior draws are kept
 separate through the moment calculation and summarized only after
 correlations are computed for each draw.
 

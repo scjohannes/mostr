@@ -6,7 +6,7 @@ title: "Time as a Factor with the orm Engine"
 source("../_setup.R", local = TRUE)
 ```
 
-Many studies assess patients at a few scheduled visits rather than every day,
+Many studies assess participants at a few scheduled visits rather than every day,
 for example on days 3, 7, 14, and 21. The state between visits is then
 unknown and cannot be reconstructed reliably. In this situation, a transition
 model can describe the change from one *visit* to the next, with each visit
@@ -22,7 +22,7 @@ This article shows how to
 
 ## Visit data
 
-We simulate daily states for 220 patients with `sim_markov("actt2")`, which
+We simulate daily states for 220 participants with `sim_markov("actt2")`, which
 uses the eight-state NIAID scale described in [the proportional-odds article](full-po-sops.html), and
 keep only days 3, 7, 14, and 21. The observed SOPs of the full daily data are
 shown for reference.
@@ -32,7 +32,7 @@ library(mostr)
 library(ggplot2)
 library(rms)
 
-N_PATIENTS <- 220
+N_PARTICIPANTS <- 220
 SEED <- 20260531
 VISIT_DAYS <- stats::setNames(c(3, 7, 14, 21), as.character(1:4))
 STATE_LEVELS <- as.character(1:8)
@@ -40,7 +40,7 @@ ABSORB <- 8L
 
 raw_data <- sim_markov(
   "actt2",
-  n = N_PATIENTS,
+  n = N_PARTICIPANTS,
   treatment_effect = log(0.8),
   seed = SEED
 )
@@ -56,8 +56,8 @@ data, we
   keeping the calendar day in `visit_day`;
 - set `yprev` to the state at the previous *visit* rather than the previous
   day; and
-- for the first visit, use the patient's state before day 1 as `yprev`, so
-  that every patient's starting state is the same observed baseline state.
+- for the first visit, use the participant's state before day 1 as `yprev`, so
+  that every participant's starting state is the same observed baseline state.
 
 ```{r visit-data}
 baseline_state <- raw_data[raw_data$time == 1, c("id", "yprev")]
@@ -105,7 +105,7 @@ With time as a factor, the model estimates a separate effect for each visit,
 so the intervals between visits may differ in length without any assumption
 about how transition probabilities change from day to day.
 
-mostr needs to know which visit is the first, because each patient's starting
+mostr needs to know which visit is the first, because each participant's starting
 state and covariates are taken from their row at that visit. For numeric time
 this defaults to 1; for factor time, set it explicitly with
 `first_followup_time = "1"`. Likewise, pass the visit labels, not calendar

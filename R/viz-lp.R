@@ -300,8 +300,8 @@ markov_linear_predictor_matrix <- function(model, newdata) {
   if (inherits(fit, "vglm")) {
     return(markov_vglm_link_matrix(fit, newdata))
   }
-  if (inherits(fit, "blrm")) {
-    return(plot_blrm_lp_median_matrix(fit, newdata))
+  if (inherits(fit, "borm")) {
+    return(plot_borm_lp_median_matrix(fit, newdata))
   }
   if (inherits(fit, "orm")) {
     gamma <- model_gamma_matrix(fit)
@@ -315,44 +315,52 @@ markov_linear_predictor_matrix <- function(model, newdata) {
   mostr_abort("Unsupported model class.")
 }
 
-plot_blrm_lp_median_matrix <- function(model, newdata) {
+# Compute posterior-median threshold linear predictors for `borm` using the
+# knot-preserving `borm_design_matrix()` path (supports PO, 1-col & multi-col
+# `yde`/`ytrans`, and `ytrans = "all"` without calling `rmsb:::bormYdeZ()`).
+plot_borm_lp_median_matrix <- function(model, newdata) {
   y_levels <- markov_model_ylevels(model)
-  fit <- if (inherits(model, "mostm_blrm")) model$fit else model
+  fit <- unwrap_borm_fit(model)
   n_thresholds <- length(y_levels) - 1L
   if (n_thresholds < 1L) {
     mostr_abort(
-      "`blrm` linear predictor plots require at least two state levels."
+      "`borm` linear predictor plots require at least two state levels."
     )
   }
 
-  out <- vapply(
-    seq_len(n_thresholds),
-    function(kint) {
-      as.numeric(plot_blrm_predict(
-        fit,
-        newdata = newdata,
-        type = "lp",
-        kint = kint,
-        posterior.summary = "median",
-        cint = FALSE
-      ))
-    },
-    numeric(nrow(newdata))
-  )
-  # With one row of `newdata`, vapply() returns a vector, which as.matrix()
-  # would turn into one column instead of one row (issue #22).
-  out <- matrix(out, nrow = nrow(newdata), ncol = n_thresholds)
+  blocks <- borm_draw_blocks(fit)
+  draws <- fit$draws
+  ndraws <- nrow(draws)
+  n_obs <- nrow(newdata)
+  intercepts <- draws[, blocks$alpha_cols, drop = FALSE]
+
+  xb <- if (length(blocks$beta_cols) == 0L) {
+    matrix(0, nrow = ndraws, ncol = n_obs)
+  } else {
+    X <- borm_design_matrix(fit, newdata = newdata, second = FALSE)
+    if (length(blocks$beta_names) > 0L) {
+      X <- X[, blocks$beta_names, drop = FALSE]
+    }
+    tcrossprod(draws[, blocks$beta_cols, drop = FALSE], X)
+  }
+
+  if (blocks$has_yde) {
+    Z <- borm_design_matrix(fit, newdata = newdata, second = TRUE)
+    tau <- draws[, blocks$tau_cols, drop = FALSE]
+    contractions <- yde_threshold_contractions(blocks$H, blocks$q)
+  }
+
+  out <- matrix(0, nrow = n_obs, ncol = blocks$ns)
+  for (m in seq_len(blocks$ns)) {
+    eta_m <- xb + intercepts[, m]
+    if (blocks$has_yde) {
+      eta_m <- eta_m + tcrossprod(tau %*% contractions[[m]], Z)
+    }
+    out[, m] <- apply(eta_m, 2L, stats::median)
+  }
   colnames(out) <- paste0("eta", seq_len(ncol(out)))
   rownames(out) <- rownames(newdata)
   out
-}
-
-plot_blrm_predict <- function(model, newdata, type, ...) {
-  if (!requireNamespace("rmsb", quietly = TRUE)) {
-    mostr_abort("Package 'rmsb' is required for `blrm` plotting.")
-  }
-
-  stats::predict(model, newdata = newdata, type = type, ...)
 }
 
 markov_vglm_link_matrix <- function(model, newdata) {

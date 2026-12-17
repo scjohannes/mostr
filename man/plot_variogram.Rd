@@ -66,9 +66,9 @@ Supplying it for trajectory data is an error.}
 separately within each observed stratum; rows with a missing value form
 their own stratum.}
 
-\item{seed}{Optional random seed for \code{blrm} posterior draw selection.}
+\item{seed}{Optional random seed for \code{borm} posterior draw selection.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{smooth}{Logical. If \code{TRUE}, add a loess smooth.}

@@ -140,8 +140,24 @@ stop_unsupported_orm_random_effects <- function() {
     "probabilities would describe only a participant whose random effect is 0, ",
     "which is not the average over participants, and the participant-clustered ",
     "standard errors would not account for the random effects. Refit without ",
-    "`cluster()` and `mix_re()` terms, or use `mostm(engine = \"blrm\")` with ",
+    "`cluster()` and `mix_re()` terms, or use `mostm(engine = \"borm\")` with ",
     "`cluster(id)` for a random intercept for each participant."
+  )
+}
+
+stop_unsupported_ocens <- function() {
+  mostr_abort(
+    "Censored responses (`Ocens()`) are not supported by mostr Markov SOP ",
+    "workflows. State occupancy recursion requires an observed discrete state ",
+    "at each visit to carry forward into the previous-state predictor. ",
+    "Use an uncensored discrete ordinal response instead."
+  )
+}
+
+stop_unsupported_borm_mix_re <- function() {
+  mostr_abort(
+    "`mix_re()` random-effect terms are not supported for `engine = \"borm\"`. ",
+    "Only normal random intercepts via bare `cluster(id)` are supported."
   )
 }
 
@@ -168,14 +184,14 @@ stop_no_fitted_states <- function() {
   )
 }
 
-# Only `rmsb::blrm()` fits have random effects, so `include_re = TRUE` on any
+# Only `rmsb::borm()` fits have random effects, so `include_re = TRUE` on any
 # other fit would otherwise be ignored without notice. Every public function
 # with an `include_re` argument calls this before doing any work.
-stop_include_re_without_blrm <- function(model, include_re) {
+stop_include_re_without_borm <- function(model, include_re) {
   if (!isTRUE(include_re)) {
     return(invisible(NULL))
   }
-  if (is_blrm_model(model)) {
+  if (is_borm_model(model)) {
     return(invisible(NULL))
   }
   fit <- sops_model_fit(model)
@@ -184,8 +200,8 @@ stop_include_re_without_blrm <- function(model, include_re) {
     class(fit)[1]
   mostr_abort(
     "`include_re = TRUE` adds each participant's random effect to the ",
-    "predictions, and only models fitted with `rmsb::blrm()` ",
-    "(`mostm(engine = \"blrm\")`) have random effects. This model was fitted ",
+    "predictions, and only models fitted with `rmsb::borm()` ",
+    "(`mostm(engine = \"borm\")`) have random effects. This model was fitted ",
     "with engine \"",
     engine,
     "\"; drop `include_re` or set it to FALSE."
@@ -352,7 +368,7 @@ stop_absorbing_start <- function(
 # this check a missing value reached the engines: vglm's
 # stats::model.matrix() dropped the row, so with two profiles the other
 # profile's probabilities filled both rows and were returned without a word,
-# and orm and blrm stopped with errors about invalid probabilities that named
+# and orm and borm stopped with errors about invalid probabilities that named
 # no column.
 stop_missing_predictors <- function(
   model,
@@ -371,7 +387,7 @@ stop_missing_predictors <- function(
       settings$time_var,
       settings$gap_var,
       settings$id_var,
-      if (is_blrm_model(model)) blrm_cluster_var(sops_model_fit(model)),
+      if (is_borm_model(model)) borm_cluster_var(sops_model_fit(model)),
       set_columns
     )
   )
