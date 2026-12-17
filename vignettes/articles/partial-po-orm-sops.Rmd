@@ -1,0 +1,625 @@
+---
+title: "Partial Proportional-Odds SOPs with the orm Engine"
+---
+
+```{r, include = FALSE}
+source("../_setup.R", local = TRUE)
+```
+
+A proportional-odds transition model assumes that each predictor shifts the
+log odds of being in a worse state by the same amount at every cut-point of
+the ordinal scale. For example, the effect of time on the odds of being in
+hospital or worse is assumed to equal its effect on the odds of death. When
+that assumption fails for one or more predictors, a *partial* proportional-odds
+model lets their effects vary across cut-points while keeping proportional odds
+for all remaining predictors.
+
+Starting with `rms` 8.3-0, `mostm(engine = "orm")` (the default engine) fits
+partial proportional-odds models directly with `rms::orm()` using two
+arguments that must be supplied together:
+
+- `yde`: a one-sided formula naming the predictors whose effects may vary
+  across state cut-points (for example `yde = ~ rms::lsp(time, 2)`);
+- `ytrans`: how those effects vary across the cut-points, ranging from a
+  single smooth trend across states (`function(y) as.numeric(y)`), to multiple
+  smooth basis columns (such as linear and quadratic terms), to a completely
+  unconstrained deviation at every cut-point above the first (`ytrans = "all"`).
+
+Like full proportional-odds fits in mostr, `engine = "orm"` uses the
+cumulative logit link (`family = "logistic"`, the default). For the
+constraint-matrix approach using `VGAM::vglm()`, see
+[the vglm partial proportional-odds article](partial-po-vglm-sops.html). For
+Bayesian partial proportional-odds models with `engine = "borm"`, which uses
+the same `yde` and `ytrans` syntax, see
+[the Bayesian article](bayesian-rmsb-sops.html).
+
+## Simulate data
+
+To make the `orm` and `vglm` approaches easy to compare directly, we use the
+same simulated clinical trial as in
+[the vglm partial proportional-odds article](partial-po-vglm-sops.html):
+1,000 participants followed daily for 28 days with `sim_markov("violet")`.
+Its trajectories resemble those of the
+[VIOLET trial](https://doi.org/10.1056/NEJMoa1911124) of vitamin D3 in
+critically ill adults, with starting states, ages, and SOFA (Sequential Organ
+Failure Assessment) scores drawn from the trial's participants. There are four
+ordered states:
+
+| State | Meaning |
+|---|---|
+| 1 | At home |
+| 2 | In hospital or another health care facility |
+| 3 | On a ventilator or with acute respiratory distress syndrome (ARDS) |
+| 4 | Dead |
+
+State 4 (death) is absorbing: passing `absorb = ABSORB` to `mostm()` records
+it on the fit so that every prediction keeps participants who die in state 4.
+Treated participants (`tx = 1`) have 0.8 times the odds of being in a worse
+state on any day ($\log(0.8) \approx -0.223$).
+
+The simulator itself is a partial proportional-odds model (see
+`?violet_preset`). Time follows a straight line whose slope changes after
+day 2, and both slopes differ across the three cut-points:
+
+- During days 1 and 2, each day lowers the log odds of being in hospital or
+  worse ($y \ge 2$) by 1.315 and of being on a ventilator/ARDS or dead
+  ($y \ge 3$) by 0.481, while raising the log odds of death ($y \ge 4$) by
+  0.412.
+- After day 2, the slope changes by $+1.384$, $+0.525$, and $-0.410$ at the
+  three cut-points, leaving all three post-day-2 slopes close to zero.
+
+Notice that the true slopes step by roughly $+0.85$ from one cut-point to the
+next before day 2, and by roughly $-0.90$ per cut-point after day 2 — nearly a
+straight line across the state numbers. This makes the data an ideal test bed
+for comparing constrained and unconstrained `ytrans` specifications.
+
+```{r setup}
+library(mostr)
+library(ggplot2)
+library(rms)
+library(VGAM)
+
+N_PARTICIPANTS <- 1000
+FOLLOW_UP <- 28
+N_DRAWS <- 100
+SEED <- 20261009
+STATE_LEVELS <- as.character(1:4)
+ABSORB <- "4"
+
+raw_data <- sim_markov(
+  "violet",
+  n = N_PARTICIPANTS,
+  times = seq_len(FOLLOW_UP),
+  treatment_effect = log(0.8),
+  seed = SEED
+)
+
+model_data <- prepare_markov_data(raw_data, absorb = 4)
+```
+
+## How `yde` and `ytrans` work
+
+For an ordinal outcome $Y \in \{1, \ldots, K\}$, a cumulative logit model has
+$K - 1$ cut-points $y \ge j$ ($j = 2, \ldots, K$). With `yde` and `ytrans`,
+`rms::orm()` models the log odds at cut-point $j$ as
+
+$$
+\operatorname{logit}\Pr(Y \ge j \mid \mathbf{x}, \mathbf{z}) =
+  \alpha_j + \mathbf{x}^\top \boldsymbol{\beta} +
+  \mathbf{z}^\top \mathbf{T}\,\mathbf{h}(j),
+$$
+
+where:
+
+- $\alpha_j$ is the intercept for cut-point $y \ge j$;
+- $\mathbf{x}$ holds the predictors in `formula`, with slopes
+  $\boldsymbol{\beta}$ shared across all cut-points;
+- $\mathbf{z}$ holds the predictors named in `yde`;
+- $\mathbf{h}(j)$ is the vector of $m$ basis values returned by `ytrans` for
+  state $j$;
+- $\mathbf{T}$ is the matrix of deviation coefficients estimated alongside
+  $\boldsymbol{\beta}$, adding $m$ extra parameters for each column of
+  $\mathbf{z}$.
+
+When a predictor appears in both `formula` and `yde`, its effective log-odds
+slope at cut-point $y \ge j$ is the sum of its main-effect slope in
+$\boldsymbol{\beta}$ and its threshold-specific shift
+$\mathbf{T}_{r\cdot}\,\mathbf{h}(j)$.
+
+## Fit proportional-odds and partial proportional-odds models
+
+All models below include treatment, the previous state (`yprev`), age, SOFA
+score, and a linear spline in time with a single knot at day 2,
+`rms::lsp(time, 2)`. That spline creates two columns — `time` and
+`pmax(time - 2, 0)` (labeled `time'` by `rms`) — matching the time trend in
+the simulator and working seamlessly with both `engine = "orm"` and
+`engine = "vglm"`. For splines and polynomials in `formula` or `yde` with
+`engine = "orm"`, always use `rms` helpers such as `rms::lsp()`,
+`rms::rcs()`, and `rms::pol()` rather than `splines::ns()`, `splines::bs()`,
+or `stats::poly()`, because `rms` stores its knot locations on the fit and
+reuses them consistently during prediction.
+
+We start with the full proportional-odds baseline (`yde` omitted):
+
+```{r fit-po}
+form <- ordered(y) ~ tx + rms::lsp(time, 2) + yprev + age + sofa
+
+fit_po <- mostm(
+  form,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "orm"
+)
+```
+
+Next we fit all three `ytrans` patterns for `yde = ~ rms::lsp(time, 2)`.
+
+### Option 1: Constrained linear across thresholds (1-column `ytrans`)
+
+Setting `ytrans = function(y) as.numeric(y)` lets each `yde` column's log-odds
+slope vary linearly with the numeric state value ($j = 2, 3, 4$). This adds
+only **one** extra parameter per `yde` column — here 2 extra parameters in
+total (one for `time`, one for `time'`). The same syntax works with smooth
+restricted cubic splines in `yde`, such as `yde = ~ rms::rcs(time, 3)`, when
+you do not know in advance where a time trend bends.
+
+```{r fit-lin}
+fit_lin <- mostm(
+  form,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "orm",
+  yde = ~ rms::lsp(time, 2),
+  ytrans = function(y) as.numeric(y)
+)
+```
+
+### Option 2: Flexible smooth across thresholds (multi-column `ytrans`)
+
+Returning a matrix from `ytrans` allows nonlinear variation across thresholds,
+such as linear and quadratic terms in the state number. Always write `ytrans`
+as a **self-contained function**: pass any constants (such as the centering
+value `center = 3` below) as formal default arguments rather than reading
+objects from the surrounding workspace. That guarantees that later predictions
+and bootstrap refits evaluate `ytrans` identically.
+
+```{r fit-quad}
+fit_quad <- mostm(
+  form,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "orm",
+  yde = ~ rms::lsp(time, 2),
+  ytrans = function(y, center = 3) {
+    yn <- as.numeric(y) - center
+    cbind(lin = yn, quad = yn^2)
+  }
+)
+```
+
+On a four-state scale there are three cut-points ($y \ge 2$, $y \ge 3$,
+$y \ge 4$), so a constant main effect plus two threshold columns (`lin` and
+`quad`) spans all three cut-points and matches an unconstrained fit. On a
+finer scale — for instance, an eight-state scale with seven cut-points — the
+same two-column `ytrans` adds only 2 parameters per `yde` column instead of 6,
+giving a smooth middle ground between linear and unconstrained partial
+proportional odds.
+
+### Option 3: Fully unconstrained (`ytrans = "all"`)
+
+Setting `ytrans = "all"` assigns one free deviation parameter to every
+cut-point above the first threshold ($y \ge 3$ and $y \ge 4$, using $y \ge 2$
+as the reference threshold). Each column in `yde` therefore gets its own
+unrestricted slope at every cut-point.
+
+```{r fit-all}
+fit_all <- mostm(
+  form,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "orm",
+  yde = ~ rms::lsp(time, 2),
+  ytrans = "all"
+)
+```
+
+### Compare model fit and recovered time slopes
+
+We compare the four `orm` fits by parameter count, log-likelihood, AIC
+(which penalizes each coefficient by 2), and BIC (which penalizes each
+coefficient by $\log N$, where $N$ is the number of fitted transition rows).
+Lower AIC and BIC values indicate a better balance of fit and complexity.
+
+```{r compare-orm-models}
+orm_models <- list(
+  "Proportional odds" = fit_po,
+  "Linear ytrans (1-col)" = fit_lin,
+  "Quadratic ytrans (2-col)" = fit_quad,
+  'Unconstrained (ytrans = "all")' = fit_all
+)
+
+n_obs <- nrow(fit_po$data$fit)
+model_summary <- data.frame(
+  model = names(orm_models),
+  coefficients = vapply(orm_models, function(m) length(coef(m)), integer(1)),
+  logLik = vapply(orm_models, function(m) as.numeric(logLik(m)), numeric(1)),
+  row.names = NULL
+)
+model_summary$AIC <- -2 * model_summary$logLik + 2 * model_summary$coefficients
+model_summary$BIC <- -2 * model_summary$logLik +
+  log(n_obs) * model_summary$coefficients
+model_summary
+```
+
+Two results stand out:
+
+1. **Constrained linear `ytrans` wins on both AIC and BIC.** Adding just 2
+   parameters raises the log-likelihood by nearly 18 points (likelihood-ratio
+   statistic $2\Delta\ell \approx 35.9$ on 2 degrees of freedom), lowering AIC
+   by 31.9 and BIC by 15.6 compared with full proportional odds.
+2. **Adding curvature beyond linear buys very little here.** Moving from
+   linear `ytrans` to `ytrans = "all"` (or the equivalent 2-column quadratic
+   on 4 states) adds 2 more parameters for only 0.78 points of log-likelihood,
+   so both AIC and BIC favor the parsimonious linear `ytrans` model.
+
+Inspecting the implied cut-point-specific slopes shows why: the linear
+`ytrans` model tracks the true simulated slopes closely at all three
+cut-points, while the full proportional-odds model collapses opposite-signed
+trends into a single compromise.
+
+```{r compare-slopes}
+coef_po <- coef(fit_po)
+coef_lin <- coef(fit_lin)
+coef_all <- coef(fit_all)
+
+# In fit_lin, the two yde deviation coefficients sit at the end of coef().
+tau_lin <- tail(coef_lin, 2)
+cuts <- 2:4
+
+data.frame(
+  term = rep(c("time (days 1-2)", "after day 2"), each = 3),
+  cutpoint = rep(c("y >= 2", "y >= 3", "y >= 4"), 2),
+  PO = round(c(rep(coef_po[["time"]], 3), rep(coef_po[["time'"]], 3)), 3),
+  Linear = round(c(
+    coef_lin[["time"]] + tau_lin[[1]] * cuts,
+    coef_lin[["time'"]] + tau_lin[[2]] * cuts
+  ), 3),
+  Unconstrained = round(c(
+    coef_all[["time"]],
+    coef_all[["time"]] + coef_all[["time * 3"]],
+    coef_all[["time"]] + coef_all[["time * 4"]],
+    coef_all[["time'"]],
+    coef_all[["time'"]] + coef_all[["time' * 3"]],
+    coef_all[["time'"]] + coef_all[["time' * 4"]]
+  ), 3),
+  simulated = c(-1.315, -0.481, 0.412, 1.384, 0.525, -0.410)
+)
+```
+
+All four models recover the true treatment log-odds ratio
+($\log(0.8) \approx -0.223$) closely:
+
+```{r compare-tx}
+c(
+  PO = coef_po[["tx"]],
+  Linear = coef_lin[["tx"]],
+  Unconstrained = coef_all[["tx"]],
+  simulated = log(0.8)
+)
+```
+
+Comparing point-estimate state occupancy probabilities against the observed
+proportions in the control arm confirms that the linear `ytrans` model removes
+the proportional-odds bias in hospital stay and early mortality:
+
+```{r sops-vs-observed, fig.width = 8, fig.height = 6}
+sop_po_pt <- avg_sops(fit_po, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
+sop_lin_pt <- avg_sops(fit_lin, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
+
+observed <- as.data.frame(
+  prop.table(
+    table(
+      tx = raw_data$tx,
+      time = raw_data$time,
+      state = factor(raw_data$y, levels = STATE_LEVELS)
+    ),
+    margin = c(1, 2)
+  ),
+  responseName = "estimate"
+)
+observed$tx <- as.numeric(as.character(observed$tx))
+observed$time <- as.integer(as.character(observed$time))
+
+sop_check <- rbind(
+  data.frame(source = "Observed", observed[, c("tx", "time", "state", "estimate")]),
+  data.frame(source = "Proportional odds", as.data.frame(sop_po_pt)[, c("tx", "time", "state", "estimate")]),
+  data.frame(source = "Partial PO (orm linear ytrans)", as.data.frame(sop_lin_pt)[, c("tx", "time", "state", "estimate")])
+)
+sop_check$source <- factor(
+  sop_check$source,
+  levels = c("Observed", "Proportional odds", "Partial PO (orm linear ytrans)")
+)
+
+ggplot(
+  subset(sop_check, tx == 0),
+  aes(time, estimate, colour = source, linetype = source)
+) +
+  geom_line() +
+  facet_wrap(~state, scales = "free_y", labeller = label_both, ncol = 2) +
+  labs(
+    x = "Day",
+    y = "State occupancy probability",
+    colour = NULL,
+    linetype = NULL,
+    title = "Control arm: observed proportions vs. orm fits"
+  ) +
+  theme(legend.position = "bottom")
+```
+
+## Compare with `engine = "vglm"`
+
+When `ytrans = "all"`, `engine = "orm"` fits the exact same unconstrained
+partial proportional-odds model as `engine = "vglm"` with
+`parallel = FALSE ~ rms::lsp(time, 2)`, only parameterized as a reference
+slope at $y \ge 2$ plus deviations at $y \ge 3$ and $y \ge 4$ instead of three
+separate threshold slopes. Fitting the equivalent `vglm` model lets us verify
+directly that both engines agree on the log-likelihood, averaged SOPs, and
+participant-clustered standard errors.
+
+```{r fit-vglm}
+fit_vglm <- mostm(
+  form,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "vglm",
+  family = VGAM::cumulative(
+    reverse = TRUE,
+    parallel = FALSE ~ rms::lsp(time, 2)
+  )
+)
+
+# Log-likelihood agreement
+c(
+  orm_all = as.numeric(logLik(fit_all)),
+  vglm = as.numeric(logLik(fit_vglm)),
+  abs_diff = abs(as.numeric(logLik(fit_all)) - as.numeric(logLik(fit_vglm)))
+)
+```
+
+Next we check the averaged SOPs across both treatment arms, all 28 days, and
+all four states (224 probabilities in total):
+
+```{r compare-sops-vglm}
+sop_all_pt <- avg_sops(fit_all, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
+sop_vglm_pt <- avg_sops(fit_vglm, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
+
+max(abs(sop_all_pt$estimate - sop_vglm_pt$estimate))
+```
+
+Both engines also produce the same participant-clustered standard errors from
+`vcov()`. We verify this first for the shared proportional-odds coefficients
+and intercepts, and then for the cut-point-specific time slopes (where
+`fit_all`'s slope at $y \ge 3$ is `time + time * 3`, and at $y \ge 4$ is
+`time + time * 4`):
+
+```{r compare-se-vglm}
+se_orm <- sqrt(diag(vcov(fit_all)))
+se_vglm <- sqrt(diag(vcov(fit_vglm)))
+
+shared_orm <- c("y>=2", "y>=3", "y>=4", "tx", "yprev=2", "yprev=3", "age", "sofa")
+shared_vglm <- c("(Intercept):1", "(Intercept):2", "(Intercept):3", "tx", "yprev2", "yprev3", "age", "sofa")
+
+data.frame(
+  term = shared_orm,
+  orm_se = round(unname(se_orm[shared_orm]), 6),
+  vglm_se = round(unname(se_vglm[shared_vglm]), 6),
+  abs_diff = signif(abs(unname(se_orm[shared_orm]) - unname(se_vglm[shared_vglm])), 3)
+)
+
+# Map orm's reference slope + deviation into threshold-specific slopes and SEs
+V_all <- vcov(fit_all)
+slope_and_se <- function(terms) {
+  w <- numeric(length(coef_all))
+  names(w) <- names(coef_all)
+  w[terms] <- 1
+  c(est = sum(w * coef_all), se = sqrt(drop(t(w) %*% V_all %*% w)))
+}
+
+orm_slopes <- rbind(
+  slope_and_se("time"),
+  slope_and_se(c("time", "time * 3")),
+  slope_and_se(c("time", "time * 4")),
+  slope_and_se("time'"),
+  slope_and_se(c("time'", "time' * 3")),
+  slope_and_se(c("time'", "time' * 4"))
+)
+vglm_time_names <- c(
+  "rms::lsp(time, 2)time:1", "rms::lsp(time, 2)time:2", "rms::lsp(time, 2)time:3",
+  "rms::lsp(time, 2)time':1", "rms::lsp(time, 2)time':2", "rms::lsp(time, 2)time':3"
+)
+
+data.frame(
+  term = rep(c("time", "after day 2"), each = 3),
+  cutpoint = rep(c("y >= 2", "y >= 3", "y >= 4"), 2),
+  orm_est = round(orm_slopes[, "est"], 5),
+  vglm_est = round(unname(coef(fit_vglm)[vglm_time_names]), 5),
+  orm_se = round(orm_slopes[, "se"], 5),
+  vglm_se = round(unname(se_vglm[vglm_time_names]), 5)
+)
+```
+
+Log-likelihoods, averaged SOPs, and participant-clustered standard errors
+match closely between the two engines.
+
+### When to choose `orm` vs. `vglm`
+
+- **Choose `engine = "orm"`** when you want parsimonious smooth shapes across
+  thresholds (`ytrans` with 1 or 2 basis columns instead of one free parameter
+  per cut-point), tight integration with `rms` splines (`rms::rcs()`,
+  `rms::lsp()`), fast maximum-likelihood estimation via `rms::orm.fit()`
+  (typically seconds even on tens of thousands of transition rows), or a
+  specification that transfers directly to a Bayesian model with
+  `engine = "borm"`.
+- **Choose `engine = "vglm"`** when you need custom per-column constraint
+  matrices — for example, forcing two specific thresholds to share a slope
+  while letting a third differ, or assigning distinct constraint matrices to
+  individual basis columns of a spline term.
+
+## Full `mostr` workflow on the `orm` partial proportional-odds fit
+
+We now carry our best-fitting parsimonious model, `fit_lin`, through the full
+estimation and plotting workflow: daily SOPs, expected days spent in each
+state, and arm-to-arm treatment comparisons.
+
+### Confidence intervals for partial proportional-odds fits
+
+`inferences()` supports several interval methods, and choosing among them
+comes down to what sources of uncertainty you want to include:
+
+- **`method = "mvn"` (the default):** draws coefficient vectors from a
+  multivariate normal distribution centered on the fitted estimates with the
+  participant-clustered covariance matrix `vcov(fit_lin)`, and recomputes the
+  summary for each draw. This reflects uncertainty from estimating the model
+  coefficients while treating the participants' starting states and covariates
+  as given (conditional variance). It is fast because the model is not refitted.
+- **`method = "bootstrap"` and `method = "fwb"`:** resample or reweight whole
+  participants and refit the model in each draw, accounting for both
+  coefficient estimation and which participants were sampled (unconditional
+  uncertainty). See
+  [the MVN-versus-bootstrap article](mvn-vs-bootstrap-orm-sops.html) and
+  [the fractional weighted bootstrap article](fractional-weighted-bootstrap-sops.html).
+- **`method = "delta"`:** analytical confidence intervals are currently
+  available only for full proportional-odds models; calling
+  `inferences(..., method = "delta")` on an `orm` fit with `yde` stops with a
+  message directing you to `method = "mvn"` or `method = "bootstrap"`.
+
+We use `N_DRAWS = 100` multivariate-normal draws below so this article builds
+quickly; use 1,000 or more draws in a real analysis for stable interval limits.
+
+### Daily state occupancy probabilities
+
+```{r workflow-sops, fig.width = 8, fig.height = 5}
+sop_lin <- avg_sops(
+  fit_lin,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP)
+) |>
+  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+
+plot_sops(
+  sop_lin,
+  geom = "line",
+  facet_var = NULL,
+  linetype_var = "tx"
+) +
+  labs(
+    x = "Day",
+    y = "State occupancy probability",
+    title = "Estimated daily SOPs by arm (orm linear ytrans)"
+  )
+```
+
+### Expected time in each state
+
+`avg_state_time()` sums each arm's daily SOPs over the 28-day follow-up to
+estimate the expected number of days participants spend in each state:
+
+```{r workflow-state-time}
+state_days <- avg_state_time(
+  fit_lin,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP)
+) |>
+  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+
+state_days
+```
+
+### Treatment comparisons
+
+`avg_comparisons()` computes arm-to-arm differences (treated minus control) on
+either the daily SOP scale (`estimand = "sop"`) or the expected-days scale
+(`estimand = "time_in_state"`), and `plot_comparisons()` visualizes both with
+confidence bands or intervals:
+
+```{r workflow-comparisons-sop, fig.width = 8, fig.height = 5}
+cmp_sop <- avg_comparisons(
+  fit_lin,
+  variables = list(tx = c(0, 1)),
+  estimand = "sop",
+  times = seq_len(FOLLOW_UP)
+) |>
+  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+
+plot_comparisons(cmp_sop, facet_var = "state_set") +
+  labs(
+    x = "Day",
+    y = "Difference in SOP (treated - control)",
+    title = "Daily treatment effect on state occupancy probabilities"
+  )
+```
+
+```{r workflow-comparisons-tis, fig.width = 7, fig.height = 4}
+cmp_days <- avg_comparisons(
+  fit_lin,
+  variables = list(tx = c(0, 1)),
+  estimand = "time_in_state",
+  times = seq_len(FOLLOW_UP)
+) |>
+  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+
+cmp_days
+
+plot_comparisons(cmp_days) +
+  labs(
+    x = "State",
+    y = "Difference in expected days (treated - control)",
+    title = "Treatment effect on expected days in each state over 28 days"
+  )
+```
+
+Over the 28-day follow-up, treated participants are expected to spend nearly
+two additional days at home (state 1) and fewer days in hospital, on a
+ventilator, or dead (states 2 through 4).
+
+## Practical note: crossed thresholds
+
+In a full proportional-odds model, the linear predictors at adjacent
+cut-points stay separated by the constant intercept gap
+$\alpha_j - \alpha_{j+1} > 0$, so every state always receives a non-negative
+probability. In a partial proportional-odds model, the slopes differ across
+cut-points, so at covariate values far outside the observed data — or in
+extreme simulation or bootstrap draws — two cut-points can cross
+($\eta_{y \ge j+1} > \eta_{y \ge j}$). When that happens, the implied
+probability for state $j$,
+
+$$
+\Pr(Y = j \mid \mathbf{x}, \mathbf{z}) =
+  \operatorname{logit}^{-1}(\eta_{y \ge j}) -
+  \operatorname{logit}^{-1}(\eta_{y \ge j+1}),
+$$
+
+becomes negative, and valid state occupancy probabilities are not defined.
+
+`mostr` never silently clips negative state probabilities to zero (only
+floating-point rounding noise between $-10^{-10}$ and $0$ is rounded to zero).
+Instead, `sops()`, `avg_sops()`, `avg_state_time()`, `avg_comparisons()`, and
+`inferences()` stop with an error (`mostr_crossed_thresholds`) that reports
+for how many profiles and at which visit the crossing occurred, and — during
+`inferences()` — in how many simulation draws or bootstrap samples. If you
+encounter this error:
+
+1. **Check the prediction profiles and follow-up horizon:** confirm that no
+   covariate value in `newdata` or `variables` lies well outside the fitted
+   data range, and that `times` does not extrapolate a non-proportional time
+   trend far beyond observed follow-up.
+2. **Simplify the threshold-varying terms:** moving from `ytrans = "all"` to a
+   constrained 1-column `ytrans` (such as `function(y) as.numeric(y)`), or
+   keeping only predictors with strong evidence of non-proportional odds in
+   `yde`, reduces the chance of thresholds crossing in sparse regions of the
+   data.
