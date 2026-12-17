@@ -43,14 +43,17 @@ test_that("each engine stores its fitting data and the patient ID column", {
       check = function(fit) expect_s3_class(fit, "mostm_orm")
     )
   )
-  if (requireNamespace("rmsb", quietly = TRUE)) {
+  if (
+    requireNamespace("rmsb", quietly = TRUE) &&
+      exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)
+  ) {
     # `standata = TRUE` prepares the data for Stan without sampling.
     engines <- c(engines, list(list(
-      label = "blrm with `subset`",
-      args = list(ordered(y) ~ time + tx + yprev, standata = TRUE, engine = "blrm"),
+      label = "borm with `subset`",
+      args = list(ordered(y) ~ time + tx + yprev, standata = TRUE, engine = "borm"),
       last_time = 3,
       check = function(fit) {
-        expect_s3_class(fit, "mostm_blrm")
+        expect_s3_class(fit, "mostm_borm")
         expect_type(fit$fit, "list")
       }
     )))
@@ -240,7 +243,7 @@ test_that("the orm engine stores fitting data and applies robust covariance", {
   expect_true(all(subset_fit$data$fit$time <= 4))
 })
 
-test_that("the blrm engine stores fitting data without sampling when requested", {
+test_that("the borm engine stores fitting data without sampling when requested", {
   skip_on_cran()
   skip_if_not_installed("rms")
   skip_if_not_installed("rmsb")
@@ -253,10 +256,10 @@ test_that("the blrm engine stores fitting data without sampling when requested",
     absorb = 6,
     subset = time <= 3,
     standata = TRUE,
-    engine = "blrm"
+    engine = "borm"
   )
 
-  expect_s3_class(fit, "mostm_blrm")
+  expect_s3_class(fit, "mostm_borm")
   expect_type(fit$fit, "list")
   expect_equal(fit$settings$id_var, "id")
   expect_equal(nrow(fit$data$fit), sum(data$time <= 3))
@@ -269,7 +272,7 @@ test_that("the blrm engine stores fitting data without sampling when requested",
       id_var = "id",
       absorb = 6,
       standata = TRUE,
-      engine = "blrm"
+      engine = "borm"
     ),
     "offset"
   )

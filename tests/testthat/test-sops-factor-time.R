@@ -327,7 +327,7 @@ test_that("interpolate_sops gives individual profiles one-hot baselines", {
 test_that("interpolate_sops takes percentile intervals from interpolated stored draws", {
   skip_on_cran()
   simulated <- add_interpolation_draws(make_interpolation_case())
-  # blrm results store posterior draws next to their intervals.
+  # borm results store posterior draws next to their intervals.
   posterior <- add_interpolation_intervals(make_interpolation_case())
   attr(posterior, "draws") <- attr(simulated, "draws")
   attr(posterior, "method") <- "posterior"

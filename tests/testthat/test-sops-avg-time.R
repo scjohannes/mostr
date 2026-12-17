@@ -421,14 +421,14 @@ test_that("posterior medians and intervals are calculated after time reduction",
     c(-0.4, -2, 0, 0.2)
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time")
-  model <- fake_blrm(coefficients)
+  model <- fake_borm(coefficients)
   profiles <- data.frame(
     id = c("a", "b"),
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:3),
     time = 1
   )
-  local_mocked_bindings(blrm_design_matrix = fake_blrm_design(c("tx", "time")))
+  local_mocked_bindings(borm_design_matrix = fake_borm_design(c("tx", "time")))
   avg <- avg_sops(
     model,
     newdata = profiles,
@@ -484,14 +484,14 @@ test_that("posterior average times keep the requested state-set order", {
     c(-0.4, -2, 0, 0.2)
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time")
-  model <- fake_blrm(coefficients)
+  model <- fake_borm(coefficients)
   profiles <- data.frame(
     id = c("a", "b"),
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:3),
     time = 1
   )
-  local_mocked_bindings(blrm_design_matrix = fake_blrm_design(c("tx", "time")))
+  local_mocked_bindings(borm_design_matrix = fake_borm_design(c("tx", "time")))
   result <- avg_state_time(
     model,
     newdata = profiles,
@@ -516,7 +516,7 @@ test_that("posterior average times keep the requested state-set order", {
   expect_identical(comparison$state_set, c("zeta", "alpha"))
 })
 
-test_that("time_in_state() keeps blrm point totals without draws, with NA limits and a warning naming `return_draws = TRUE`", {
+test_that("time_in_state() keeps borm point totals without draws, with NA limits and a warning naming `return_draws = TRUE`", {
   # Posterior SOPs computed with the default `return_draws = FALSE` carry
   # `conf.low`, `conf.high` and `std.error` but no draws. Limits of a total
   # cannot be summed from the limits of its SOPs, so they need the draws;
@@ -527,14 +527,14 @@ test_that("time_in_state() keeps blrm point totals without draws, with NA limits
     c(-0.4, -2, 0, 0.2)
   )
   colnames(coefficients) <- c("y>=2", "y>=3", "tx", "time")
-  model <- fake_blrm(coefficients)
+  model <- fake_borm(coefficients)
   profiles <- data.frame(
     id = c("a", "b"),
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:3),
     time = 1
   )
-  local_mocked_bindings(blrm_design_matrix = fake_blrm_design(c("tx", "time")))
+  local_mocked_bindings(borm_design_matrix = fake_borm_design(c("tx", "time")))
 
   for (fn in c("sops", "avg_sops")) {
     predict <- get(fn)

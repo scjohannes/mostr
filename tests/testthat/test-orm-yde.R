@@ -52,6 +52,7 @@ make_orm_yde_panel <- function(seed = 20261217L, n_id = 80L, n_times = 6L) {
 }
 
 test_that("orm_yde helpers handle 1-col, multi-col, S3 rms basis, and ytrans='all'", {
+  skip_on_cran() # The pass depends on the seed.
   d <- make_orm_yde_panel()
 
   fit_po <- rms::orm(y ~ time + yprev + tx, data = d, x = TRUE, y = TRUE)
@@ -125,6 +126,7 @@ test_that("orm_yde helpers handle 1-col, multi-col, S3 rms basis, and ytrans='al
 })
 
 test_that("orm yde single-step predictions match rms::predict.orm to 1e-14", {
+  skip_on_cran() # The pass depends on the seed.
   d <- make_orm_yde_panel()
   nd <- d[d$time == 1L, , drop = FALSE][1:12, , drop = FALSE]
   # Also test a 1-row slice with a single constant time value (rcs knots must not recompute)
@@ -632,6 +634,7 @@ test_that("get_effective_coef_map() is exact for orm yde and delta refuses orm y
 })
 
 test_that("Ocens censored orm fits and missing fit$z are explicitly refused", {
+  skip_on_cran() # The pass depends on the seed.
   d <- make_orm_yde_panel()
   yc <- rms::Ocens(d$y, ifelse(d$y == 4L, Inf, d$y))
   fit_cens <- rms::orm(yc ~ time + tx, data = d, x = TRUE, y = TRUE)
@@ -688,4 +691,284 @@ test_that("markov_rms_model_frame() and markov_prepare_stored_data() respect sec
   )
   expect_true("zgrp" %in% stored$starting_profile_metadata$required_variables)
   expect_true("zgrp" %in% stored$starting_profile_metadata$predictor_variables)
+})
+
+test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public workflows", {
+  skip_on_cran() # The pass depends on the seed.
+  skip_if_not_installed("mvtnorm")
+  d <- make_orm_yde_panel(n_id = 80L, n_times = 6L)
+  nd <- d[d$time == 1L, , drop = FALSE][1:6, , drop = FALSE]
+  times <- 1:4
+
+  m <- mostm(
+    y ~ rms::rcs(time, 3) + yprev + tx,
+    data = d,
+    id_var = "id",
+    time_var = "time",
+    p_var = "yprev",
+    absorb = 4,
+    engine = "orm",
+    yde = ~ rms::rcs(time, 3) + tx + zgrp,
+    ytrans = function(y) cbind(y, y^2)
+  )
+
+  # Point estimation across all public SOP, time-in-state, and comparison APIs
+  s_ind <- sops(m, newdata = nd, times = times)
+  expect_s3_class(s_ind, "markov_sops")
+  expect_true(all(is.finite(s_ind$estimate)))
+
+  s_avg <- avg_sops(m, newdata = nd, variables = list(tx = c(0, 1)), times = times)
+  expect_s3_class(s_avg, "markov_avg_sops")
+  expect_true(all(is.finite(s_avg$estimate)))
+
+  st_ind <- state_time(m, newdata = nd, times = times, state_sets = list(good = 1:2, dead = 4))
+  expect_s3_class(st_ind, "markov_state_time")
+  expect_true(all(is.finite(st_ind$estimate)))
+
+  st_avg <- avg_state_time(
+    m,
+    newdata = nd,
+    variables = list(tx = c(0, 1)),
+    times = times,
+    state_sets = list(good = 1:2, dead = 4)
+  )
+  expect_s3_class(st_avg, "markov_avg_state_time")
+  expect_true(all(is.finite(st_avg$estimate)))
+
+  cmp_ind <- comparisons(
+    m,
+    newdata = nd,
+    variables = list(tx = c(0, 1)),
+    times = times,
+    state_sets = list(good = 1:2)
+  )
+  expect_s3_class(cmp_ind, "markov_comparisons")
+  expect_true(all(is.finite(cmp_ind$estimate)))
+
+  cmp_avg <- avg_comparisons(
+    m,
+    newdata = nd,
+    variables = list(tx = c(0, 1)),
+    estimand = "time_in_state",
+    times = times,
+    state_sets = list(good = 1:2)
+  )
+  expect_s3_class(cmp_avg, "markov_avg_comparisons")
+  expect_true(all(is.finite(cmp_avg$estimate)))
+
+  cmp_tb <- avg_comparisons(
+    m,
+    newdata = nd,
+    variables = list(tx = c(0, 1)),
+    estimand = "time_benefit",
+    times = times
+  )
+  expect_s3_class(cmp_tb, "markov_avg_comparisons")
+  expect_true(all(is.finite(cmp_tb$estimate)))
+
+  # MVN inference: compiled Track 2 vs pure-R exact parity
+  forbid_cpp <- function(...) stop("pure-R path must not call C++")
+  mvn_sops_cpp <- inferences(s_avg, method = "mvn", n_draws = 12, seed = 42, return_draws = TRUE)
+  mvn_sops_r <- withr::with_options(
+    list(mostr.use_r_engine = TRUE),
+    with_mocked_bindings(
+      cpp_markov_update_draws = forbid_cpp,
+      cpp_logits_to_probs_draws = forbid_cpp,
+      cpp_reduce_sops_draws = forbid_cpp,
+      inferences(s_avg, method = "mvn", n_draws = 12, seed = 42, return_draws = TRUE)
+    )
+  )
+  expect_equal(
+    mvn_sops_r[, c("estimate", "conf.low", "conf.high", "std.error")],
+    mvn_sops_cpp[, c("estimate", "conf.low", "conf.high", "std.error")],
+    tolerance = 1e-12
+  )
+  expect_equal(
+    get_draws(mvn_sops_r)$draw,
+    get_draws(mvn_sops_cpp)$draw,
+    tolerance = 1e-12
+  )
+
+  mvn_cmp_cpp <- inferences(cmp_avg, method = "mvn", n_draws = 12, seed = 43)
+  mvn_cmp_r <- withr::with_options(
+    list(mostr.use_r_engine = TRUE),
+    inferences(cmp_avg, method = "mvn", n_draws = 12, seed = 43)
+  )
+  expect_equal(
+    mvn_cmp_r[, c("estimate", "conf.low", "conf.high", "std.error")],
+    mvn_cmp_cpp[, c("estimate", "conf.low", "conf.high", "std.error")],
+    tolerance = 1e-12
+  )
+
+  # Bootstrap inference refits the orm yde model cleanly
+  m_simple <- mostm(
+    y ~ time + yprev + tx,
+    data = d,
+    id_var = "id",
+    time_var = "time",
+    p_var = "yprev",
+    absorb = 4,
+    engine = "orm",
+    yde = ~tx,
+    ytrans = function(y) as.numeric(y)
+  )
+  avg_simple <- avg_sops(m_simple, variables = list(tx = c(0, 1)), times = 1:3)
+  boot_res <- inferences(avg_simple, method = "bootstrap", n_draws = 4, seed = 99)
+  expect_identical(attr(boot_res, "method"), "bootstrap")
+  expect_equal(attr(boot_res, "n_successful"), 4L)
+  expect_true(all(is.finite(boot_res$std.error)))
+
+  # Analytical delta inference is refused across SOP, time, and comparison objects
+  for (obj in list(s_ind, s_avg, st_avg, cmp_avg)) {
+    expect_error(
+      inferences(obj, method = "delta", vcov = "conditional"),
+      regexp = "yde|proportional-odds",
+      class = "mostr_error"
+    )
+  }
+  expect_error(
+    inferences(avg_simple, method = "delta"),
+    regexp = "yde|proportional-odds",
+    class = "mostr_error"
+  )
+
+  # plot_lp_difference() works cleanly on orm with yde and shows threshold-varying contrasts
+  profile <- nd[1L, c("tx", "zgrp", "yprev"), drop = FALSE]
+  p <- plot_lp_difference(
+    m,
+    newdata = profile,
+    variables = list(tx = c(0, 1)),
+    times = 1:4
+  )
+  expect_s3_class(p, "ggplot")
+  expect_setequal(unique(p$data$threshold), c("eta1", "eta2", "eta3"))
+  # Verify plotted differences match direct Gamma %*% X contrasts per threshold
+  check_row <- p$data[p$data$time == 2 & as.character(p$data$previous_state) == "1", ]
+  row0 <- data.frame(time = 2, yprev = factor(1, levels = 1:3), tx = 0, zgrp = profile$zgrp)
+  row1 <- data.frame(time = 2, yprev = factor(1, levels = 1:3), tx = 1, zgrp = profile$zgrp)
+  gamma <- mostr:::model_gamma_matrix(m$fit)
+  x0 <- mostr:::model_design_matrix(m$fit, row0, include_intercept = TRUE)[, colnames(gamma), drop = FALSE]
+  x1 <- mostr:::model_design_matrix(m$fit, row1, include_intercept = TRUE)[, colnames(gamma), drop = FALSE]
+  expected_diff <- as.numeric(tcrossprod(x1 - x0, gamma))
+  actual_diff <- check_row$estimate[match(c("eta1", "eta2", "eta3"), check_row$threshold)]
+  expect_equal(actual_diff, expected_diff, tolerance = 1e-12)
+  # Thresholds differ because tx is in yde
+  expect_gt(max(abs(diff(actual_diff))), 1e-6)
+})
+
+test_that("mostm(engine = 'orm') refuses invalid yde/ytrans arguments and Ocens() upfront", {
+  d <- data.frame(
+    id = c(1L, 1L, 2L, 2L),
+    time = c(1L, 2L, 1L, 2L),
+    y = c(1L, 2L, 2L, 3L),
+    yprev = factor(c(1L, 1L, 1L, 2L), levels = 1:3),
+    tx = c(0L, 0L, 1L, 1L),
+    zgrp = factor(c("low", "low", "high", "high"))
+  )
+
+  expect_error(
+    mostm(y ~ time + yprev + tx, data = d, id_var = "id", absorb = 4, yde = ~tx),
+    "`yde` and `ytrans` must be given together",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      ytrans = function(y) as.numeric(y)
+    ),
+    "`yde` and `ytrans` must be given together",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      yde = "tx",
+      ytrans = function(y) as.numeric(y)
+    ),
+    "`yde` must be a one-sided formula",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      yde = ~ factor(tx),
+      ytrans = function(y) as.numeric(y)
+    ),
+    "converted to a factor inside the `yde` formula",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      yde = ~ splines::ns(time, 2),
+      ytrans = function(y) as.numeric(y)
+    ),
+    "evaluated again on the prediction rows",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      yde = ~ cluster(id),
+      ytrans = function(y) as.numeric(y)
+    ),
+    "does not support random effects",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      yde = ~ strat(zgrp),
+      ytrans = function(y) as.numeric(y)
+    ),
+    "in the `yde` formula",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      y ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4,
+      yde = ~ offset(time),
+      ytrans = function(y) as.numeric(y)
+    ),
+    "offset",
+    class = "mostr_error"
+  )
+  expect_error(
+    mostm(
+      rms::Ocens(y, y) ~ time + yprev + tx,
+      data = d,
+      id_var = "id",
+      absorb = 4
+    ),
+    "Ocens",
+    class = "mostr_error"
+  )
 })

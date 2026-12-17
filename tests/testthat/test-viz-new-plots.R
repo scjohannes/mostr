@@ -386,14 +386,14 @@ test_that("plot_transitions carries absorbing states absent from yprev levels", 
   expect_false(anyNA(plot$data$estimate))
 })
 
-test_that("plot_transitions summarizes blrm transition draws without sampling", {
+test_that("plot_transitions summarizes borm transition draws without sampling", {
   model <- with_fit_settings(
     structure(
       list(
-        y_levels = 1:2,
+        yunique = 1:2,
         draws = matrix(0, nrow = 3, ncol = 1)
       ),
-      class = "blrm",
+      class = "borm",
       markov_id_var = "id"
     ),
     y_levels = 1:2
@@ -406,7 +406,7 @@ test_that("plot_transitions summarizes blrm transition draws without sampling", 
 
   with_mocked_bindings(
     validate_markov_model = function(object) NULL,
-    predict_blrm_response_markov = function(
+    predict_borm_response_markov = function(
       object,
       newdata,
       include_re,
@@ -459,14 +459,14 @@ test_that("plot_transitions summarizes blrm transition draws without sampling", 
   expect_null(calls[[1]]$gamma_draws)
 })
 
-test_that("plot_transitions passes n_draws to blrm diagnostics", {
+test_that("plot_transitions passes n_draws to borm diagnostics", {
   model <- with_fit_settings(
     structure(
       list(
-        y_levels = 1:2,
+        yunique = 1:2,
         draws = matrix(0, nrow = 3, ncol = 1)
       ),
-      class = "blrm",
+      class = "borm",
       markov_id_var = "id"
     ),
     y_levels = 1:2
@@ -484,7 +484,7 @@ test_that("plot_transitions passes n_draws to blrm diagnostics", {
       selected <<- list(n_draws = n_draws, seed = seed)
       seq_len(n_draws)
     },
-    predict_blrm_response_markov = function(
+    predict_borm_response_markov = function(
       object,
       newdata,
       include_re,
@@ -636,14 +636,14 @@ test_that("plot_correlation uses first-order model-implied moments", {
   )
 })
 
-test_that("plot_correlation summarizes blrm correlations by draw", {
+test_that("plot_correlation summarizes borm correlations by draw", {
   model <- with_fit_settings(
     structure(
       list(
-        y_levels = 1:2,
+        yunique = 1:2,
         draws = matrix(0, nrow = 2, ncol = 1)
       ),
-      class = "blrm",
+      class = "borm",
       markov_id_var = "id"
     ),
     y_levels = 1:2
@@ -656,7 +656,7 @@ test_that("plot_correlation summarizes blrm correlations by draw", {
 
   with_mocked_bindings(
     validate_markov_model = function(object) NULL,
-    predict_blrm_response_markov = function(
+    predict_borm_response_markov = function(
       object,
       newdata,
       include_re,
@@ -702,14 +702,14 @@ test_that("plot_correlation summarizes blrm correlations by draw", {
   expect_equal(calls, list(1:2, 1:2))
 })
 
-test_that("plot_correlation and plot_variogram pass n_draws to blrm diagnostics", {
+test_that("plot_correlation and plot_variogram pass n_draws to borm diagnostics", {
   model <- with_fit_settings(
     structure(
       list(
-        y_levels = 1:2,
+        yunique = 1:2,
         draws = matrix(0, nrow = 4, ncol = 1)
       ),
-      class = "blrm",
+      class = "borm",
       markov_id_var = "id"
     ),
     y_levels = 1:2
@@ -727,7 +727,7 @@ test_that("plot_correlation and plot_variogram pass n_draws to blrm diagnostics"
       selected[[length(selected) + 1L]] <<- list(n_draws = n_draws, seed = seed)
       seq_len(n_draws)
     },
-    predict_blrm_response_markov = function(
+    predict_borm_response_markov = function(
       object,
       newdata,
       include_re,
@@ -821,28 +821,26 @@ test_that("plot_lp_difference plots profile-based contrasts by previous state", 
   expect_equal(unique(eta2), 2)
 })
 
-test_that("plot_lp_difference supports blrm posterior median linear predictors", {
-  model <- with_fit_settings(
-    structure(
-      list(ylevels = 1:3),
-      class = "blrm",
-      markov_id_var = "id"
-    ),
+test_that("plot_lp_difference supports borm posterior median linear predictors (PO and yde)", {
+  draws <- rbind(
+    c(10, 20, 0.8, 0.4),
+    c(10, 20, 1.0, 0.5),
+    c(10, 20, 1.4, 0.9)
+  )
+  colnames(draws) <- c("y>=2", "y>=3", "tx", "tx * yt1")
+  model <- fake_borm(
+    draws,
+    qyde = 1L,
+    ytrans = function(y) as.numeric(y) - 1,
     fit_data = data.frame(yprev = factor(1:2, levels = 1:3))
   )
   profile <- data.frame(
     tx = 0,
     yprev = factor(1, levels = 1:3)
   )
-  calls <- list()
 
   with_mocked_bindings(
-    validate_markov_model = function(object) NULL,
-    plot_blrm_predict = function(model, newdata, type, ...) {
-      args <- list(...)
-      calls[[length(calls) + 1L]] <<- c(list(type = type), args)
-      10 * args$kint + as.numeric(newdata$tx)
-    },
+    borm_design_matrix = fake_borm_design("tx", yde_columns = "tx"),
     {
       plot <- plot_lp_difference(
         model,
@@ -854,24 +852,24 @@ test_that("plot_lp_difference supports blrm posterior median linear predictors",
     }
   )
 
+  # Cut-point 1: median(10 + tx * (beta + 1 * tau)) - 10 = median(1.2, 1.5, 2.3) = 1.5
+  # Cut-point 2: median(20 + tx * (beta + 2 * tau)) - 20 = median(1.6, 2.0, 3.2) = 2.0
   eta1 <- plot$data$estimate[plot$data$threshold == "eta1"]
   eta2 <- plot$data$estimate[plot$data$threshold == "eta2"]
 
-  expect_equal(vapply(calls, `[[`, integer(1), "kint"), 1:2)
-  expect_equal(vapply(calls, `[[`, character(1), "type"), c("lp", "lp"))
-  expect_equal(
-    vapply(calls, `[[`, character(1), "posterior.summary"),
-    c("median", "median")
-  )
-  expect_identical(vapply(calls, `[[`, logical(1), "cint"), c(FALSE, FALSE))
-  expect_equal(unique(eta1), 1)
-  expect_equal(unique(eta2), 1)
+  expect_s3_class(plot, "ggplot")
+  expect_equal(unique(eta1), 1.5, tolerance = 1e-12)
+  expect_equal(unique(eta2), 2.0, tolerance = 1e-12)
 })
 
-# Issue #22: with one row of `newdata`, `vapply()` returns a vector rather
-# than a 1 x thresholds matrix, and `as.matrix()` turned it into a column.
-test_that("blrm linear predictor matrix keeps one row for one-row newdata", {
-  model <- structure(list(ylevels = 1:3), class = "blrm")
+# Issue #22: one-row `newdata` must return a 1 x thresholds matrix with preserved rownames.
+test_that("borm linear predictor matrix keeps one row for one-row newdata", {
+  draws <- rbind(
+    c(10, 20, 1),
+    c(10, 20, 1)
+  )
+  colnames(draws) <- c("y>=2", "y>=3", "tx")
+  model <- fake_borm(draws)
   newdata <- data.frame(
     tx = 1,
     yprev = factor(1, levels = 1:3),
@@ -879,10 +877,8 @@ test_that("blrm linear predictor matrix keeps one row for one-row newdata", {
   )
 
   eta <- with_mocked_bindings(
-    plot_blrm_predict = function(model, newdata, type, ...) {
-      10 * list(...)$kint + as.numeric(newdata$tx)
-    },
-    markov_linear_predictor_matrix(model, newdata)
+    borm_design_matrix = fake_borm_design("tx"),
+    mostr:::markov_linear_predictor_matrix(model, newdata)
   )
 
   expect_equal(

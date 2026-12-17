@@ -69,8 +69,8 @@
 #' @return
 #' An array of state probabilities.
 #' \itemize{
-#'   \item **Frequentist fit:** An array of dimension \code{[n_participants x n_times x n_states]}.
-#'   \item **Bayesian fit:** An array of dimension \code{[n_draws x n_participants x n_times x n_states]}.
+#'   \item **Frequentist fit:** An array of dimension \code{[n_profiles x n_times x n_states]}.
+#'   \item **Bayesian fit:** An array of dimension \code{[n_draws x n_profiles x n_times x n_states]}.
 #' }
 #'
 #' @noRd

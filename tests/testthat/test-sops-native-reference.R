@@ -304,7 +304,7 @@ test_that("native second-order PO updates match the joint-history reference", {
   }
 })
 
-test_that("native BLRM probabilities match the reference and keep crossed rows raw", {
+test_that("native BORM probabilities match the reference and keep crossed rows raw", {
   set.seed(4107)
   draws <- 3L
   n <- 4L
@@ -327,11 +327,11 @@ test_that("native BLRM probabilities match the reference and keep crossed rows r
   }
 
   expect_equal(
-    blrm_probabilities_native(base_eta, intercepts),
+    borm_probabilities_native(base_eta, intercepts),
     reference(FALSE),
     tolerance = 1e-12
   )
-  partial <- blrm_probabilities_native(
+  partial <- borm_probabilities_native(
     base_eta,
     intercepts,
     threshold_eta,

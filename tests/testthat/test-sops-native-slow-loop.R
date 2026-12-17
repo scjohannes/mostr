@@ -341,7 +341,7 @@ test_that("Track 1 compiled plan, chunked C++ streaming, and pure-R engine agree
   }
 })
 
-test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and blrm to 1e-12", {
+test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and borm to 1e-12", {
   skip_on_cran()
   forbid_cpp <- function(...) {
     stop("Unexpected C++ kernel call under options(mostr.use_r_engine = TRUE).")
@@ -506,59 +506,77 @@ test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and blrm to 
     )
   }
 
-  # Bayesian blrm Track 2 (1st & 2nd order, PO & cPPO, chunked draws) vs pure-R.
-  blrm_draws <- rbind(
+  # Bayesian borm Track 2 (1st & 2nd order, PO, 1-col yde, multi-col yde, chunked draws) vs pure-R.
+  borm_draws <- rbind(
     c(1.2, 0.1, -1.3, 0.40, 0.08, -0.60, -0.25),
     c(0.9, -0.2, -1.1, 0.10, 0.03, -0.45, -0.35),
     c(1.5, 0.3, -1.6, 0.70, 0.12, -0.75, -0.15),
     c(1.1, 0.0, -1.2, 0.25, 0.05, -0.55, -0.20)
   )
-  colnames(blrm_draws) <- c(
+  colnames(borm_draws) <- c(
     "y>=2", "y>=3", "y>=4", "tx", "time", "yprev", "ypprev"
   )
-  blrm_design <- fake_blrm_design(
+  borm_design <- fake_borm_design(
     c("tx", "time", "yprev", "ypprev"),
-    tau_var = "time"
+    yde_columns = "time"
   )
-  blrm_profiles <- data.frame(
+  borm_profiles <- data.frame(
     id = c("a", "b"),
     time = 1,
     tx = c(0, 1),
     yprev = factor(c(1, 2), levels = 1:4),
     ypprev = factor(c(2, 1), levels = 1:4)
   )
-  local_mocked_bindings(blrm_design_matrix = blrm_design)
-  withr::local_options(mostr.blrm_chunk_size = 2L, mostr.blrm_avg_chunk_size = 2L)
+  local_mocked_bindings(borm_design_matrix = borm_design)
+  withr::local_options(mostr.borm_chunk_size = 2L, mostr.borm_avg_chunk_size = 2L)
 
-  blrm_cases <- list(
-    list(label = "blrm 1st PO", ppo = FALSE, second_order = FALSE),
-    list(label = "blrm 1st cPPO", ppo = TRUE, second_order = FALSE),
-    list(label = "blrm 2nd PO", ppo = FALSE, second_order = TRUE),
-    list(label = "blrm 2nd cPPO", ppo = TRUE, second_order = TRUE)
+  borm_cases <- list(
+    list(label = "borm 1st PO", yde = "none", second_order = FALSE),
+    list(label = "borm 1st 1-col yde", yde = "single", second_order = FALSE),
+    list(label = "borm 1st multi-col yde", yde = "multi", second_order = FALSE),
+    list(label = "borm 2nd PO", yde = "none", second_order = TRUE),
+    list(label = "borm 2nd 1-col yde", yde = "single", second_order = TRUE),
+    list(label = "borm 2nd multi-col yde", yde = "multi", second_order = TRUE)
   )
-  for (case in blrm_cases) {
+  for (case in borm_cases) {
     p2_var <- if (case$second_order) "ypprev"
-    model <- if (case$ppo) {
-      fake_blrm(
-        cbind(blrm_draws, tau_time = c(0.05, -0.10, 0.12, -0.04)),
-        tau = "tau_time",
-        cppo = function(y) as.numeric(y) - 1,
+    model <- if (case$yde == "single") {
+      fake_borm(
+        cbind(borm_draws, "time * yt1" = c(0.05, -0.10, 0.12, -0.04)),
+        qyde = 1L,
+        ytrans = function(y) as.numeric(y) - 1,
+        p2_var = p2_var,
+        absorb = 4L
+      )
+    } else if (case$yde == "multi") {
+      fake_borm(
+        cbind(
+          borm_draws,
+          "time * g1" = c(0.04, -0.06, 0.08, -0.02),
+          "time * g2" = c(-0.01, 0.02, -0.02, 0.01)
+        ),
+        qyde = 1L,
+        ytrans = function(y) {
+          yn <- as.numeric(y) - 1
+          cbind(yn, yn^2)
+        },
         p2_var = p2_var,
         absorb = 4L
       )
     } else {
-      fake_blrm(blrm_draws, p2_var = p2_var, absorb = 4L)
+      fake_borm(borm_draws, p2_var = p2_var, absorb = 4L)
     }
 
-    sops_cpp <- sops(model, newdata = blrm_profiles, times = 1:4, n_draws = NULL, return_draws = TRUE)
+    sops_cpp <- sops(model, newdata = borm_profiles, times = 1:4, n_draws = NULL, return_draws = TRUE)
     sops_pure <- withr::with_options(
       list(mostr.use_r_engine = TRUE),
       with_mocked_bindings(
         cpp_markov_update_draws = forbid_cpp,
         cpp_markov_update_second_order_draws = forbid_cpp,
         cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
         cpp_reduce_sops_draws = forbid_cpp,
-        sops(model, newdata = blrm_profiles, times = 1:4, n_draws = NULL, return_draws = TRUE)
+        sops(model, newdata = borm_profiles, times = 1:4, n_draws = NULL, return_draws = TRUE)
       )
     )
     expect_equal(
@@ -574,15 +592,16 @@ test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and blrm to 
       info = paste(case$label, "sops draws")
     )
 
-    avg_cpp <- avg_sops(model, newdata = blrm_profiles, variables = list(tx = c(0, 1)), times = 1:4, n_draws = NULL, return_draws = TRUE)
+    avg_cpp <- avg_sops(model, newdata = borm_profiles, variables = list(tx = c(0, 1)), times = 1:4, n_draws = NULL, return_draws = TRUE)
     avg_pure <- withr::with_options(
       list(mostr.use_r_engine = TRUE),
       with_mocked_bindings(
         cpp_markov_update_draws = forbid_cpp,
         cpp_markov_update_second_order_draws = forbid_cpp,
         cpp_blrm_probabilities = forbid_cpp,
+        cpp_logits_to_probs_draws = forbid_cpp,
         cpp_reduce_sops_draws = forbid_cpp,
-        avg_sops(model, newdata = blrm_profiles, variables = list(tx = c(0, 1)), times = 1:4, n_draws = NULL, return_draws = TRUE)
+        avg_sops(model, newdata = borm_profiles, variables = list(tx = c(0, 1)), times = 1:4, n_draws = NULL, return_draws = TRUE)
       )
     )
     expect_equal(
