@@ -25,6 +25,12 @@ mostm_fit_orm <- function(setup, ...) {
   if (isTRUE(fit$fail)) {
     stop_failed_orm_fit()
   }
+  # Bootstrap refits use only the coefficients (`mostm()` skips stored
+  # starting profiles and robust covariance), so rebuilding the rms model
+  # frame to align `fit_data` is unnecessary work.
+  if (markov_refit_coefficients_only()) {
+    return(list(fit = fit, fit_data = NULL))
+  }
 
   yde_formula <- if (!is.null(setup$dots$yde)) {
     eval(setup$dots$yde, setup$eval_env)
@@ -46,7 +52,8 @@ engine_robcov_orm <- function(fit, cluster, type, cadjust) {
     fit,
     cluster = cluster,
     type = type,
-    cadjust = cadjust
+    cadjust = cadjust,
+    compute_influence = FALSE
   )
   list(
     robust = comp$covariance,

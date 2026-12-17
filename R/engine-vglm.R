@@ -296,7 +296,8 @@ engine_robcov_vglm <- function(fit, cluster, type, cadjust) {
     fit,
     cluster = cluster,
     type = type,
-    cadjust = cadjust
+    cadjust = cadjust,
+    compute_influence = FALSE
   )
   list(
     robust = rob$var,
