@@ -136,7 +136,7 @@ get_effective_coef_map <- function(model) {
       paste0("eta", seq_len(M)),
       names(constraints)
     )
-  } else if (inherits(backend, "orm")) {
+  } else if (inherits(backend, "orm") && !inherits(backend, c("blrm", "borm"))) {
     M <- backend$non.slopes
     if (
       length(M) != 1L ||
@@ -155,25 +155,79 @@ get_effective_coef_map <- function(model) {
         "The `orm` coefficient vector is shorter than its thresholds."
       )
     }
-    slope_count <- length(coef) - M
-    P <- slope_count + 1L
-    map <- matrix(
-      0,
-      nrow = M * P,
-      ncol = length(coef),
-      dimnames = list(NULL, names(coef))
-    )
-    map[seq_len(M), seq_len(M)] <- diag(M)
-    if (slope_count > 0L) {
-      for (slope_index in seq_len(slope_count)) {
-        gamma_rows <- slope_index * M + seq_len(M)
-        map[gamma_rows, M + slope_index] <- 1
+    if (orm_has_yde(backend)) {
+      H <- orm_ytrans_cut_matrix(backend)
+      if (nrow(H) != M) {
+        mostr_abort(
+          "The `orm` Y-dependent transformation matrix does not match the ",
+          "number of thresholds."
+        )
       }
+      q <- as.integer(backend$qyde)
+      m_yde <- ncol(H)
+      qm <- q * m_yde
+      p_x <- length(coef) - M - qm
+      if (p_x < 0L) {
+        mostr_abort(
+          "The `orm` coefficient vector is shorter than its intercepts and ",
+          "Y-dependent effect coefficients."
+        )
+      }
+      P <- 1L + p_x + q
+      map <- matrix(
+        0,
+        nrow = M * P,
+        ncol = length(coef),
+        dimnames = list(NULL, names(coef))
+      )
+      map[seq_len(M), seq_len(M)] <- diag(M)
+      if (p_x > 0L) {
+        for (slope_index in seq_len(p_x)) {
+          gamma_rows <- slope_index * M + seq_len(M)
+          map[gamma_rows, M + slope_index] <- 1
+        }
+      }
+      # Gamma_z = H %*% t(Tau) where Tau is q x m_yde flattened column-major.
+      for (r in seq_len(q)) {
+        gamma_rows <- (p_x + r) * M + seq_len(M)
+        for (c_idx in seq_len(m_yde)) {
+          coef_idx <- M + p_x + (c_idx - 1L) * q + r
+          map[gamma_rows, coef_idx] <- H[, c_idx]
+        }
+      }
+      z_colnames <- backend$zDesign$colnames %||% colnames(backend$z)
+      if (is.null(z_colnames) || length(z_colnames) != q) {
+        z_colnames <- paste0("Z[", seq_len(q), "]")
+      }
+      gamma_dimnames <- list(
+        paste0("eta", seq_len(M)),
+        c(
+          "(Intercept)",
+          if (p_x > 0L) names(coef)[M + seq_len(p_x)],
+          paste0(orm_yde_col_prefix(), z_colnames)
+        )
+      )
+    } else {
+      slope_count <- length(coef) - M
+      P <- slope_count + 1L
+      map <- matrix(
+        0,
+        nrow = M * P,
+        ncol = length(coef),
+        dimnames = list(NULL, names(coef))
+      )
+      map[seq_len(M), seq_len(M)] <- diag(M)
+      if (slope_count > 0L) {
+        for (slope_index in seq_len(slope_count)) {
+          gamma_rows <- slope_index * M + seq_len(M)
+          map[gamma_rows, M + slope_index] <- 1
+        }
+      }
+      gamma_dimnames <- list(
+        paste0("eta", seq_len(M)),
+        c("(Intercept)", names(coef)[M + seq_len(slope_count)])
+      )
     }
-    gamma_dimnames <- list(
-      paste0("eta", seq_len(M)),
-      c("(Intercept)", names(coef)[M + seq_len(slope_count)])
-    )
   } else {
     mostr_abort(
       "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
@@ -239,7 +293,7 @@ sop_delta_validate_plan <- function(plan, model, map, coef) {
   }
 
   backend <- sop_delta_backend_model(model)
-  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, "blrm")) {
+  if (!inherits(backend, c("vglm", "orm")) || inherits(backend, c("blrm", "borm"))) {
     mostr_abort(
       "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
     )

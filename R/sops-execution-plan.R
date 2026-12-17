@@ -82,7 +82,9 @@ sop_plan_setup <- function(
     newdata <- prepare_prediction_rows(model, newdata, settings)
   }
   fit <- sops_model_fit(model)
-  is_orm <- inherits(fit, "orm") && !inherits(fit, "blrm")
+  is_orm <- inherits(fit, "orm") &&
+    !inherits(fit, "borm") &&
+    !inherits(fit, "blrm")
   is_vglm <- inherits(fit, "vglm")
   if (!is_orm && !is_vglm) {
     mostr_abort("build_sop_plan() supports only vglm and orm models.")

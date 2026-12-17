@@ -29,13 +29,27 @@ markov_rms_model_frame <- function(
   dots,
   subset = NULL,
   weight_column = NULL,
-  eval_env = parent.frame()
+  eval_env = parent.frame(),
+  secondary_formula = NULL
 ) {
   na_action <- if (!is.null(dots$na.action)) {
     eval(dots$na.action, eval_env)
   } else {
     # na.delete is the orm default na.action
     utils::getFromNamespace("na.delete", "Hmisc")
+  }
+  if (!is.null(secondary_formula)) {
+    if (!inherits(secondary_formula, "formula")) {
+      mostr_abort("`secondary_formula` must be a formula.")
+    }
+    sec_rhs <- secondary_formula[[length(secondary_formula)]]
+    combined <- formula
+    if (length(formula) == 3L) {
+      combined[[3L]] <- call("+", formula[[3L]], sec_rhs)
+    } else if (length(formula) == 2L) {
+      combined[[2L]] <- call("+", formula[[2L]], sec_rhs)
+    }
+    formula <- add_rms_formula_helpers(combined)
   }
   args <- list(formula = formula, data = data)
   if (!is.null(subset)) {
@@ -192,10 +206,12 @@ markov_model_variables <- function(model) {
   if (is.null(variables) || "." %in% variables) {
     return(NULL)
   }
-  # rmsb::blrm() keeps `cluster(id)` out of its stored formula. The random
-  # effect of each prediction row is looked up by that column, which need not
-  # be the participant ID (`blrm_cluster_var()`).
-  cluster <- if (inherits(model_chk, "blrm")) model_chk$clusterInfo$name
+  # rmsb::blrm() and rmsb::borm() keep `cluster(id)` out of their stored
+  # formula. The random effect of each prediction row is looked up by that
+  # column, which need not be the participant ID (`blrm_cluster_var()`).
+  cluster <- if (inherits(model_chk, c("blrm", "borm"))) {
+    model_chk$clusterInfo$name
+  }
   unique(c(variables, if (is.character(cluster)) cluster))
 }
 
@@ -504,7 +520,8 @@ markov_prepare_stored_data <- function(
   id_var,
   time_var,
   first_followup_time,
-  starting_profiles = TRUE
+  starting_profiles = TRUE,
+  secondary_formula = NULL
 ) {
   source <- markov_subset_source_data(data, subset)
   refit_data <- source$data
@@ -546,6 +563,18 @@ markov_prepare_stored_data <- function(
 
   predictor_terms <- stats::delete.response(stats::terms(formula, data = data))
   predictor_variables <- all.vars(predictor_terms)
+  if (!is.null(secondary_formula)) {
+    if (!inherits(secondary_formula, "formula")) {
+      mostr_abort("`secondary_formula` must be a formula.")
+    }
+    secondary_terms <- stats::delete.response(
+      stats::terms(secondary_formula, data = data)
+    )
+    predictor_variables <- unique(c(
+      predictor_variables,
+      all.vars(secondary_terms)
+    ))
+  }
   required <- unique(c(
     id_var,
     predictor_variables,

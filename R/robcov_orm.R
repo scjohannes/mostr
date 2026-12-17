@@ -171,6 +171,11 @@ validate_robcov_orm_fit <- function(fit) {
   if (orm_has_random_effects(fit)) {
     stop_unsupported_orm_random_effects()
   }
+  if (orm_has_censored_outcome(fit)) {
+    mostr_abort(
+      "`robcov_orm()` does not support censored (`Ocens()`) orm fits."
+    )
+  }
   if (!identical(fit$family, "logistic")) {
     mostr_abort(
       "`robcov_orm()` supports only ordinary ordinal logistic orm fits."
@@ -179,6 +184,12 @@ validate_robcov_orm_fit <- function(fit) {
   if (is.null(fit$x) || is.null(fit$y)) {
     mostr_abort(
       "orm robust covariance requires `x = TRUE, y = TRUE` in the fitted model."
+    )
+  }
+  if (orm_has_yde(fit) && is.null(fit$z)) {
+    mostr_abort(
+      "orm robust covariance with Y-dependent effects requires `x = TRUE, ",
+      "y = TRUE` so that `fit$z` is stored in the fitted model."
     )
   }
 
@@ -214,9 +225,10 @@ orm_fit_is_penalized <- function(fit) {
 
 # Gradient of the penalty 0.5 * beta' P beta at `coefficients`, as a named
 # vector over all coefficients, or NULL for an unpenalized fit. rms stores P in
-# `penalty.matrix`, already multiplied by the penalty, over the non-intercept
-# coefficients only; these come last in `coef(fit)`, so the intercept entries
-# of the gradient are zero.
+# `penalty.matrix`, already multiplied by the penalty, over the main
+# linear-predictor slopes immediately following the M intercepts; intercepts
+# and Y-dependent effect coefficients (`tau`) are unpenalized and have zero
+# gradient.
 orm_penalty_gradient <- function(fit, coefficients) {
   if (!orm_fit_is_penalized(fit)) {
     return(NULL)
@@ -233,7 +245,28 @@ orm_penalty_gradient <- function(fit, coefficients) {
       "no more rows than there are coefficients."
     )
   }
-  penalized_index <- p - nrow(penalty_matrix) + seq_len(nrow(penalty_matrix))
+  non_slopes <- fit$non.slopes
+  if (
+    is.null(non_slopes) ||
+      length(non_slopes) != 1L ||
+      !is.numeric(non_slopes) ||
+      is.na(non_slopes) ||
+      non_slopes < 0L ||
+      non_slopes != as.integer(non_slopes)
+  ) {
+    mostr_abort(
+      "Cannot determine the number of intercepts for the penalized orm fit."
+    )
+  }
+  non_slopes <- as.integer(non_slopes)
+  n_pen <- nrow(penalty_matrix)
+  if (non_slopes + n_pen > p) {
+    mostr_abort(
+      "The penalized orm fit's `penalty.matrix` has more rows than ",
+      "non-intercept coefficients."
+    )
+  }
+  penalized_index <- non_slopes + seq_len(n_pen)
   gradient <- stats::setNames(numeric(p), names(coefficients))
   gradient[penalized_index] <- as.vector(
     penalty_matrix %*% coefficients[penalized_index]
@@ -570,9 +603,34 @@ compute_scores_orm <- function(model) {
     )
   }
 
+  has_yde <- orm_has_yde(model)
+  if (has_yde && is.null(model$z)) {
+    mostr_abort(
+      "orm score calculations with Y-dependent effects require the model to ",
+      "be fitted with `x = TRUE, y = TRUE` so that `model$z` is stored."
+    )
+  }
+
   beta <- stats::coef(model)
   Gamma <- model_gamma_matrix(model, beta = beta) # builds the linear predictors
-  X <- cbind("(Intercept)" = 1, as.matrix(model$x))
+  X_mat <- as.matrix(model$x)
+  if (has_yde) {
+    Z_mat <- as.matrix(model$z)
+    if (!identical(nrow(Z_mat), nrow(X_mat))) {
+      mostr_abort(
+        "Stored orm `x` and `z` components have inconsistent row counts."
+      )
+    }
+    z_colnames <- model$zDesign$colnames %||% colnames(Z_mat)
+    if (is.null(z_colnames) || length(z_colnames) != ncol(Z_mat)) {
+      z_colnames <- paste0("Z[", seq_len(ncol(Z_mat)), "]")
+    }
+    Z_eff <- Z_mat
+    colnames(Z_eff) <- paste0(orm_yde_col_prefix(), z_colnames)
+    X <- cbind("(Intercept)" = 1, X_mat, Z_eff)
+  } else {
+    X <- cbind("(Intercept)" = 1, X_mat)
+  }
   X <- X[, colnames(Gamma), drop = FALSE]
 
   eta <- tcrossprod(X, Gamma)
@@ -649,8 +707,22 @@ compute_scores_orm <- function(model) {
   }
 
   intercept_scores <- d_eta
-  slope_scores <- as.matrix(model$x) * rowSums(d_eta)
-  scores <- cbind(intercept_scores, slope_scores)
+  slope_scores <- X_mat * rowSums(d_eta)
+  if (has_yde) {
+    H <- orm_ytrans_cut_matrix(model)
+    S_yde <- d_eta %*% H
+    q <- ncol(Z_mat)
+    m_yde <- ncol(H)
+    tau_scores <- matrix(0, nrow = n, ncol = q * m_yde)
+    # Column-major layout matching `outer(zname, ytransname)` in rms::orm.fit().
+    for (c_idx in seq_len(m_yde)) {
+      cols <- (c_idx - 1L) * q + seq_len(q)
+      tau_scores[, cols] <- Z_mat * S_yde[, c_idx]
+    }
+    scores <- cbind(intercept_scores, slope_scores, tau_scores)
+  } else {
+    scores <- cbind(intercept_scores, slope_scores)
+  }
   weights <- validate_orm_case_weights(model, n)
   scores <- scores * weights
   colnames(scores) <- names(beta)
