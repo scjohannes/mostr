@@ -24,8 +24,8 @@ markov_transition_trace <- function(
 
   cl <- if (inherits(object, "mostm")) {
     object$engine
-  } else if (inherits(object, "blrm")) {
-    "blrm"
+  } else if (inherits(object, "borm")) {
+    "borm"
   } else if (inherits(object, "robcov_vglm")) {
     "robcov_vglm"
   } else if (inherits(object, "orm")) {
@@ -37,7 +37,7 @@ markov_transition_trace <- function(
   }
   ftypes <- c(
     orm = "rms",
-    blrm = "rmsb",
+    borm = "rmsb",
     vglm = "vglm",
     robcov_vglm = "vglm"
   )

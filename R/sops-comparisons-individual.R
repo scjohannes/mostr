@@ -32,7 +32,7 @@
 #'   the untreated and among the treated. For
 #'   `comparison = "ratio"`, that average is the ratio of the averaged
 #'   summaries, not the average of the profiles' ratios.
-#' @param return_draws Logical. For `blrm`, store the posterior draws of each
+#' @param return_draws Logical. For `borm`, store the posterior draws of each
 #'   comparison for extraction with [get_draws()].
 #'
 #' @return A data frame of class `markov_comparisons` with one row per profile,
@@ -50,7 +50,7 @@
 #'     observed. The compared variable keeps the profile's observed value, so
 #'     results can be summarized, for example, among treated participants.}
 #'   \item{estimate}{The comparison for this profile.}
-#'   \item{conf.low, conf.high, std.error}{For `blrm` fits, posterior
+#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
 #'     summaries of the comparison.}
 #'
 #' @details
@@ -85,7 +85,7 @@
 #' available, because a resampled data set can lack outcome states that the
 #' fixed profiles need.
 #'
-#' For `rmsb::blrm()` models, each posterior draw gives a comparison for each
+#' For `rmsb::borm()` models, each posterior draw gives a comparison for each
 #' profile. The estimate and interval summarize those paired draws, so they
 #' can differ from a comparison of [sops()] posterior summaries, especially
 #' with `posterior_summary = "median"`.
@@ -181,7 +181,7 @@ comparisons <- function(
   ...
 ) {
   check_unused_dots(...)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   extra_args <- list(...)
   estimand <- match.arg(estimand)
   comparison <- match.arg(comparison)
@@ -248,7 +248,7 @@ comparisons <- function(
     setup$newdata_supplied
   )
 
-  # Posterior comparisons are summarized from paired draws, so `blrm` SOP
+  # Posterior comparisons are summarized from paired draws, so `borm` SOP
   # draws are always needed here.
   ind <- muffle_skipped_sop_visits(sops_impl(
     model = model,
@@ -261,7 +261,7 @@ comparisons <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = is_blrm_model(model),
+    return_draws = is_borm_model(model),
     ...
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)

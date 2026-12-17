@@ -36,7 +36,7 @@ plot_correlation_input_data <- function(
     mostr_abort("`p2_var` is only used for model-based plots.")
   }
   if (!is.null(seed)) {
-    mostr_abort("`seed` is only used for `blrm` model-based plots.")
+    mostr_abort("`seed` is only used for `borm` model-based plots.")
   }
 
   data <- object

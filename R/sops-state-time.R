@@ -26,7 +26,7 @@
 #'   of [avg_state_time()] with the same arguments. A `by` column must have no
 #'   missing values among the averaged profiles; drop or impute those participants
 #'   first.
-#' @param return_draws Logical. For `blrm`, store the posterior draws of each
+#' @param return_draws Logical. For `borm`, store the posterior draws of each
 #'   total for extraction with [get_draws()].
 #'
 #' @return A data frame of class `markov_state_time` with one row per state
@@ -38,7 +38,7 @@
 #'   \item{(profile columns)}{The profile's covariates and starting state. The
 #'     `variables` columns hold the value used for the row.}
 #'   \item{estimate}{The profile's expected total time in the state set.}
-#'   \item{conf.low, conf.high, std.error}{For `blrm` fits, posterior
+#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
 #'     summaries of the total.}
 #'   If supplied, `time_unit` is included as a label.
 #'
@@ -67,7 +67,7 @@
 #' available, because a resampled data set can lack outcome states that the
 #' fixed profiles need.
 #'
-#' For `rmsb::blrm()` models, each posterior draw gives every profile's
+#' For `rmsb::borm()` models, each posterior draw gives every profile's
 #' totals, and the estimate and interval summarize those draws.
 #'
 #' Interval calculations keep every draw of every row, so [inferences()]
@@ -129,7 +129,7 @@ state_time <- function(
   ...
 ) {
   check_unused_dots(...)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   validate_state_time_arguments(
     times,
     baseline_time = baseline_time,
@@ -215,7 +215,7 @@ state_time <- function(
     setup$newdata_supplied
   )
 
-  # Posterior totals are summarized from each draw's totals, so `blrm` SOP
+  # Posterior totals are summarized from each draw's totals, so `borm` SOP
   # draws are always needed here.
   ind <- muffle_skipped_sop_visits(sops_impl(
     model = model,
@@ -228,7 +228,7 @@ state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = is_blrm_model(model),
+    return_draws = is_borm_model(model),
     ...
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)

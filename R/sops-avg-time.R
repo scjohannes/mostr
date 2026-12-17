@@ -59,15 +59,15 @@
 #'   covering the whole period from the starting state to the last visit; with
 #'   `baseline_time = NULL`, they are the mapped visit times only. Supply, for
 #'   example, `target_times = 7:28` to total only days 7 to 28.
-#' @param posterior_summary Summary of total-time posterior draws for `blrm`:
+#' @param posterior_summary Summary of total-time posterior draws for `borm`:
 #'   `"mean"` or `"median"`.
-#' @param return_draws Logical. For `blrm`, retain posterior time-total draws
+#' @param return_draws Logical. For `borm`, retain posterior time-total draws
 #'   for [get_draws()]. Frequentist draws are retained through [inferences()].
 #'
 #' @return A data frame of class `markov_avg_state_time`, with `state_set`, any
 #'   counterfactual and grouping columns, and `estimate` (average total time).
 #'   Rows follow the order of `state_sets`. If supplied, `time_unit` is
-#'   included as a label; it does not rescale time. For `blrm`, posterior
+#'   included as a label; it does not rescale time. For `borm`, posterior
 #'   `std.error`, `conf.low`, and `conf.high` are returned directly. For
 #'   frequentist models, add these columns with [inferences()].
 #'
@@ -124,7 +124,7 @@
 #'   conditional variance (`method = "delta", vcov = "conditional"` or
 #'   `method = "mvn"`) is supported.
 #'
-#' Each of these methods, and posterior summaries for `blrm` models, first
+#' Each of these methods, and posterior summaries for `borm` models, first
 #' converts every draw of occupancy probabilities into time totals and then
 #' summarizes the totals, rather than adding up separately summarized
 #' probabilities. Use [get_draws()] to inspect the draws when they have been
@@ -188,7 +188,7 @@ avg_state_time <- function(
   ...
 ) {
   check_unused_dots(...)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   validate_state_time_arguments(
     times,
     baseline_time = baseline_time,
@@ -268,7 +268,7 @@ avg_state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = is_blrm_model(model),
+    return_draws = is_borm_model(model),
     extra_args = extra_args
   )
   state_sets <- normalize_comparison_state_sets(

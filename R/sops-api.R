@@ -1,4 +1,4 @@
-# SOP public APIs and BLRM summaries.
+# SOP public APIs and BORM summaries.
 
 #' Calculate Individual State Occupancy Probabilities
 #'
@@ -15,11 +15,11 @@
 #' [inferences()] for model restrictions and details.
 #'
 #' @param model A Markov transition model fitted with [mostm()] (using
-#'   `engine = "orm"`, `"vglm"`, or `"blrm"`). Models fitted directly with
-#'   `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. When
-#'   supplying a custom `family` to [mostm()], `"orm"` requires the logistic
-#'   family and `"vglm"` requires cumulative-logit with `reverse = TRUE` (both
-#'   are the defaults).
+#'   `engine = "orm"`, `"vglm"`, or `"borm"`). Models fitted directly with
+#'   `rms::orm()`, `VGAM::vglm()`, or `rmsb::borm()` are not supported. When
+#'   supplying a custom `family` to [mostm()], `"orm"` and `"borm"` require
+#'   the logistic family and `"vglm"` requires cumulative-logit with
+#'   `reverse = TRUE` (all are the defaults).
 #' @param newdata Optional. A data frame of prediction profiles. When supplied,
 #'   every row supplies a separate starting state and set of covariates.
 #'   If `NULL`, uses the data stored by [mostm()] and requires exactly one
@@ -50,7 +50,7 @@
 #'   both return the result of [avg_sops()] with the same arguments. A `by`
 #'   column must have no missing values among the averaged profiles; drop or
 #'   impute those participants first.
-#' @param include_re Logical. For `rmsb::blrm()` fits with `cluster()`, include
+#' @param include_re Logical. For `rmsb::borm()` fits with `cluster()`, include
 #'   the estimated random effects in posterior predictions. `newdata`
 #'   must then contain the variable inside `cluster()` of the model formula,
 #'   usually the participant ID column (`id_var` of [mostm()]). Each row gets the
@@ -58,13 +58,13 @@
 #'   `cluster(id)` each participant gets their own, and with `cluster(site)` each
 #'   row gets that of its site. Values that were not in the fitted data have
 #'   no estimated random effect and give an error.
-#' @param n_draws Integer number of posterior draws to sample for `blrm`, or
+#' @param n_draws Integer number of posterior draws to sample for `borm`, or
 #'   `NULL` to use all stored draws. Defaults to 100.
 #' @param seed Optional random seed for reproducible random draw sampling.
-#' @param posterior_summary Summary used for `blrm` posterior SOP draws:
+#' @param posterior_summary Summary used for `borm` posterior SOP draws:
 #'   `"mean"` or `"median"`.
-#' @param conf_level Confidence level for `blrm` posterior intervals.
-#' @param return_draws Logical. For `blrm`, store posterior SOP draws for
+#' @param conf_level Confidence level for `borm` posterior intervals.
+#' @param return_draws Logical. For `borm`, store posterior SOP draws for
 #'   extraction with `get_draws()`. Large draw objects are guarded to protect
 #'   memory.
 #' @param ... Additional arguments (currently unused). The column names and
@@ -80,7 +80,7 @@
 #'   \item{time}{Time point}
 #'   \item{state}{State name}
 #'   \item{estimate}{Probability that the profile is in the state.}
-#'   \item{conf.low, conf.high, std.error}{For `blrm` fits, posterior
+#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
 #'     uncertainty summaries computed directly from SOP draws}
 #'   Plus all profile columns, with the `variables` columns holding the value
 #'   used for the row.
@@ -97,7 +97,7 @@
 #' Each included participant must contribute at least one usable fitted transition
 #' somewhere; later rows are not substituted for a missing starting profile.
 #'
-#' For `rmsb::blrm()` models, SOPs are computed on sampled posterior draws and
+#' For `rmsb::borm()` models, SOPs are computed on sampled posterior draws and
 #' then summarized. The point estimate is the requested posterior summary of the
 #' SOP draws.
 #' State-wise medians and interval bounds are not constrained to sum to one
@@ -109,9 +109,10 @@
 #'
 #' Pass a fit created with [mostm()], which stores the participant data, state
 #' ordering, and column settings that `sops()` requires; models fitted directly
-#' with `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. By
+#' with `rms::orm()`, `VGAM::vglm()`, or `rmsb::borm()` are not supported. By
 #' default, [mostm()] fits a cumulative-logit model with reverse cumulative
-#' coding (`reverse = TRUE` for `"vglm"`, `family = "logistic"` for `"orm"`),
+#' coding (`reverse = TRUE` for `"vglm"`, `family = "logistic"` for `"orm"` and
+#' `"borm"`),
 #' which is required because the Markov recursion expects higher-numbered
 #' states to represent worse outcomes and models the probability of being in
 #' state \eqn{k} or worse.
@@ -239,7 +240,7 @@ sops <- function(
   check_unused_dots(...)
   # Validate model compatibility
   validate_markov_model(model)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   if (missing(times) || is.null(times)) {
     mostr_abort("`times` must be supplied to `sops()`.")
   }
@@ -307,7 +308,7 @@ sops_impl <- function(
   refit_data <- data_res$refit_data
   newdata_supplied <- data_res$newdata_supplied
   id_var <- markov_require_id_var(model, settings$id_var)
-  if (is_blrm_model(model) && isTRUE(include_re)) {
+  if (is_borm_model(model) && isTRUE(include_re)) {
     validate_markov_id_var(id_var, newdata_orig, "newdata")
   }
   if (!is.null(refit_data)) {
@@ -360,9 +361,9 @@ sops_impl <- function(
     stop_no_fitted_states()
   }
 
-  if (is_blrm_model(model)) {
+  if (is_borm_model(model)) {
     posterior_summary <- match.arg(posterior_summary)
-    return(sops_blrm(
+    return(sops_borm(
       model = model,
       newdata = newdata,
       times = times,
@@ -411,7 +412,7 @@ sops_impl <- function(
   )
 }
 
-sops_blrm <- function(
+sops_borm <- function(
   model,
   newdata,
   times,
@@ -440,7 +441,7 @@ sops_blrm <- function(
 
   if (n_cells * n_requested > max_draw_cells) {
     mostr_abort(
-      "`sops()` for `blrm` would require ",
+      "`sops()` for `borm` would require ",
       format(n_cells * n_requested, scientific = FALSE),
       " posterior draw cells, above the current limit of ",
       format(max_draw_cells, scientific = FALSE),
@@ -458,9 +459,8 @@ sops_blrm <- function(
     settings = settings,
     draw_indices = draw_indices,
     include_re = include_re,
-    draw_chunk_size = mostr_option("blrm_chunk_size") %||%
+    draw_chunk_size = mostr_option("borm_chunk_size") %||%
       posterior_chunk_size(n_cells, n_requested),
-    cppo_env = parent.frame(2L),
     chunk_reducer = function(arr, chunk_ids, chunk_pos) {
       matrix(as.numeric(arr), nrow = dim(arr)[1L])
     }
@@ -580,8 +580,8 @@ split_draw_indices <- function(draw_indices, chunk_size = NULL) {
     # by mostr.posterior_working_bytes). Nov 2026, sops() with 200 profiles x 15
     # visits and 400 draws: 1, 10 and 50 draws per chunk took 18.5, 12.7 and
     # 11.7 s, so 10 is close to the best.
-    chunk_size <- mostr_option("blrm_chunk_size") %||%
-      mostr_const("blrm_chunk_size_fallback")
+    chunk_size <- mostr_option("borm_chunk_size") %||%
+      mostr_const("borm_chunk_size_fallback")
   }
   chunk_size <- max(1L, as.integer(chunk_size))
   split(draw_indices, ceiling(seq_along(draw_indices) / chunk_size))
@@ -644,11 +644,11 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' averaging, for example to estimate probabilities under each treatment.
 #'
 #' @param model A Markov transition model fitted with [mostm()] (using
-#'   `engine = "orm"`, `"vglm"`, or `"blrm"`). Models fitted directly with
-#'   `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()` are not supported. When
-#'   supplying a custom `family` to [mostm()], `"orm"` requires the logistic
-#'   family and `"vglm"` requires cumulative-logit with `reverse = TRUE` (both
-#'   are the defaults).
+#'   `engine = "orm"`, `"vglm"`, or `"borm"`). Models fitted directly with
+#'   `rms::orm()`, `VGAM::vglm()`, or `rmsb::borm()` are not supported. When
+#'   supplying a custom `family` to [mostm()], `"orm"` and `"borm"` require
+#'   the logistic family and `"vglm"` requires cumulative-logit with
+#'   `reverse = TRUE` (all are the defaults).
 #' @param newdata Optional data frame of standardization profiles. When
 #'   supplied, every row supplies a separate starting state and set of
 #'   covariates. The internal `rowid` column is regenerated. If `NULL`, uses
@@ -692,13 +692,13 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   `FALSE` or `NULL` does not average and returns the [sops()] result, one
 #'   row per profile, value of `variables`, time, and state.
 #' @inheritParams sops
-#' @param n_draws Integer number of posterior draws to sample for `blrm`, or
+#' @param n_draws Integer number of posterior draws to sample for `borm`, or
 #'   `NULL` to use all stored draws. Defaults to 100.
 #' @param seed Optional random seed for reproducible random draw sampling.
-#' @param posterior_summary Summary used for `blrm` posterior SOP draws:
+#' @param posterior_summary Summary used for `borm` posterior SOP draws:
 #'   `"mean"` or `"median"`.
-#' @param conf_level Confidence level for `blrm` posterior intervals.
-#' @param return_draws Logical. For `blrm`, store posterior SOP draws for
+#' @param conf_level Confidence level for `borm` posterior intervals.
+#' @param return_draws Logical. For `borm`, store posterior SOP draws for
 #'   extraction with `get_draws()`.
 #' @param ... Additional arguments reserved for future extensions. The column
 #'   names and states recorded by [mostm()] can't be given here; see the
@@ -710,7 +710,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   \item{state}{State level}
 #'   \item{(variables)}{Values requested in `variables`, when supplied}
 #'   \item{estimate}{Average probability across individuals}
-#'   \item{conf.low, conf.high, std.error}{For `blrm` fits, posterior
+#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
 #'     uncertainty summaries computed directly from marginalized SOP draws}
 #'
 #' @details
@@ -746,7 +746,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' average, so the result is not the same as repeating each participant according
 #' to their weight.
 #'
-#' For `rmsb::blrm()` models, participant-level posterior arrays are chunked and
+#' For `rmsb::borm()` models, participant-level posterior arrays are chunked and
 #' marginalized by draw before summarizing to reduce memory use.
 #' State-wise medians and interval bounds are not constrained to sum to one
 #' across states; use `posterior_summary = "mean"` when the displayed estimates
@@ -823,7 +823,7 @@ avg_sops <- function(
   check_unused_dots(...)
   # Validate model compatibility
   validate_markov_model(model)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   if (missing(times) || is.null(times)) {
     mostr_abort("`times` must be supplied to `avg_sops()`.")
   }
@@ -896,7 +896,7 @@ avg_sops_impl <- function(
   newdata_supplied <- data_res$newdata_supplied
 
   id_var <- markov_require_id_var(model, settings$id_var)
-  if (is_blrm_model(model) && isTRUE(include_re)) {
+  if (is_borm_model(model) && isTRUE(include_re)) {
     validate_markov_id_var(id_var, newdata_orig, "newdata")
   }
 
@@ -957,9 +957,9 @@ avg_sops_impl <- function(
     stop_no_fitted_states()
   }
 
-  if (is_blrm_model(model)) {
+  if (is_borm_model(model)) {
     posterior_summary <- match.arg(posterior_summary)
-    result <- avg_sops_blrm(
+    result <- avg_sops_borm(
       model = model,
       newdata_expanded = newdata_expanded,
       grid = grid,
@@ -1030,7 +1030,7 @@ avg_sops_impl <- function(
   )
 }
 
-avg_sops_blrm <- function(
+avg_sops_borm <- function(
   model,
   newdata_expanded,
   grid,
@@ -1082,12 +1082,11 @@ avg_sops_blrm <- function(
     settings = settings,
     draw_indices = draw_indices,
     include_re = include_re,
-    draw_chunk_size = mostr_option("blrm_avg_chunk_size") %||%
+    draw_chunk_size = mostr_option("borm_avg_chunk_size") %||%
       posterior_chunk_size(
         nrow(prediction_data) * length(times) * length(y_levels),
         length(draw_indices)
       ),
-    cppo_env = parent.frame(2L),
     chunk_reducer = function(arr, chunk_ids, chunk_pos) {
       reduced <- reduce_sops_draw_array(
         arr,
@@ -1146,7 +1145,7 @@ avg_sops_blrm <- function(
 
 # Draws per chunk = budget / (prediction rows x visits x states x 8 x 3); most
 # analyses fit all draws in one chunk. 256 MiB was a choice. Nov 2026 (fake
-# blrm, 2 x 1000 profiles x 29 visits, 100 draws): chunks of 8, 32 and 100 draws
+# borm, 2 x 1000 profiles x 29 visits, 100 draws): chunks of 8, 32 and 100 draws
 # took 14.2, 14.5 and 14.9 s with 0.17, 0.42 and 0.80 GB, so larger chunks cost
 # memory and save no time.
 posterior_chunk_size <- function(cells_per_draw, n_draws) {

@@ -118,7 +118,7 @@ markov_update_second_order_native <- function(
 
 # Rows whose cut-points cross keep their raw probabilities, negative values
 # included, for check_crossed_thresholds() to report.
-blrm_probabilities_native <- function(
+borm_probabilities_native <- function(
   base_eta,
   intercepts,
   threshold_eta = numeric(),

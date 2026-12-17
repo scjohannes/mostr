@@ -91,8 +91,8 @@
 #' @param facet_var Optional observed grouping variable. The plot always facets
 #'   by time; `facet_var` adds grouping to the time panels. In model-based
 #'   plots, profiles with a missing value form their own group.
-#' @param seed Optional random seed for `blrm` posterior draw selection.
-#' @param n_draws Integer number of posterior draws to sample for `blrm`, or
+#' @param seed Optional random seed for `borm` posterior draw selection.
+#' @param n_draws Integer number of posterior draws to sample for `borm`, or
 #'   `NULL` to use all stored draws. Defaults to 100.
 #' @param show_values Logical. If `TRUE`, print rounded values in each tile.
 #' @param digits Number of digits used for tile labels. Defaults to 2 for

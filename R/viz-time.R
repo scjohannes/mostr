@@ -33,7 +33,7 @@
 #'   the units of `x`. `"proportion"` divides each average and its confidence
 #'   limits by the length of follow-up: the number of visits, or, when
 #'   [avg_state_time()] used `time_map`, the elapsed time it covered. A bar
-#'   then spans 0 to 1. For posterior medians of a `blrm` fit (`posterior_summary
+#'   then spans 0 to 1. For posterior medians of a `borm` fit (`posterior_summary
 #'   = "median"`), the medians of the state totals need not add up to the
 #'   follow-up, so a bar can end slightly before or after 1; each share is the
 #'   posterior median of that share of follow-up. `"proportion"` requires every

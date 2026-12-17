@@ -269,9 +269,9 @@ get_vcov_robust <- function(
 
   # --- Case 0: Option A1 `mostm` object ---
   if (inherits(model, "mostm")) {
-    if (identical(model$engine, "blrm")) {
+    if (identical(model$engine, "borm")) {
       mostr_abort(
-        "`vcov()` is not available for `engine = \"blrm\"` fits: Bayesian ",
+        "`vcov()` is not available for `engine = \"borm\"` fits: Bayesian ",
         "models represent uncertainty with posterior draws rather than a ",
         "frequentist covariance matrix."
       )

@@ -12,13 +12,13 @@
 #'   recursion takes one transition per value, so leaving out visits does not
 #'   skip time; see [sops()]. Unlike [sops()], this function does not warn
 #'   when `times` leaves out fitted visits.
-#' @param include_re For `blrm` fits with `cluster()`, include the estimated
+#' @param include_re For `borm` fits with `cluster()`, include the estimated
 #'   random effects. Each row of `newdata` gets the estimated random effect of
 #'   its value of the variable inside `cluster()` of the model formula,
 #'   usually the participant ID column (`id_var` of [mostm()]); the value must be
-#'   one that was in the fitted data. Only `blrm` fits have random effects, so
+#'   one that was in the fitted data. Only `borm` fits have random effects, so
 #'   `TRUE` gives an error for other fits.
-#' @param n_draws Number of `blrm` posterior draws, or `NULL` for all draws.
+#' @param n_draws Number of `borm` posterior draws, or `NULL` for all draws.
 #' @param seed Optional seed used when selecting posterior draws.
 #' @param ... Additional arguments (currently unused).
 #' @return An array of state probabilities. Frequentist fits return
@@ -59,7 +59,7 @@ soprob_markov <- function(
   ...
 ) {
   check_unused_dots(...)
-  stop_include_re_without_blrm(model, include_re)
+  stop_include_re_without_borm(model, include_re)
   settings <- resolve_markov_settings(model)
   if (is.null(settings$y_levels)) {
     stop_no_fitted_states()
@@ -72,13 +72,12 @@ soprob_markov <- function(
     settings = settings,
     include_re = include_re,
     n_draws = n_draws,
-    seed = seed,
-    cppo_env = parent.frame()
+    seed = seed
   )
 }
 
 # Unwrap a `mostm` object (Option A1) or legacy `robcov_vglm` to its raw engine
-# fit (`orm`, `vglm`, or `blrm`).
+# fit (`orm`, `vglm`, or `borm`).
 sops_model_fit <- function(model) {
   if (inherits(model, "mostm")) {
     return(model$fit)
@@ -94,8 +93,8 @@ sops_model_engine <- function(model) {
     return(model$engine)
   }
   fit <- sops_model_fit(model)
-  if (inherits(fit, "blrm")) {
-    return("blrm")
+  if (inherits(fit, "borm")) {
+    return("borm")
   }
   if (inherits(fit, "vglm")) {
     return("vglm")
@@ -106,8 +105,8 @@ sops_model_engine <- function(model) {
   NULL
 }
 
-is_blrm_model <- function(model) {
-  identical(sops_model_engine(model), "blrm")
+is_borm_model <- function(model) {
+  identical(sops_model_engine(model), "borm")
 }
 
 # The SOP array for `newdata` under resolved `settings` (from
@@ -124,7 +123,6 @@ predict_markov_sops <- function(
   include_re = FALSE,
   n_draws = 100L,
   seed = NULL,
-  cppo_env = parent.frame(),
   ...
 ) {
   check_unused_dots(...)
@@ -136,7 +134,7 @@ predict_markov_sops <- function(
 
   # Universal pure-R route: triggered only by explicit opt-in
   # (`options(mostr.use_r_engine = TRUE)`) or a custom `mostm` subclass without
-  # compiled SOP support. Standard `orm`/`vglm`/`blrm` fits never auto-fallback.
+  # compiled SOP support. Standard `orm`/`vglm`/`borm` fits never auto-fallback.
   if (
     isTRUE(mostr_option("use_r_engine")) ||
       !model_supports_compiled_sops(model)
@@ -148,13 +146,12 @@ predict_markov_sops <- function(
       settings = settings,
       include_re = include_re,
       n_draws = n_draws,
-      seed = seed,
-      cppo_env = cppo_env
+      seed = seed
     ))
   }
 
-  # Track 2: Compiled multi-draw engine for Bayesian `blrm` fits.
-  if (is_blrm_model(model)) {
+  # Track 2: Compiled multi-draw engine for Bayesian `borm` fits.
+  if (is_borm_model(model)) {
     return(predict_markov_sops_draws(
       model = model,
       newdata = newdata,
@@ -163,8 +160,7 @@ predict_markov_sops <- function(
       include_re = include_re,
       n_draws = n_draws,
       seed = seed,
-      rows_prepared = TRUE,
-      cppo_env = cppo_env
+      rows_prepared = TRUE
     ))
   }
 

@@ -25,9 +25,11 @@
 #' * [prepare_markov_data()] removes the rows after a participant has entered an
 #'   absorbing state such as death, and converts `y` and `yprev` to factors.
 #' * [mostm()] fits the transition model. `engine = "orm"` (the default) uses
-#'   [rms::orm()], `engine = "vglm"` uses [VGAM::vglm()], which also fits
-#'   partial proportional-odds models, and `engine = "blrm"` fits a Bayesian
-#'   model with `rmsb::blrm()`. It returns a `mostm` object supporting standard
+#'   [rms::orm()], `engine = "vglm"` uses [VGAM::vglm()], and
+#'   `engine = "borm"` fits a Bayesian model with `rmsb::borm()`. All three
+#'   engines support partial proportional-odds models (`yde`/`ytrans` for
+#'   `"orm"` and `"borm"`, `parallel`/`constraints` for `"vglm"`). It returns a
+#'   `mostm` object supporting standard
 #'   [stats::coef()], [stats::vcov()], [summary()], [print()],
 #'   [stats::logLik()], and [stats::formula()] methods. The functions for
 #'   probabilities, times, comparisons, confidence intervals and model checks
@@ -87,7 +89,7 @@
 #'   [the article comparing MVN simulation and the bootstrap](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html) and
 #'   [the fractional weighted bootstrap article](https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html).
 #'
-#' Results from `engine = "blrm"` already contain posterior intervals and need
+#' Results from `engine = "borm"` already contain posterior intervals and need
 #' no [inferences()] step; see [the Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html).
 #'
 #' After [inferences()]:

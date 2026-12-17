@@ -29,13 +29,13 @@
 #'     which works through the pairs of states at the last two visits a few at
 #'     a time. Peak memory is about six times this value. Larger values give
 #'     no measurable speed-up. The results are identical for any value.}
-#'   \item{`mostr.blrm_chunk_size`}{Default `NULL` (automatic). For
-#'     `rmsb::blrm()` fits, the number of posterior draws processed together in
+#'   \item{`mostr.borm_chunk_size`}{Default `NULL` (automatic). For
+#'     `rmsb::borm()` fits, the number of posterior draws processed together in
 #'     [sops()] and other individual-profile calculations. When `NULL`, the
 #'     group size is chosen from `mostr.posterior_working_bytes`. Setting a
 #'     positive whole number overrides that size without changing the results.}
-#'   \item{`mostr.blrm_avg_chunk_size`}{Default `NULL` (automatic). For
-#'     `rmsb::blrm()` fits, the number of posterior draws processed together in
+#'   \item{`mostr.borm_avg_chunk_size`}{Default `NULL` (automatic). For
+#'     `rmsb::borm()` fits, the number of posterior draws processed together in
 #'     [avg_sops()] and other averaged calculations. When `NULL`, the group
 #'     size is chosen from `mostr.posterior_working_bytes` (or defaults to `50`
 #'     in diagnostic calculations). Setting a positive whole number overrides
@@ -59,16 +59,16 @@
 #'     `times`, or averaging with [avg_sops()] instead of keeping one row per
 #'     profile, reduces this memory.}
 #'   \item{`mostr.posterior_working_bytes`}{Default `256 * 1024^2` (256 MiB).
-#'     For `rmsb::blrm()` fits, posterior draws are processed in groups whose
+#'     For `rmsb::borm()` fits, posterior draws are processed in groups whose
 #'     working memory stays below this value. Smaller values use less memory
 #'     and, in measurements, cost no time.}
 #'   \item{`mostr.max_sops_draw_cells`}{Default `5e7` values, about 400 MB.
-#'     With `rmsb::blrm()` fits, [sops()] and [comparisons()] keep one value
+#'     With `rmsb::borm()` fits, [sops()] and [comparisons()] keep one value
 #'     per posterior draw, profile, visit and state. A call that would keep
 #'     more stops with an error. Use fewer `n_draws`, or average with
 #'     [avg_sops()] or [avg_comparisons()], before raising it.}
 #'   \item{`mostr.use_r_engine`}{Default `FALSE`. By default, `orm`, `vglm`,
-#'     and `blrm` models compute state occupancy probabilities with the
+#'     and `borm` models compute state occupancy probabilities with the
 #'     compiled C++ engine. Setting `options(mostr.use_r_engine = TRUE)` forces
 #'     the step-by-step pure-R engine instead, which produces the same
 #'     probabilities more slowly and is intended for direct C++-versus-R
@@ -88,8 +88,8 @@
 #' @aliases mostr.delta_max_bytes
 #' @aliases mostr.posterior_working_bytes
 #' @aliases mostr.max_sops_draw_cells
-#' @aliases mostr.blrm_chunk_size
-#' @aliases mostr.blrm_avg_chunk_size
+#' @aliases mostr.borm_chunk_size
+#' @aliases mostr.borm_avg_chunk_size
 #' @aliases mostr.use_r_engine
 #' @seealso [inferences()], [sops()], [avg_sops()]
 #' @examples
