@@ -165,7 +165,8 @@ robcov_vglm <- function(
   cluster = NULL,
   bread = c("observed", "vglm"),
   type = c("HC0", "HC1"),
-  cadjust = NULL
+  cadjust = NULL,
+  compute_influence = TRUE
 ) {
   if (!inherits(model, "vglm")) {
     mostr_abort("`model` must be a vglm object.")
@@ -180,6 +181,13 @@ robcov_vglm <- function(
     cadjust <- !is.null(cluster)
   } else if (!is.logical(cadjust) || length(cadjust) != 1L || is.na(cadjust)) {
     mostr_abort("`cadjust` must be TRUE or FALSE.")
+  }
+  if (
+    !is.logical(compute_influence) ||
+      length(compute_influence) != 1L ||
+      is.na(compute_influence)
+  ) {
+    mostr_abort("`compute_influence` must be TRUE or FALSE.")
   }
 
   n <- stats::nobs(fit, type = "lm")
@@ -220,7 +228,12 @@ robcov_vglm <- function(
   model_information <- chol2inv(chol(model_vcov))
   dimnames(model_information) <- dimnames(model_vcov)
 
-  scores <- compute_scores_vglm(fit)
+  X_vlm <- stats::model.matrix(fit, type = "vlm")
+  scores <- if ("X_vlm" %in% names(formals(compute_scores_vglm))) {
+    compute_scores_vglm(fit, X_vlm = X_vlm)
+  } else {
+    compute_scores_vglm(fit)
+  }
 
   if (nrow(scores) != n) {
     mostr_abort("Number of score rows does not match number of observations")
@@ -240,7 +253,11 @@ robcov_vglm <- function(
   convergence <- validate_vglm_convergence(fit, scores, model_information)
 
   bread_result <- if (bread_type == "observed") {
-    compute_observed_bread_vglm(fit)
+    if ("X_vlm" %in% names(formals(compute_observed_bread_vglm))) {
+      compute_observed_bread_vglm(fit, X_vlm = X_vlm)
+    } else {
+      compute_observed_bread_vglm(fit)
+    }
   } else {
     list(
       bread = model_vcov,
@@ -262,11 +279,16 @@ robcov_vglm <- function(
     paste0("selected `", bread_type, "` bread"),
     positive_definite = TRUE
   )
-  influence_beta_obs <- scores %*% bread
-  dimnames(influence_beta_obs) <- list(
-    rownames(scores),
-    names(coefficients)
-  )
+  influence_beta_obs <- if (isTRUE(compute_influence)) {
+    out <- scores %*% bread
+    dimnames(out) <- list(
+      rownames(scores),
+      names(coefficients)
+    )
+    out
+  } else {
+    NULL
+  }
 
   if (!is.null(cluster)) {
     cluster <- align_cluster_vglm(fit, cluster, n)
@@ -445,7 +467,7 @@ robcov_vglm <- function(
 #' length-\eqn{p} score vector. Its transpose forms row \eqn{r} of the output.
 #'
 #' @keywords internal
-compute_scores_vglm <- function(fit) {
+compute_scores_vglm <- function(fit, X_vlm = NULL) {
   if (!inherits(fit, "vglm")) {
     mostr_abort("'fit' must be a vglm object")
   }
@@ -484,7 +506,9 @@ compute_scores_vglm <- function(fit) {
   }
 
   # Get the VLM model matrix (n*M x p)
-  X_vlm <- stats::model.matrix(fit, type = "vlm")
+  if (is.null(X_vlm)) {
+    X_vlm <- stats::model.matrix(fit, type = "vlm")
+  }
 
   if (nrow(X_vlm) != n * M || ncol(X_vlm) != p) {
     mostr_abort(
@@ -507,9 +531,39 @@ compute_scores_vglm <- function(fit) {
   }
 
   deriv_vec <- as.vector(t(deriv_eta))
-  obs_index <- rep(seq_len(n), each = M)
-  scores <- rowsum(X_vlm * deriv_vec, group = obs_index, reorder = FALSE)
-  scores <- as.matrix(scores)
+  if (M == 1L) {
+    scores <- X_vlm * deriv_vec
+  } else if (all(is.finite(deriv_vec))) {
+    # Ordinal cumulative models have at most two nonzero d ell / d eta entries
+    # per observation; aggregating only the nonzero rows avoids multiplying and
+    # summing the (M - 2) / M zero rows of X_vlm.
+    nz <- which(deriv_vec != 0)
+    if (length(nz) == 0L) {
+      scores <- matrix(0, nrow = n, ncol = p)
+    } else if (length(nz) < 0.6 * length(deriv_vec)) {
+      scores <- matrix(0, nrow = n, ncol = p)
+      nz_obs <- ((nz - 1L) %/% M) + 1L
+      scores[unique(nz_obs), ] <- rowsum(
+        X_vlm[nz, , drop = FALSE] * deriv_vec[nz],
+        group = nz_obs,
+        reorder = FALSE
+      )
+    } else {
+      obs_index <- rep(seq_len(n), each = M)
+      scores <- as.matrix(rowsum(
+        X_vlm * deriv_vec,
+        group = obs_index,
+        reorder = FALSE
+      ))
+    }
+  } else {
+    obs_index <- rep(seq_len(n), each = M)
+    scores <- as.matrix(rowsum(
+      X_vlm * deriv_vec,
+      group = obs_index,
+      reorder = FALSE
+    ))
+  }
 
   colnames(scores) <- names(stats::coef(fit))
   lm_rownames <- tryCatch(
@@ -761,113 +815,259 @@ vglm_score_evaluator <- function(fit) {
 }
 
 
-compute_observed_bread_vglm <- function(fit) {
-  evaluator <- vglm_score_evaluator(fit)
-  beta <- evaluator$beta
-  p <- length(beta)
-  jacobian <- matrix(
-    NA_real_,
-    nrow = p,
-    ncol = p,
-    dimnames = list(names(beta), names(beta))
-  )
-
-  # The step must follow the coefficient's units. The scores depend on beta
-  # only through the linear predictors, and 1 / max|X_vlm[, j]| is the change
-  # in beta_j that moves a linear predictor by at most 1, so it rescales with
-  # beta_j when the covariate's units change. A unit-free floor such as
-  # max(1, |beta_j|) does not: with age multiplied by 1e6 its coefficient was
-  # about 1e-8, the step of 6e-6 moved the linear predictors by up to 500
-  # (age up to 83e6), and the information came out not positive definite. For intercepts
-  # and 0/1 columns the scale is 1, so their steps are as before. A zero
-  # column has no scale; it gets 1, and the singular information it gives is
-  # refused below.
-  column_scale <- apply(abs(evaluator$X_vlm), 2L, max)
-  unit_step <- ifelse(
-    is.finite(column_scale) & column_scale > 0,
-    1 / column_scale,
-    1
-  )
-  initial_steps <- .Machine$double.eps^(1 / 3) * pmax(unit_step, abs(beta))
-  max_step_reductions <- 12L
-
-  for (j in seq_len(p)) {
-    derivative <- NULL
-    for (reduction in 0:max_step_reductions) {
-      step <- initial_steps[j] / (2^reduction)
-      beta_plus <- beta_minus <- beta
-      beta_plus_half <- beta_minus_half <- beta
-      beta_plus[j] <- beta_plus[j] + step
-      beta_minus[j] <- beta_minus[j] - step
-      beta_plus_half[j] <- beta_plus_half[j] + step / 2
-      beta_minus_half[j] <- beta_minus_half[j] - step / 2
-
-      score_plus <- evaluator$evaluate(beta_plus)
-      score_minus <- evaluator$evaluate(beta_minus)
-      score_plus_half <- evaluator$evaluate(beta_plus_half)
-      score_minus_half <- evaluator$evaluate(beta_minus_half)
-      candidates <- list(
-        score_plus,
-        score_minus,
-        score_plus_half,
-        score_minus_half
-      )
-      valid <- vapply(
-        candidates,
-        function(x) length(x) == p && all(is.finite(x)),
-        logical(1)
-      )
-      if (all(valid)) {
-        coarse <- (score_plus - score_minus) / (2 * step)
-        fine <- (score_plus_half - score_minus_half) / step
-        derivative <- (4 * fine - coarse) / 3
-        break
-      }
-    }
-
-    if (is.null(derivative) || any(!is.finite(derivative))) {
-      mostr_abort(
-        "Could not compute a valid central score derivative for coefficient `",
-        names(beta)[j],
-        "` after adaptive step reduction. The fitted model may be too close ",
-        "to an invalid parameter boundary. Use `bread = \"vglm\"` only if ",
-        "working-information inference is acceptable."
-      )
-    }
-    jacobian[, j] <- derivative
+# Exact observed information H_obs = -d^2 ell / (d beta d beta') for
+# VGAM::cumulative(reverse = TRUE, link = "logitlink") fits, returning NULL
+# for any other family, link, direction, or crossed-threshold configuration so
+# compute_observed_bread_vglm() falls back to finite differences.
+#
+# With F = plogis, f = F(1 - F), and eta_j = logit P(Y >= j + 1) (j = 1..M):
+# - State 1:   ell_1 = log(1 - F(eta_1))       => -d^2 ell_1 / d eta_1^2 = f(eta_1)
+# - State M+1: ell_{M+1} = log F(eta_M)        => -d^2 ell_{M+1} / d eta_M^2 = f(eta_M)
+# - Middle state k in 2..M (a = eta_{k-1} > b = eta_k, d = b - a < 0):
+#   P(Y = k) = F(a) - F(b) = F(a) * F(-b) * (1 - exp(d)), so
+#   ell_k = log F(a) + log F(-b) + log(-expm1(d)).
+#   Differentiating twice gives the 2x2 negative Hessian on (a, b):
+#     diag(f(a), f(b)) + u * (e_1 - e_2)(e_1 - e_2)'
+#   where u = exp(d) / (1 - exp(d))^2 = (exp(d / 2) / (-expm1(d)))^2 > 0.
+#
+# Summing over rows i and state weights c_{i,k} = w_i * y_{i,k} yields a sum
+# of two Gram matrices:
+#   H_obs = sum_{i,j} (c_{i,j} + c_{i,j+1}) f(eta_{i,j}) x_{i,j} x_{i,j}'
+#         + sum_{i,j<M} c_{i,j+1} u_{i,j} (x_{i,j} - x_{i,j+1})(x_{i,j} - x_{i,j+1})'.
+# Computing (x_{i,j} - x_{i,j+1}) before scaling by sqrt(c * u) keeps the
+# result symmetric PSD and avoids cancellation when adjacent thresholds are
+# close (for proportional-odds slopes the difference is identically zero).
+vglm_cumulative_logit_observed_information <- function(fit, X_vlm = NULL) {
+  fam <- tryCatch(methods::slot(fit, "family"), error = function(e) NULL)
+  if (is.null(fam) || !identical(fam@vfamily[1L], "cumulative")) {
+    return(NULL)
+  }
+  if (!isTRUE(vglm_family_reverse(fam))) {
+    return(NULL)
+  }
+  infos <- tryCatch(fam@infos(), error = function(e) NULL)
+  if (isTRUE(infos$multipleResponses)) {
+    return(NULL)
+  }
+  links <- unique(tolower(as.character(fit@misc$link)))
+  if (length(links) != 1L || !identical(links, "logitlink")) {
+    return(NULL)
   }
 
-  # Each asymmetry J_ij - J_ji is measured against sqrt(|J_ii J_jj|), which
-  # changes with the coefficients' units exactly as J_ij does, so the check
-  # does not depend on covariate units; a scale of max(1, max|J|) would let
-  # the asymmetry of a coefficient on a small scale pass unseen and would be
-  # set by whichever coefficient has the largest units. A zero diagonal entry
-  # gives no scale, and the information it implies is not positive definite,
-  # so that case is left to the refusal below. On the vglm grid fits of the
-  # tests the asymmetry is 2e-11 to 5e-11, also with age multiplied by 1e-9
-  # or 1e9 (measured Nov 2026), over 1e5 times below the cut-off of 1e-5.
-  diagonal_scale <- sqrt(abs(diag(jacobian)))
-  jacobian_asymmetry <- if (all(diagonal_scale > 0)) {
-    max(abs(jacobian - t(jacobian)) / outer(diagonal_scale, diagonal_scale))
+  n <- stats::nobs(fit, type = "lm")
+  M <- VGAM::npred(fit)
+  beta <- stats::coef(fit)
+  p <- length(beta)
+
+  eta <- tryCatch(methods::slot(fit, "predictors"), error = function(e) NULL)
+  y <- tryCatch(methods::slot(fit, "y"), error = function(e) NULL)
+  if (
+    !is.matrix(eta) ||
+      !is.numeric(eta) ||
+      !identical(dim(eta), c(n, M)) ||
+      any(!is.finite(eta)) ||
+      !is.matrix(y) ||
+      !is.numeric(y) ||
+      !identical(dim(y), c(n, M + 1L)) ||
+      any(!is.finite(y)) ||
+      any(y < 0)
+  ) {
+    return(NULL)
+  }
+
+  pw <- tryCatch(methods::slot(fit, "prior.weights"), error = function(e) NULL)
+  if (is.null(pw) || length(pw) == 0L) {
+    row_weights <- rep(1, n)
+  } else if (
+    is.numeric(pw) &&
+      (!is.matrix(pw) || ncol(pw) == 1L) &&
+      length(pw) == n &&
+      all(is.finite(pw)) &&
+      all(pw >= 0)
+  ) {
+    row_weights <- as.numeric(pw)
   } else {
-    NA_real_
+    return(NULL)
+  }
+
+  if (is.null(X_vlm)) {
+    X_vlm <- stats::model.matrix(fit, type = "vlm")
   }
   if (
-    !is.na(jacobian_asymmetry) &&
-      (!is.finite(jacobian_asymmetry) ||
-        jacobian_asymmetry > mostr_const("vglm_jacobian_asym_tol"))
+    !is.matrix(X_vlm) ||
+      !identical(dim(X_vlm), c(n * M, p)) ||
+      !identical(colnames(X_vlm), names(beta))
   ) {
-    mostr_abort(
-      "The numerical score Jacobian is materially asymmetric (relative ",
-      "asymmetry ",
-      format(jacobian_asymmetry, digits = 4),
-      "). Use `bread = \"vglm\"` only if working-information inference is ",
-      "acceptable."
-    )
+    return(NULL)
   }
 
-  information <- -(jacobian + t(jacobian)) / 2
+  cell_w <- y * row_weights
+  eta_vec <- as.vector(t(eta))
+
+  # Diagonal f(eta_{i,j}) weights: state j and state j+1 both touch eta_{i,j}.
+  w_diag <- cell_w[, seq_len(M), drop = FALSE] +
+    cell_w[, seq_len(M) + 1L, drop = FALSE]
+  w_diag_vec <- as.vector(t(w_diag))
+  nz_d <- which(w_diag_vec > 0)
+  if (length(nz_d) > 0L) {
+    eta_d <- eta_vec[nz_d]
+    f_d <- stats::plogis(eta_d) * stats::plogis(eta_d, lower.tail = FALSE)
+    sqrt_d <- sqrt(w_diag_vec[nz_d] * f_d)
+    if (any(!is.finite(sqrt_d))) {
+      return(NULL)
+    }
+    information <- crossprod(X_vlm[nz_d, , drop = FALSE] * sqrt_d)
+  } else {
+    information <- matrix(0, nrow = p, ncol = p)
+  }
+
+  # Adjacent-threshold coupling for middle states k = 2..M (pairs j = k-1, k).
+  if (M >= 2L) {
+    w_mid_t <- t(cell_w[, 2L:M, drop = FALSE])
+    nz_pos <- which(w_mid_t > 0)
+    if (length(nz_pos) > 0L) {
+      m_mid <- M - 1L
+      j_idx <- ((nz_pos - 1L) %% m_mid) + 1L
+      i_idx <- ((nz_pos - 1L) %/% m_mid) + 1L
+      idx_upper <- (i_idx - 1L) * M + j_idx
+      idx_lower <- idx_upper + 1L
+      d <- eta_vec[idx_lower] - eta_vec[idx_upper]
+      if (any(!is.finite(d) | d >= 0)) {
+        return(NULL)
+      }
+      sqrt_u <- sqrt(w_mid_t[nz_pos]) * exp(0.5 * d) / (-expm1(d))
+      if (any(!is.finite(sqrt_u))) {
+        return(NULL)
+      }
+      X_diff <- X_vlm[idx_upper, , drop = FALSE] -
+        X_vlm[idx_lower, , drop = FALSE]
+      information <- information + crossprod(X_diff * sqrt_u)
+    }
+  }
+
+  information <- (information + t(information)) / 2
   dimnames(information) <- list(names(beta), names(beta))
+  information
+}
+
+
+compute_observed_bread_vglm <- function(fit, X_vlm = NULL) {
+  analytical_information <- vglm_cumulative_logit_observed_information(
+    fit,
+    X_vlm = X_vlm
+  )
+  if (!is.null(analytical_information)) {
+    beta <- stats::coef(fit)
+    information <- analytical_information
+    jacobian_asymmetry <- 0
+  } else {
+    evaluator <- vglm_score_evaluator(fit)
+    beta <- evaluator$beta
+    p <- length(beta)
+    jacobian <- matrix(
+      NA_real_,
+      nrow = p,
+      ncol = p,
+      dimnames = list(names(beta), names(beta))
+    )
+
+    # The step must follow the coefficient's units. The scores depend on beta
+    # only through the linear predictors, and 1 / max|X_vlm[, j]| is the change
+    # in beta_j that moves a linear predictor by at most 1, so it rescales with
+    # beta_j when the covariate's units change. A unit-free floor such as
+    # max(1, |beta_j|) does not: with age multiplied by 1e6 its coefficient was
+    # about 1e-8, the step of 6e-6 moved the linear predictors by up to 500
+    # (age up to 83e6), and the information came out not positive definite. For intercepts
+    # and 0/1 columns the scale is 1, so their steps are as before. A zero
+    # column has no scale; it gets 1, and the singular information it gives is
+    # refused below.
+    column_scale <- apply(abs(evaluator$X_vlm), 2L, max)
+    unit_step <- ifelse(
+      is.finite(column_scale) & column_scale > 0,
+      1 / column_scale,
+      1
+    )
+    initial_steps <- .Machine$double.eps^(1 / 3) * pmax(unit_step, abs(beta))
+    max_step_reductions <- 12L
+
+    for (j in seq_len(p)) {
+      derivative <- NULL
+      for (reduction in 0:max_step_reductions) {
+        step <- initial_steps[j] / (2^reduction)
+        beta_plus <- beta_minus <- beta
+        beta_plus_half <- beta_minus_half <- beta
+        beta_plus[j] <- beta_plus[j] + step
+        beta_minus[j] <- beta_minus[j] - step
+        beta_plus_half[j] <- beta_plus_half[j] + step / 2
+        beta_minus_half[j] <- beta_minus_half[j] - step / 2
+
+        score_plus <- evaluator$evaluate(beta_plus)
+        score_minus <- evaluator$evaluate(beta_minus)
+        score_plus_half <- evaluator$evaluate(beta_plus_half)
+        score_minus_half <- evaluator$evaluate(beta_minus_half)
+        candidates <- list(
+          score_plus,
+          score_minus,
+          score_plus_half,
+          score_minus_half
+        )
+        valid <- vapply(
+          candidates,
+          function(x) length(x) == p && all(is.finite(x)),
+          logical(1)
+        )
+        if (all(valid)) {
+          coarse <- (score_plus - score_minus) / (2 * step)
+          fine <- (score_plus_half - score_minus_half) / step
+          derivative <- (4 * fine - coarse) / 3
+          break
+        }
+      }
+
+      if (is.null(derivative) || any(!is.finite(derivative))) {
+        mostr_abort(
+          "Could not compute a valid central score derivative for coefficient `",
+          names(beta)[j],
+          "` after adaptive step reduction. The fitted model may be too close ",
+          "to an invalid parameter boundary. Use `bread = \"vglm\"` only if ",
+          "working-information inference is acceptable."
+        )
+      }
+      jacobian[, j] <- derivative
+    }
+
+    # Each asymmetry J_ij - J_ji is measured against sqrt(|J_ii J_jj|), which
+    # changes with the coefficients' units exactly as J_ij does, so the check
+    # does not depend on covariate units; a scale of max(1, max|J|) would let
+    # the asymmetry of a coefficient on a small scale pass unseen and would be
+    # set by whichever coefficient has the largest units. A zero diagonal entry
+    # gives no scale, and the information it implies is not positive definite,
+    # so that case is left to the refusal below. On the vglm grid fits of the
+    # tests the asymmetry is 2e-11 to 5e-11, also with age multiplied by 1e-9
+    # or 1e9 (measured Nov 2026), over 1e5 times below the cut-off of 1e-5.
+    diagonal_scale <- sqrt(abs(diag(jacobian)))
+    jacobian_asymmetry <- if (all(diagonal_scale > 0)) {
+      max(abs(jacobian - t(jacobian)) / outer(diagonal_scale, diagonal_scale))
+    } else {
+      NA_real_
+    }
+    if (
+      !is.na(jacobian_asymmetry) &&
+        (!is.finite(jacobian_asymmetry) ||
+          jacobian_asymmetry > mostr_const("vglm_jacobian_asym_tol"))
+    ) {
+      mostr_abort(
+        "The numerical score Jacobian is materially asymmetric (relative ",
+        "asymmetry ",
+        format(jacobian_asymmetry, digits = 4),
+        "). Use `bread = \"vglm\"` only if working-information inference is ",
+        "acceptable."
+      )
+    }
+
+    information <- -(jacobian + t(jacobian)) / 2
+    dimnames(information) <- list(names(beta), names(beta))
+  }
   information_eigenvalues <- eigen(
     information,
     symmetric = TRUE,

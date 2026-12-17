@@ -399,13 +399,21 @@ robcov_orm_components <- function(
   fit,
   cluster = NULL,
   type = c("HC0", "HC1"),
-  cadjust = NULL
+  cadjust = NULL,
+  compute_influence = TRUE
 ) {
   if (inherits(fit, "mostm_orm")) {
     fit <- fit$fit
   }
   coefficients <- validate_robcov_orm_fit(fit)
   type <- match.arg(type)
+  if (
+    !is.logical(compute_influence) ||
+      length(compute_influence) != 1L ||
+      is.na(compute_influence)
+  ) {
+    mostr_abort("`compute_influence` must be TRUE or FALSE.")
+  }
   n <- nrow(fit$x)
   p <- length(coefficients)
   if (!identical(length(fit$y), n)) {
@@ -509,8 +517,13 @@ robcov_orm_components <- function(
     bread_result$bread
   }
 
-  influence_beta_obs <- scores %*% bread_result$bread
-  dimnames(influence_beta_obs) <- list(rownames(scores), names(coefficients))
+  influence_beta_obs <- if (isTRUE(compute_influence)) {
+    out <- scores %*% bread_result$bread
+    dimnames(out) <- list(rownames(scores), names(coefficients))
+    out
+  } else {
+    NULL
+  }
 
   assembled <- markov_assemble_sandwich(
     sandwich_scores = sandwich_scores,
@@ -560,7 +573,8 @@ robcov_orm <- function(
     fit,
     cluster = cluster,
     type = type,
-    cadjust = cadjust
+    cadjust = cadjust,
+    compute_influence = FALSE
   )
 
   result <- comp$fit
@@ -612,28 +626,67 @@ compute_scores_orm <- function(model) {
   }
 
   beta <- stats::coef(model)
-  Gamma <- model_gamma_matrix(model, beta = beta) # builds the linear predictors
+  if (is.null(model$non.slopes) || length(model$non.slopes) != 1L) {
+    mostr_abort("Cannot determine the number of orm threshold coefficients.")
+  }
+  M <- as.integer(model$non.slopes)
+  if (length(beta) < M) {
+    mostr_abort(
+      "Coefficient vector is shorter than the number of orm thresholds."
+    )
+  }
+
   X_mat <- as.matrix(model$x)
+  n <- nrow(X_mat)
+  alpha <- unname(beta[seq_len(M)])
+
   if (has_yde) {
     Z_mat <- as.matrix(model$z)
-    if (!identical(nrow(Z_mat), nrow(X_mat))) {
+    if (!identical(nrow(Z_mat), n)) {
       mostr_abort(
         "Stored orm `x` and `z` components have inconsistent row counts."
       )
     }
-    z_colnames <- model$zDesign$colnames %||% colnames(Z_mat)
-    if (is.null(z_colnames) || length(z_colnames) != ncol(Z_mat)) {
-      z_colnames <- paste0("Z[", seq_len(ncol(Z_mat)), "]")
+    H <- orm_ytrans_cut_matrix(model)
+    m_yde <- ncol(H)
+    q <- as.integer(model$qyde)
+    qm <- q * m_yde
+    p_x <- length(beta) - M - qm
+    if (p_x < 0L) {
+      mostr_abort(
+        "Coefficient vector length (",
+        length(beta),
+        ") is incompatible with ",
+        M,
+        " thresholds and ",
+        qm,
+        " Y-dependent effect coefficients."
+      )
     }
-    Z_eff <- Z_mat
-    colnames(Z_eff) <- paste0(orm_yde_col_prefix(), z_colnames)
-    X <- cbind("(Intercept)" = 1, X_mat, Z_eff)
+    beta_x <- if (p_x > 0L) unname(beta[M + seq_len(p_x)]) else numeric(0)
+    tau <- unname(beta[M + p_x + seq_len(qm)])
+    # rms::orm.fit stores tau column-major over columns of H: outer(zname, ytransname).
+    Tau <- matrix(tau, nrow = q, ncol = m_yde)
+    Z_Tau <- Z_mat %*% Tau
   } else {
-    X <- cbind("(Intercept)" = 1, X_mat)
+    p_x <- length(beta) - M
+    beta_x <- if (p_x > 0L) unname(beta[M + seq_len(p_x)]) else numeric(0)
   }
-  X <- X[, colnames(Gamma), drop = FALSE]
 
-  eta <- tcrossprod(X, Gamma)
+  if (p_x > 0L) {
+    x_names <- names(beta)[M + seq_len(p_x)]
+    if (
+      !is.null(colnames(X_mat)) &&
+        !is.null(x_names) &&
+        !identical(colnames(X_mat), x_names) &&
+        all(x_names %in% colnames(X_mat))
+    ) {
+      X_mat <- X_mat[, x_names, drop = FALSE]
+    }
+    xb <- drop(X_mat %*% beta_x)
+  } else {
+    xb <- numeric(n)
+  }
 
   y_levels <- as_state_labels(model$yunique)
   y_idx <- match(as_state_labels(model$y), y_levels)
@@ -641,45 +694,65 @@ compute_scores_orm <- function(model) {
     mostr_abort("Could not match orm response values to fitted outcome levels.")
   }
 
-  n <- nrow(X)
-  M <- nrow(Gamma)
   d_eta <- matrix(0, nrow = n, ncol = M)
+  row_sum <- numeric(n)
 
   # Derivatives of each row's log-likelihood with respect to eta, where
-  # F = plogis and F(eta_k) = P(Y > state k). The textbook form
-  # F(eta)(1 - F(eta)) / P(Y = observed state) is not used: when the observed
-  # state's probability is below .Machine$double.eps, `1 - plogis(eta)` or
-  # `plogis(eta_{k-1}) - plogis(eta_k)` cancels to 0, and the old floor on the
-  # probability turned the score of exactly these outlying rows into 0
-  # (issue #48). The forms below cancel the common factor algebraically, use
-  # upper tails (`lower.tail = FALSE`) instead of `1 - plogis()`, and take
-  # ratios of tail probabilities on the log scale so that they stay exact even
-  # when both tails underflow.
-  lowest <- y_idx == 1L
-  # Derivative of log P(Y = 1) = log(1 - F(eta_1)) with respect to eta_1 is
-  # -F'(eta_1) / (1 - F(eta_1)) = -F(eta_1)(1 - F(eta_1)) / (1 - F(eta_1)) =
-  # -F(eta_1).
-  d_eta[lowest, 1L] <- -stats::plogis(eta[lowest, 1L])
-  highest <- y_idx == M + 1L
-  # Derivative of log P(Y = M + 1) = log F(eta_M) with respect to eta_M is
-  # F'(eta_M) / F(eta_M) = F(eta_M)(1 - F(eta_M)) / F(eta_M) = 1 - F(eta_M) =
-  # F(-eta_M).
-  d_eta[highest, M] <- stats::plogis(eta[highest, M], lower.tail = FALSE)
+  # F = plogis and F(eta_k) = P(Y > state k). Only the one or two thresholds
+  # bounding each row's observed state are evaluated, avoiding an n x M linear
+  # predictor matrix and any n_mid x P gap allocation.
+  # The textbook form F(eta)(1 - F(eta)) / P(Y = observed state) is not used:
+  # when the observed state's probability is below .Machine$double.eps,
+  # `1 - plogis(eta)` or `plogis(eta_{k-1}) - plogis(eta_k)` cancels to 0, and
+  # the old floor on the probability turned the score of exactly these outlying
+  # rows into 0 (issue #48). The forms below cancel the common factor
+  # algebraically, use upper tails (`lower.tail = FALSE`) instead of
+  # `1 - plogis()`, and take ratios of tail probabilities on the log scale so
+  # that they stay exact even when both tails underflow.
+  lowest <- which(y_idx == 1L)
+  if (length(lowest) > 0L) {
+    eta_low <- alpha[1L] + xb[lowest]
+    if (has_yde) {
+      eta_low <- eta_low + as.vector(Z_Tau[lowest, , drop = FALSE] %*% H[1L, ])
+    }
+    # Derivative of log P(Y = 1) = log(1 - F(eta_1)) with respect to eta_1 is
+    # -F'(eta_1) / (1 - F(eta_1)) = -F(eta_1).
+    d_lowest <- -stats::plogis(eta_low)
+    d_eta[lowest, 1L] <- d_lowest
+    row_sum[lowest] <- d_lowest
+  }
+
+  highest <- which(y_idx == M + 1L)
+  if (length(highest) > 0L) {
+    eta_high <- alpha[M] + xb[highest]
+    if (has_yde) {
+      eta_high <- eta_high + as.vector(Z_Tau[highest, , drop = FALSE] %*% H[M, ])
+    }
+    # Derivative of log P(Y = M + 1) = log F(eta_M) with respect to eta_M is
+    # F'(eta_M) / F(eta_M) = 1 - F(eta_M) = F(-eta_M).
+    d_highest <- stats::plogis(eta_high, lower.tail = FALSE)
+    d_eta[highest, M] <- d_highest
+    row_sum[highest] <- d_highest
+  }
 
   middle <- which(y_idx > 1L & y_idx <= M)
   if (length(middle) > 0L) {
     k <- y_idx[middle]
-    upper <- cbind(middle, k - 1L)
-    lower <- cbind(middle, k)
     # Linear predictors at the upper and lower cut-points for each middle row.
-    a <- eta[upper]
-    b <- eta[lower]
-    # eta_{k-1} - eta_k from the coefficient differences rather than a - b,
-    # which would lose precision when |eta| is large.
-    gap <- rowSums(
-      X[middle, , drop = FALSE] *
-        (Gamma[k - 1L, , drop = FALSE] - Gamma[k, , drop = FALSE])
-    )
+    a <- alpha[k - 1L] + xb[middle]
+    b <- alpha[k] + xb[middle]
+    # eta_{k-1} - eta_k from the threshold and YDE differences rather than
+    # a - b, which cancels xb identically and avoids losing precision when
+    # |eta| is large.
+    gap <- alpha[k - 1L] - alpha[k]
+    if (has_yde) {
+      H_upper <- H[k - 1L, , drop = FALSE]
+      H_lower <- H[k, , drop = FALSE]
+      Z_Tau_mid <- Z_Tau[middle, , drop = FALSE]
+      a <- a + rowSums(Z_Tau_mid * H_upper)
+      b <- b + rowSums(Z_Tau_mid * H_lower)
+      gap <- gap + rowSums(Z_Tau_mid * (H_upper - H_lower))
+    }
     # Crossed cut-points give the observed state a probability of zero or
     # less; its log-likelihood and score are then undefined.
     crossed <- !is.na(gap) & gap <= 0
@@ -695,25 +768,35 @@ compute_scores_orm <- function(model) {
     one_minus_ratio <- -expm1(-gap)
     # With P(Y = k) = F(a) - F(b) = F(a) F(-b) (1 - exp(b - a)), the scores are
     # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
-    d_eta[upper] <- exp(
+    d_upper <- exp(
       stats::plogis(a, lower.tail = FALSE, log.p = TRUE) -
         stats::plogis(b, lower.tail = FALSE, log.p = TRUE)
     ) /
       one_minus_ratio
-    d_eta[lower] <- -exp(
+    d_lower <- -exp(
       stats::plogis(b, log.p = TRUE) - stats::plogis(a, log.p = TRUE)
     ) /
       one_minus_ratio
+    n_dbl <- as.double(n)
+    d_eta[middle + (k - 2L) * n_dbl] <- d_upper
+    d_eta[middle + (k - 1L) * n_dbl] <- d_lower
+    row_sum[middle] <- d_upper + d_lower
   }
 
   intercept_scores <- d_eta
-  slope_scores <- X_mat * rowSums(d_eta)
+  slope_scores <- X_mat * row_sum
   if (has_yde) {
-    H <- orm_ytrans_cut_matrix(model)
-    S_yde <- d_eta %*% H
-    q <- ncol(Z_mat)
-    m_yde <- ncol(H)
-    tau_scores <- matrix(0, nrow = n, ncol = q * m_yde)
+    S_yde <- matrix(0, nrow = n, ncol = m_yde)
+    if (length(lowest) > 0L) {
+      S_yde[lowest, ] <- outer(d_lowest, H[1L, ])
+    }
+    if (length(highest) > 0L) {
+      S_yde[highest, ] <- outer(d_highest, H[M, ])
+    }
+    if (length(middle) > 0L) {
+      S_yde[middle, ] <- d_upper * H_upper + d_lower * H_lower
+    }
+    tau_scores <- matrix(0, nrow = n, ncol = qm)
     # Column-major layout matching `outer(zname, ytransname)` in rms::orm.fit().
     for (c_idx in seq_len(m_yde)) {
       cols <- (c_idx - 1L) * q + seq_len(q)
@@ -724,7 +807,9 @@ compute_scores_orm <- function(model) {
     scores <- cbind(intercept_scores, slope_scores)
   }
   weights <- validate_orm_case_weights(model, n)
-  scores <- scores * weights
+  if (any(weights != 1)) {
+    scores <- scores * weights
+  }
   colnames(scores) <- names(beta)
   scores
 }
