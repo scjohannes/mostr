@@ -36,11 +36,16 @@ jobs:
         if: runner.os == 'Linux'
         shell: Rscript {0}
         run: install.packages("rstantools")
+      # RcppEigen 0.5.0.1-1 (Eigen 5) breaks Linux source compilation of
+      # rmsb 2.0-0 against StanHeaders 2.39.2 (missing packetSegment on
+      # stan::math::Holder). Pin RcppEigen 0.3.4.0.2 on Linux until
+      # StanHeaders/rmsb binaries catch up.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
             any::rcmdcheck
             any::rstantools
+            ${{ runner.os == 'Linux' && 'RcppEigen@0.3.4.0.2' || '' }}
           install-pandoc: false
           needs: check
       - name: Check package
@@ -76,11 +81,14 @@ jobs:
         if: runner.os == 'Linux'
         shell: Rscript {0}
         run: install.packages("rstantools")
+      # Pin RcppEigen 0.3.4.0.2 on Linux so rmsb 2.0-0 builds against
+      # StanHeaders 2.39.2 (see comment in `check` job above).
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
             any::devtools
             any::rstantools
+            RcppEigen@0.3.4.0.2
           install-pandoc: false
           needs: check
       - name: Configure sanitizer
@@ -120,11 +128,14 @@ jobs:
         if: runner.os == 'Linux'
         shell: Rscript {0}
         run: install.packages("rstantools")
+      # Pin RcppEigen 0.3.4.0.2 on Linux so rmsb 2.0-0 builds against
+      # StanHeaders 2.39.2 (see comment in `check` job above).
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
             any::devtools
             any::rstantools
+            RcppEigen@0.3.4.0.2
           install-pandoc: false
           needs: check
       - name: Install Valgrind
