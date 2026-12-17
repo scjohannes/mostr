@@ -48,7 +48,27 @@ inferences_profile_results <- function(
   }
   validate_comparison_draw_cells(n_draws, nrow(object))
   setup <- setup_from_avg_comparison_object(object)
-  reduce_draw <- profile_draw_reducer(object, setup)
+  args <- attr(object, "comparison_args")
+  plan <- if (can_use_matrix_fast_path(model)) {
+    build_profile_matrix_plan(
+      kind = profile_result_kind(object),
+      setup = setup,
+      args = args,
+      resolved_times = setup$times
+    )
+  } else {
+    NULL
+  }
+  reduce_draw <- if (!is.null(plan)) {
+    function(sops_array) {
+      as.numeric(reduce_profile_sops_draw_array(
+        array(sops_array, dim = c(1L, dim(sops_array))),
+        plan
+      ))
+    }
+  } else {
+    profile_draw_reducer(object, setup)
+  }
   check_comparison_replay(object, setup, reduce_draw, model)
 
   draws <- if (identical(method, "fwb")) {
@@ -57,6 +77,7 @@ inferences_profile_results <- function(
       object = object,
       setup = setup,
       reduce_draw = reduce_draw,
+      plan = plan,
       n_boot = n_draws,
       workers = workers,
       use_coefstart = use_coefstart,
@@ -67,6 +88,7 @@ inferences_profile_results <- function(
       model = model,
       setup = setup,
       reduce_draw = reduce_draw,
+      plan = plan,
       n_draws = n_draws,
       vcov = vcov,
       workers = workers
@@ -263,6 +285,7 @@ comparison_simulation_draws <- function(
   model,
   setup,
   reduce_draw,
+  plan = NULL,
   n_draws,
   vcov,
   workers
@@ -273,13 +296,19 @@ comparison_simulation_draws <- function(
     vcov = vcov
   )
 
-  chunk_reducer <- function(arr, ids, pos) {
-    n_c <- dim(arr)[1L]
-    rows <- vector("list", n_c)
-    for (b in seq_len(n_c)) {
-      rows[[b]] <- reduce_draw(slice_draw_3d(arr, b))
+  chunk_reducer <- if (!is.null(plan)) {
+    function(arr, ids, pos) {
+      reduce_profile_sops_draw_array(arr, plan)
     }
-    do.call(rbind, rows)
+  } else {
+    function(arr, ids, pos) {
+      n_c <- dim(arr)[1L]
+      rows <- vector("list", n_c)
+      for (b in seq_len(n_c)) {
+        rows[[b]] <- reduce_draw(slice_draw_3d(arr, b))
+      }
+      do.call(rbind, rows)
+    }
   }
 
   draw_res <- predict_markov_sops_draws(
@@ -307,6 +336,7 @@ comparison_fwb_draws <- function(
   object,
   setup,
   reduce_draw,
+  plan = NULL,
   n_boot,
   workers,
   use_coefstart,
@@ -339,50 +369,108 @@ comparison_fwb_draws <- function(
     validate_draw_weight_column_available(setup$newdata_pred, weight_col)
   }
 
-  analysis_fn <- function(boot_data, fwb_weights = NULL) {
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
+  use_fast <- can_use_matrix_fast_path(model)
+  refitter <- if (use_fast) {
+    prepare_fwb_refitter(
       model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = setup$settings$y_levels,
-      absorb = setup$settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = boot_data$fwb_weight
+      refit_data = refit_data,
+      use_coefstart = use_coefstart
     )
-    if (is.null(boot_result$model)) {
-      return(NULL)
+  } else {
+    NULL
+  }
+
+  split_plan <- NULL
+  dedup_map <- NULL
+  if (use_fast && is.null(setup$settings$p2_var)) {
+    dedup <- deduplicate_sop_profiles(
+      model = model,
+      data = setup$newdata_pred,
+      settings = setup$settings
+    )
+    newdata_u <- if (!is.null(dedup) && dedup$n_unique < nrow(setup$newdata_pred)) {
+      dedup_map <- dedup$map
+      setup$newdata_pred[dedup$first_idx, , drop = FALSE]
+    } else {
+      setup$newdata_pred
     }
-    if (length(boot_result$missing_states) > 0L) {
-      warning(
-        "Fractional weighted bootstrap unexpectedly dropped outcome-state ",
-        "support; skipping this draw.",
-        call. = FALSE
+    split_plan <- build_sop_split_plan(
+      model = model,
+      newdata_u = newdata_u,
+      times = setup$times,
+      settings = setup$settings,
+      require_budget = TRUE
+    )
+    if (is.null(split_plan)) {
+      dedup_map <- NULL
+    }
+  }
+
+  analysis_fn <- function(boot_data, fwb_weights = NULL) {
+    if (!is.null(refitter)) {
+      m_boot <- fwb_refit_one_draw(
+        refitter = refitter,
+        fwb_weights = fwb_weights,
+        model = model,
+        boot_data = boot_data,
+        use_coefstart = use_coefstart
       )
+      if (is.null(m_boot)) {
+        return(NULL)
+      }
+      boot_ylevels <- NULL
+      boot_absorb <- NULL
+      missing_states <- character()
+    } else {
+      boot_result <- bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = setup$settings$y_levels,
+        absorb = setup$settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = boot_data$fwb_weight
+      )
+      if (is.null(boot_result$model)) {
+        return(NULL)
+      }
+      if (length(boot_result$missing_states) > 0L) {
+        warning(
+          "Fractional weighted bootstrap unexpectedly dropped outcome-state ",
+          "support; skipping this draw.",
+          call. = FALSE
+        )
+        return(NULL)
+      }
+      m_boot <- boot_result$model
+      boot_ylevels <- boot_result$ylevels
+      boot_absorb <- boot_result$absorb
+      missing_states <- boot_result$missing_states
+    }
+
+    arr4 <- predict_refit_sops_array4(
+      m_boot = m_boot,
+      newdata = setup$newdata_pred,
+      times = setup$times,
+      settings = setup$settings,
+      orig_model = model,
+      split_plan = split_plan,
+      dedup_map = dedup_map,
+      boot_ylevels = boot_ylevels,
+      boot_absorb = boot_absorb,
+      missing_states = missing_states
+    )
+    if (is.null(arr4)) {
       return(NULL)
     }
-    sops_array <- tryCatch(
-      predict_markov_sops(
-        model = boot_result$model,
-        newdata = setup$newdata_pred,
-        times = setup$times,
-        settings = markov_settings_update(
-          setup$settings,
-          y_levels = state_factor(boot_result$ylevels),
-          absorb = boot_result$absorb
-        )
-      ),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning("soprob_markov failed: ", conditionMessage(e), call. = FALSE)
-        NULL
-      }
-    )
-    if (is.null(sops_array)) {
-      return(NULL)
+    est <- if (!is.null(plan)) {
+      as.numeric(reduce_profile_sops_draw_array(arr4, plan))
+    } else {
+      reduce_draw(slice_draw_3d(arr4, 1L))
     }
     list(
-      estimate = reduce_draw(sops_array),
+      estimate = est,
       weight = if (!is.null(weight_col)) {
         fwb_baseline_weights(
           fwb_weights,
@@ -398,14 +486,24 @@ comparison_fwb_draws <- function(
     id_var = setup$settings$id_var,
     n_boot = n_boot
   )
-  results <- apply_to_fwb_bootstrap(
-    fwb_samples = fwb_samples,
-    analysis_fn = analysis_fn,
-    data = refit_data,
-    id_var = setup$settings$id_var,
-    workers = workers,
-    packages = c("rms", "VGAM", "Hmisc", "stats")
-  )
+  worker_pkgs <- bootstrap_worker_packages(model)
+  results <- if (!is.null(refitter)) {
+    apply_fwb_direct(
+      fwb_samples = fwb_samples,
+      analysis_fn = analysis_fn,
+      workers = workers,
+      packages = worker_pkgs
+    )
+  } else {
+    apply_to_fwb_bootstrap(
+      fwb_samples = fwb_samples,
+      analysis_fn = analysis_fn,
+      data = refit_data,
+      id_var = setup$settings$id_var,
+      workers = workers,
+      packages = worker_pkgs
+    )
+  }
   results <- keep_successful_draws(results)
   list(
     values = do.call(rbind, lapply(results, `[[`, "estimate")),

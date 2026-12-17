@@ -11,6 +11,7 @@
 \alias{mostr.borm_chunk_size}
 \alias{mostr.borm_avg_chunk_size}
 \alias{mostr.use_r_engine}
+\alias{mostr.threads}
 \title{Options that limit memory use}
 \description{
 mostr splits large calculations into pieces so that memory stays bounded.
@@ -29,6 +30,14 @@ as in the example. Sizes in bytes are easiest to write as multiples of
 \section{Options that change only how the work is split}{
 
 \describe{
+\item{\code{mostr.threads}}{Default \code{1L} thread. Sets the maximum number of
+OpenMP threads used by compiled prediction and draw-summary kernels in
+single calls, clamped by \code{OMP_NUM_THREADS} and \code{OMP_THREAD_LIMIT}.
+Keeping the default of \code{1L} ensures that running many independent
+simulations in parallel (for example via \code{future}) does not oversubscribe
+CPU cores. For \code{\link[=inferences]{inferences()}}, pass \code{workers} explicitly
+(\code{workers = NULL} or \code{1} stays strictly single-threaded). Results are
+identical regardless of thread count.}
 \item{\code{mostr.max_batched_design_rows}}{Default \code{5e4} rows. For each visit,
 the state occupancy probabilities need one design row for every profile
 and every state a participant can be in before the visit. Up to this many

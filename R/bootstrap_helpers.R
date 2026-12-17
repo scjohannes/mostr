@@ -44,6 +44,7 @@ fast_group_bootstrap <- function(data, id_var = "id", n_boot) {
 
   # Get unique group IDs
   unique_ids <- unique(data[[id_var]])
+  unique_id_chars <- as.character(unique_ids)
   n_groups <- length(unique_ids)
 
   # Generate bootstrap ID samples (IDs only, not full data)
@@ -54,24 +55,26 @@ fast_group_bootstrap <- function(data, id_var = "id", n_boot) {
     # random stream of sample(unique_ids, ...) and also works for a single
     # numeric ID, which sample() would treat as 1:id.
     sampled_pos <- sample.int(n_groups, size = n_groups, replace = TRUE)
-    sampled_ids <- unique_ids[sampled_pos]
 
     # Number repeated draws of the same group 1, 2, ... by counting integer
-    # positions. Counting inside the ID vector itself would fail for factor
-    # IDs, because ave() returns a factor that cannot hold the counts.
-    occurrence <- stats::ave(
-      seq_along(sampled_pos),
-      sampled_pos,
-      FUN = seq_along
-    )
+    # positions. Stable radix order groups equal positions in original draw
+    # order, so `sequence(tabulate(...))` gives the exact per-group occurrence
+    # counts without `stats::ave()` and works identically for factor, character,
+    # and integer IDs.
+    ord <- order(sampled_pos, method = "radix")
+    counts <- tabulate(sampled_pos, nbins = n_groups)
+    occurrence <- integer(n_groups)
+    occurrence[ord] <- sequence(counts)
 
-    id_table <- data.frame(
-      original_id = sampled_ids,
-      new_id = paste(as.character(sampled_ids), occurrence, sep = "_"),
-      boot_id = i
+    bootstrap_id_samples[[i]] <- structure(
+      list(
+        original_id = unique_ids[sampled_pos],
+        new_id = paste(unique_id_chars[sampled_pos], occurrence, sep = "_"),
+        boot_id = rep.int(i, n_groups)
+      ),
+      class = "data.frame",
+      row.names = .set_row_names(n_groups)
     )
-
-    bootstrap_id_samples[[i]] <- id_table
   }
 
   return(bootstrap_id_samples)
@@ -117,8 +120,6 @@ materialize_bootstrap_sample_indexed <- function(
   id_var,
   row_plan
 ) {
-  # This function is also serialized to workers independently of the namespace.
-  .datatable.aware <- TRUE
   required <- c("original_id", "new_id", "boot_id")
   if (!all(required %in% names(boot_ids))) {
     mostr_abort(
@@ -127,40 +128,41 @@ materialize_bootstrap_sample_indexed <- function(
   }
 
   group <- match(as.character(boot_ids$original_id), row_plan$ids)
-  row_blocks <- lapply(group, function(index) {
-    if (is.na(index)) {
-      return(NA_integer_)
-    }
-    row_plan$rows[[index]]
-  })
+  row_blocks <- row_plan$rows[group]
+  if (anyNA(group)) {
+    row_blocks[is.na(group)] <- list(NA_integer_)
+  }
   counts <- lengths(row_blocks)
   data_rows <- unlist(row_blocks, use.names = FALSE)
   boot_rows <- rep.int(seq_len(nrow(boot_ids)), counts)
 
   boot_ids_renamed <- boot_ids
   names(boot_ids_renamed)[names(boot_ids_renamed) == "original_id"] <- id_var
-  # A matrix column can be a model predictor; as.data.table would split it.
-  nested <- function(x) {
-    any(vapply(x, function(col) is.list(col) || !is.null(dim(col)), logical(1)))
-  }
-  if (nested(data) || nested(boot_ids_renamed)) {
-    left <- as.data.frame(boot_ids_renamed)[boot_rows, , drop = FALSE]
-    right <- as.data.frame(data)[
-      data_rows,
-      setdiff(names(data), id_var),
-      drop = FALSE
-    ]
-    out <- cbind(left, right)
-    rownames(out) <- NULL
-    return(out)
-  }
-  left <- data.table::as.data.table(boot_ids_renamed)[boot_rows]
-  right <- data.table::as.data.table(data)[
-    data_rows,
-    setdiff(names(data), id_var),
-    with = FALSE
-  ]
-  as.data.frame(cbind(left, right))
+  right_cols <- setdiff(names(data), id_var)
+  # Direct column-wise indexing avoids converting `data` to a data.table on
+  # every draw, avoids `[.data.frame` character rowname allocation, and keeps
+  # tibble inputs and matrix/list columns intact without mutating `data`.
+  out_cols <- c(
+    lapply(as.list(boot_ids_renamed), function(col) {
+      if (!is.null(dim(col))) {
+        col[boot_rows, , drop = FALSE]
+      } else {
+        col[boot_rows]
+      }
+    }),
+    lapply(as.list(data)[right_cols], function(col) {
+      if (!is.null(dim(col))) {
+        col[data_rows, , drop = FALSE]
+      } else {
+        col[data_rows]
+      }
+    })
+  )
+  structure(
+    out_cols,
+    class = "data.frame",
+    row.names = .set_row_names(length(boot_rows))
+  )
 }
 
 generate_fwb_bootstrap_weights <- function(
@@ -289,6 +291,89 @@ fwb_baseline_weights <- function(fwb_weights, baseline_data, id_var) {
 #' @importFrom future.callr callr
 #' @noRd
 
+bootstrap_worker_packages <- function(model) {
+  fit_model <- bootstrap_refit_model(model)
+  engine_packages <- if (inherits(fit_model, c("mostm_orm", "orm"))) {
+    c("rms", "Hmisc", "stats")
+  } else if (inherits(fit_model, c("mostm_vglm", "vglm"))) {
+    c("VGAM", "stats")
+  } else {
+    c("rms", "VGAM", "Hmisc", "stats")
+  }
+  unique(c(engine_packages, bootstrap_formula_packages(fit_model)))
+}
+
+# Packages whose functions the model formula calls by bare name, such as rms
+# for `rcs(time, 4)` or splines for `ns(time, 3)`. A parallel worker is a fresh
+# R process that attaches only the packages it is given, so without these every
+# refit failed with 'could not find function "..."' and the call stopped with
+# "All bootstrap iterations failed". The functions are looked up where the
+# formula is evaluated, its environment, as the refit does.
+bootstrap_formula_packages <- function(model) {
+  if (is.null(model)) {
+    return(character(0))
+  }
+  fit_model <- tryCatch(bootstrap_refit_model(model), error = function(e) model)
+  formula <- tryCatch(
+    markov_model_refit_args(fit_model)[["formula"]] %||%
+      stats::formula(fit_model),
+    error = function(e) NULL
+  )
+  if (!inherits(formula, "formula")) {
+    return(character(0))
+  }
+  env <- environment(formula) %||% globalenv()
+  fun_names <- unique(all.names(formula, functions = TRUE))
+  fun_names <- setdiff(fun_names, all.vars(formula))
+  packages <- character(0)
+  for (fn in fun_names) {
+    f <- get0(fn, envir = env, mode = "function")
+    fenv <- if (is.function(f)) environment(f)
+    if (is.environment(fenv) && isNamespace(fenv)) {
+      packages <- c(packages, getNamespaceName(fenv))
+    }
+  }
+  # base is always attached, and the workers load mostr itself through the
+  # functions they run.
+  setdiff(unique(unname(packages)), c("base", "mostr"))
+}
+
+# Strip heavy covariance diagnostic matrices (`scores`, `meat`,
+# `influence_beta_obs`) before serializing a fitted model to parallel bootstrap
+# workers. Bootstrap refits run coefficients-only and prediction never reads
+# these observation-level matrices, so dropping them avoids shipping N x p
+# matrices to every worker process.
+strip_bootstrap_worker_model <- function(model) {
+  if (inherits(model, "mostm") && is.list(model$vcov) && is.list(model$vcov$info)) {
+    model$vcov$info$scores <- NULL
+    model$vcov$info$meat <- NULL
+    model$vcov$info$influence_beta_obs <- NULL
+    return(model)
+  }
+  if (inherits(model, "robcov_vglm") && is.list(model)) {
+    model$scores <- NULL
+    model$meat <- NULL
+    model$influence_beta_obs <- NULL
+    return(model)
+  }
+  model
+}
+
+bootstrap_closure_model <- function(analysis_fn) {
+  if (!is.function(analysis_fn)) {
+    return(NULL)
+  }
+  env <- environment(analysis_fn)
+  if (!is.environment(env) || !exists("model", envir = env, inherits = FALSE)) {
+    return(NULL)
+  }
+  model <- get("model", envir = env, inherits = FALSE)
+  if (!inherits(model, c("mostm", "orm", "vglm", "robcov_vglm"))) {
+    return(NULL)
+  }
+  model
+}
+
 apply_to_bootstrap <- function(
   boot_samples,
   analysis_fn,
@@ -308,6 +393,11 @@ apply_to_bootstrap <- function(
 
   # Wrapper function that materializes data then runs analysis
   wrapper_fn <- function(boot_ids) {
+    if (use_parallel) {
+      # Prevent parallel R workers from oversubscribing OpenMP threads.
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
     # Materialize bootstrap sample from ID lookup
     boot_data <- materialize_indexed(
       boot_ids,
@@ -323,6 +413,19 @@ apply_to_bootstrap <- function(
 
   # Apply function to bootstrap samples
   if (use_parallel) {
+    closure_model <- bootstrap_closure_model(analysis_fn)
+    worker_packages <- unique(c(
+      packages,
+      bootstrap_formula_packages(closure_model)
+    ))
+    if (!is.null(closure_model)) {
+      env <- environment(analysis_fn)
+      if (!bindingIsLocked("model", env)) {
+        stripped_model <- strip_bootstrap_worker_model(closure_model)
+        assign("model", stripped_model, envir = env)
+        on.exit(assign("model", closure_model, envir = env), add = TRUE)
+      }
+    }
     # `plan(new)` returns the user's whole plan; `plan()` alone returns only
     # its outer level, and restoring from that dropped any nested levels.
     old_plan <- plan(callr, workers = workers)
@@ -332,9 +435,10 @@ apply_to_bootstrap <- function(
       boot_samples,
       wrapper_fn,
       .options = furrr::furrr_options(
-        packages = c(packages),
+        packages = worker_packages,
         globals = c(
           globals,
+          "use_parallel",
           "data",
           "id_var",
           "analysis_fn",
@@ -368,6 +472,11 @@ apply_to_fwb_bootstrap <- function(
   record_failure <- run_draw_recording_failure
 
   wrapper_fn <- function(fwb_weights) {
+    if (use_parallel) {
+      # Prevent parallel R workers from oversubscribing OpenMP threads.
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
     boot_data <- materialize_fwb(fwb_weights, data, id_var)
     record_failure(function() {
       record_crossings(analysis_fn, boot_data, fwb_weights)
@@ -375,6 +484,19 @@ apply_to_fwb_bootstrap <- function(
   }
 
   if (use_parallel) {
+    closure_model <- bootstrap_closure_model(analysis_fn)
+    worker_packages <- unique(c(
+      packages,
+      bootstrap_formula_packages(closure_model)
+    ))
+    if (!is.null(closure_model)) {
+      env <- environment(analysis_fn)
+      if (!bindingIsLocked("model", env)) {
+        stripped_model <- strip_bootstrap_worker_model(closure_model)
+        assign("model", stripped_model, envir = env)
+        on.exit(assign("model", closure_model, envir = env), add = TRUE)
+      }
+    }
     # `plan(new)` returns the user's whole plan; `plan()` alone returns only
     # its outer level, and restoring from that dropped any nested levels.
     old_plan <- plan(callr, workers = workers)
@@ -384,9 +506,10 @@ apply_to_fwb_bootstrap <- function(
       fwb_samples,
       wrapper_fn,
       .options = furrr::furrr_options(
-        packages = c(packages),
+        packages = worker_packages,
         globals = c(
           globals,
+          "use_parallel",
           "data",
           "id_var",
           "analysis_fn",
@@ -969,4 +1092,828 @@ suppress_orm_weights_warning <- function(expr) {
       }
     }
   )
+}
+
+# =============================================================================
+# DIRECT FWB REFITTING (rms::orm.fit / VGAM::vglm.fit)
+# =============================================================================
+
+# Pre-extract fixed design matrices, likelihood-row-to-participant index maps,
+# solver settings, and lightweight model templates so fractional weighted
+# bootstrap (FWB) draws can call `rms::orm.fit()` or `VGAM::vglm.fit()`
+# directly without rebuilding `model.frame()`, `model.matrix()`, `rms::Design()`,
+# `rms::Penalty.matrix()`, or `VGAM:::lm2vlm.model.matrix()` on every draw.
+#
+# In FWB every participant receives a strictly positive random weight, so the
+# set of fitted likelihood rows (`$data$fit`), factor levels, spline knots
+# (`rms::rcs()`, `splines::ns()`, `stats::poly()`), and unweighted penalty
+# matrices (`rms::Penalty.matrix()`) never change across draws. Returns `NULL`
+# whenever the fit or `refit_data` is not eligible so callers fall back cleanly
+# to `update_bootstrap_model()`.
+prepare_fwb_refitter <- function(
+  model,
+  refit_data = NULL,
+  use_coefstart = FALSE
+) {
+  if (!inherits(model, "mostm")) {
+    return(NULL)
+  }
+  engine <- markov_model_engine(model)
+  if (!engine %in% c("orm", "vglm")) {
+    return(NULL)
+  }
+
+  fit_data <- markov_model_data(model)
+  if (!is.data.frame(fit_data) || nrow(fit_data) < 1L) {
+    return(NULL)
+  }
+
+  id_var <- markov_model_id_var(model)
+  if (
+    !is.character(id_var) ||
+      length(id_var) != 1L ||
+      is.na(id_var) ||
+      !id_var %in% names(fit_data)
+  ) {
+    return(NULL)
+  }
+
+  stored_refit <- markov_model_refit_data(model)
+  if (is.null(refit_data)) {
+    refit_data <- stored_refit
+  }
+  if (!is.data.frame(refit_data) || !id_var %in% names(refit_data)) {
+    return(NULL)
+  }
+
+  prior_weight_column <- markov_model_prior_weight_column(model)
+  if (is.data.frame(stored_refit) && !identical(refit_data, stored_refit)) {
+    # If the caller supplied a modified or subsetted `refit_data` whose rows or
+    # stored prior weights differ from the model's stored refit data, fall back
+    # to `update_bootstrap_model()` rather than reusing the original design.
+    if (!identical(nrow(refit_data), nrow(stored_refit))) {
+      return(NULL)
+    }
+    if (
+      !is.null(prior_weight_column) &&
+        (!prior_weight_column %in% names(refit_data) ||
+          !identical(
+            refit_data[[prior_weight_column]],
+            stored_refit[[prior_weight_column]]
+          ))
+    ) {
+      return(NULL)
+    }
+  }
+
+  # Map each likelihood row in `$data$fit` to its participant index in
+  # `unique(refit_data[[id_var]])`, matching the exact cluster order produced
+  # by `generate_fwb_bootstrap_weights(refit_data, id_var)`. Keeping
+  # `orig_id_raw` allows an O(n_clusters) `identical()` fast-path per draw.
+  orig_id_raw <- unique(refit_data[[id_var]])
+  unique_ids <- as.character(orig_id_raw)
+  if (
+    length(unique_ids) < 1L ||
+      anyNA(unique_ids) ||
+      anyDuplicated(unique_ids) > 0L
+  ) {
+    return(NULL)
+  }
+  fit_row_id_idx <- match(as.character(fit_data[[id_var]]), unique_ids)
+  if (anyNA(fit_row_id_idx)) {
+    return(NULL)
+  }
+
+  prior_weights <- NULL
+  if (!is.null(prior_weight_column)) {
+    if (
+      !prior_weight_column %in% names(fit_data) ||
+        !prior_weight_column %in% names(refit_data)
+    ) {
+      return(NULL)
+    }
+    pw <- fit_data[[prior_weight_column]]
+    # Fits with zero prior weights (allowed for `orm`) fall back cleanly to
+    # `update_bootstrap_model()` so zero-weight handling stays identical.
+    if (
+      !is.numeric(pw) ||
+        length(pw) != nrow(fit_data) ||
+        any(!is.finite(pw)) ||
+        any(pw <= 0)
+    ) {
+      return(NULL)
+    }
+    prior_weights <- as.numeric(pw)
+  }
+
+  if (identical(engine, "orm")) {
+    return(prepare_fwb_refitter_orm(
+      model = model,
+      fit_data = fit_data,
+      id_var = id_var,
+      orig_id_raw = orig_id_raw,
+      unique_ids = unique_ids,
+      fit_row_id_idx = fit_row_id_idx,
+      prior_weights = prior_weights
+    ))
+  }
+
+  prepare_fwb_refitter_vglm(
+    model = model,
+    fit_data = fit_data,
+    id_var = id_var,
+    orig_id_raw = orig_id_raw,
+    unique_ids = unique_ids,
+    fit_row_id_idx = fit_row_id_idx,
+    prior_weights = prior_weights,
+    use_coefstart = isTRUE(use_coefstart)
+  )
+}
+
+prepare_fwb_refitter_orm <- function(
+  model,
+  fit_data,
+  id_var,
+  orig_id_raw,
+  unique_ids,
+  fit_row_id_idx,
+  prior_weights
+) {
+  fit <- model$fit
+  if (
+    !inherits(fit, "orm") ||
+      inherits(fit, "borm") ||
+      isTRUE(fit$fail) ||
+      orm_has_random_effects(fit) ||
+      !is.null(fit$clusterInfo) ||
+      orm_has_censored_outcome(fit)
+  ) {
+    return(NULL)
+  }
+
+  X <- fit$x
+  y <- fit$y
+  n_fit <- nrow(fit_data)
+  if (
+    !is.matrix(X) ||
+      !is.numeric(X) ||
+      nrow(X) != n_fit ||
+      nrow(X) < 3L ||
+      ncol(X) < 1L ||
+      is.null(y) ||
+      is.matrix(y) ||
+      length(y) != n_fit
+  ) {
+    return(NULL)
+  }
+
+  if (
+    is.null(fit$Design) ||
+      !inherits(fit$sformula, "formula") ||
+      !is.character(fit$family) ||
+      length(fit$family) != 1L ||
+      is.na(fit$family) ||
+      is.null(fit$non.slopes) ||
+      length(fit$non.slopes) != 1L ||
+      !is.finite(fit$non.slopes)
+  ) {
+    return(NULL)
+  }
+
+  refit_args <- markov_model_refit_args(model) %||% list()
+  if (
+    !is.null(refit_args[["offset"]]) ||
+      (!is.null(fit$offset) && any(fit$offset != 0)) ||
+      (!is.null(fit$terms) && terms_has_offset(fit$terms))
+  ) {
+    return(NULL)
+  }
+  if (
+    !is.null(refit_args[["method"]]) &&
+      !identical(refit_args[["method"]], "orm.fit")
+  ) {
+    return(NULL)
+  }
+
+  coef_fit <- stats::coef(fit)
+  if (!is.numeric(coef_fit) || length(coef_fit) < 1L || any(!is.finite(coef_fit))) {
+    return(NULL)
+  }
+
+  has_yde <- orm_has_yde(fit)
+  Z <- NULL
+  ytrans <- NULL
+  if (has_yde) {
+    Z <- fit$z
+    qyde <- as.integer(fit$qyde)
+    ytrans <- refit_args[["ytrans"]] %||% fit$ytrans
+    if (
+      !is.matrix(Z) ||
+        !is.numeric(Z) ||
+        nrow(Z) != n_fit ||
+        ncol(Z) != qyde ||
+        (!is.function(ytrans) && !identical(ytrans, "all")) ||
+        is.null(fit$zDesign) ||
+        !inherits(fit$zsformula, "formula") ||
+        is.null(fit$ytransmat)
+    ) {
+      return(NULL)
+    }
+  }
+
+  penalty_matrix <- fit$penalty.matrix
+  if (!is.null(penalty_matrix)) {
+    if (
+      !is.matrix(penalty_matrix) ||
+        !is.numeric(penalty_matrix) ||
+        !identical(dim(penalty_matrix), c(ncol(X), ncol(X)))
+    ) {
+      return(NULL)
+    }
+  }
+
+  # `compstats = FALSE` skips post-fit concordance, Gini, and rank-correlation
+  # summaries without changing the fitted coefficients. Do not pass `initial =
+  # coef(fit)`: in rms 8.3.0, `orm.fit(initial = ...)` fails on `scale = TRUE`
+  # and `yde` fits (because `initial` is not scaled and `ormfit()` hits a
+  # singular Hessian with YDE) and drifts ~1e-12 on PO fits, whereas default
+  # initialization matches `rms::orm()` bit-for-bit (`0.000e+00`).
+  orm_args <- list(
+    x = X,
+    y = y,
+    family = fit$family,
+    compstats = FALSE
+  )
+  if (has_yde) {
+    orm_args$Z <- Z
+    orm_args$ytrans <- ytrans
+  }
+  if (!is.null(penalty_matrix)) {
+    orm_args$penalty.matrix <- penalty_matrix
+  }
+
+  solver_arg_names <- c(
+    "opt_method",
+    "maxit",
+    "eps",
+    "gradtol",
+    "abstol",
+    "minstepsize",
+    "maxetastep",
+    "tol",
+    "trace",
+    "normwt",
+    "scale",
+    "inclpen",
+    "y.precision",
+    "initial"
+  )
+  for (nm in solver_arg_names) {
+    if (!is.null(refit_args[[nm]])) {
+      orm_args[[nm]] <- refit_args[[nm]]
+    }
+  }
+  if (is.null(orm_args[["scale"]]) && !is.null(fit$xbar)) {
+    orm_args$scale <- TRUE
+  }
+
+  # Build a lightweight `orm` + `mostm_orm` template once so each draw only
+  # swaps fitted scalars/vectors while keeping Design, sformula, zDesign,
+  # zsformula, ytransmat, and qyde intact for SOP prediction.
+  fit_template <- fit
+  for (drop_field in c(
+    "x",
+    "y",
+    "z",
+    "weights",
+    "linear.predictors",
+    "u",
+    "lpe",
+    "info.matrix",
+    "mscore",
+    "var",
+    "stats",
+    "model",
+    "na.action"
+  )) {
+    fit_template[[drop_field]] <- NULL
+  }
+  fit_template$fail <- FALSE
+
+  model_template <- new_mostm(
+    fit = fit_template,
+    engine = "orm",
+    settings = model$settings,
+    call = model$call,
+    vcov = list(robust = NULL, model = NULL, info = NULL),
+    data = list(
+      fit = NULL,
+      refit = NULL,
+      starting_profiles = NULL,
+      starting_profile_metadata = NULL,
+      refit_args = NULL,
+      prior_weight_column = markov_model_prior_weight_column(model)
+    )
+  )
+
+  structure(
+    list(
+      engine = "orm",
+      id_var = id_var,
+      orig_id_raw = orig_id_raw,
+      unique_ids = unique_ids,
+      fit_row_id_idx = fit_row_id_idx,
+      prior_weights = prior_weights,
+      orm_args = orm_args,
+      has_yde = has_yde,
+      n_coef = length(coef_fit),
+      coef_names = names(coef_fit),
+      non_slopes = as.integer(fit$non.slopes),
+      yunique_labels = as_state_labels(fit$yunique),
+      fit_template = fit_template,
+      model_template = model_template
+    ),
+    class = c("mostr_fwb_refitter_orm", "mostr_fwb_refitter")
+  )
+}
+
+prepare_fwb_refitter_vglm <- function(
+  model,
+  fit_data,
+  id_var,
+  orig_id_raw,
+  unique_ids,
+  fit_row_id_idx,
+  prior_weights,
+  use_coefstart = FALSE
+) {
+  fit <- model$fit
+  if (!inherits(fit, "vglm") || !methods::is(fit, "vglm")) {
+    return(NULL)
+  }
+
+  x_raw <- tryCatch(methods::slot(fit, "x"), error = function(e) NULL)
+  y_mat <- tryCatch(methods::slot(fit, "y"), error = function(e) NULL)
+  n_fit <- nrow(fit_data)
+  if (
+    !is.matrix(x_raw) ||
+      !is.numeric(x_raw) ||
+      nrow(x_raw) != n_fit ||
+      nrow(x_raw) < 1L ||
+      ncol(x_raw) < 1L
+  ) {
+    return(NULL)
+  }
+  # `VGAM:::process.categorical.data.VGAM` accepts a 0/1 indicator matrix
+  # identically to an ordered factor response; reject non-binary or multi-count
+  # matrices so any unusual response encoding falls back safely.
+  if (
+    !is.matrix(y_mat) ||
+      !is.numeric(y_mat) ||
+      nrow(y_mat) != n_fit ||
+      ncol(y_mat) < 2L ||
+      is.null(colnames(y_mat)) ||
+      any(!y_mat %in% c(0, 1)) ||
+      any(rowSums(y_mat) != 1)
+  ) {
+    return(NULL)
+  }
+
+  family <- tryCatch(methods::slot(fit, "family"), error = function(e) NULL)
+  control <- tryCatch(methods::slot(fit, "control"), error = function(e) NULL)
+  constraints_fitted <- tryCatch(
+    methods::slot(fit, "constraints"),
+    error = function(e) NULL
+  )
+  terms_slot <- tryCatch(methods::slot(fit, "terms"), error = function(e) NULL)
+  terms_obj <- if (is.list(terms_slot)) terms_slot$terms else NULL
+  offset_slot <- tryCatch(methods::slot(fit, "offset"), error = function(e) NULL)
+  xm2_slot <- tryCatch(methods::slot(fit, "Xm2"), error = function(e) NULL)
+  ym2_slot <- tryCatch(methods::slot(fit, "Ym2"), error = function(e) NULL)
+  misc_slot <- tryCatch(methods::slot(fit, "misc"), error = function(e) NULL)
+
+  if (
+    !inherits(family, "vglmff") ||
+      !identical(tolower(as.character(family@vfamily[1L])), "cumulative") ||
+      !is.list(control) ||
+      !is.null(control$xij) ||
+      length(xm2_slot) > 0L ||
+      length(ym2_slot) > 0L ||
+      (length(offset_slot) > 0L && any(offset_slot != 0)) ||
+      isTRUE(misc_slot$nonparametric) ||
+      !inherits(terms_obj, "terms") ||
+      !is.list(constraints_fitted) ||
+      length(constraints_fitted) != ncol(x_raw)
+  ) {
+    return(NULL)
+  }
+
+  M <- suppressWarnings(as.integer(misc_slot$M))
+  if (length(M) != 1L || is.na(M) || M < 1L || M != ncol(y_mat) - 1L) {
+    return(NULL)
+  }
+
+  model_coef <- tryCatch(stats::coef(fit), error = function(e) NULL)
+  if (
+    !is.numeric(model_coef) ||
+      length(model_coef) < 1L ||
+      any(!is.finite(model_coef))
+  ) {
+    return(NULL)
+  }
+
+  orig_assign <- attr(x_raw, "orig.assign.lm")
+  if (is.null(orig_assign) || length(orig_assign) != ncol(x_raw)) {
+    return(NULL)
+  }
+
+  # `mostm_fit_vglm()` overwrites `attr(fit@x, "assign")` with the per-column
+  # split assignment after fitting, whereas `VGAM::cm.VGAM()` matches `parallel`
+  # formulas and term-level `constraints` against `term_assign` (unless
+  # `constraints` explicitly names single basis columns). Restore the exact
+  # fit-time `assign` attribute before passing `x_fit` to `VGAM::vglm.fit()`.
+  x_tmp <- x_raw
+  attr(x_tmp, "assign") <- orig_assign
+  split_assign <- tryCatch(
+    split_rms_basis_assign(x_tmp, terms_obj),
+    error = function(e) NULL
+  )
+  if (is.null(split_assign)) {
+    return(NULL)
+  }
+
+  refit_args <- markov_model_refit_args(model) %||% list()
+  constraints_arg <- refit_args[["constraints"]]
+  constraints_name_basis_columns <- is.list(constraints_arg) &&
+    any(names(constraints_arg) %in% split_assign$basis_columns)
+
+  x_fit <- x_raw
+  attr(x_fit, "assign") <- if (constraints_name_basis_columns) {
+    split_assign$assign
+  } else {
+    split_assign$term_assign
+  }
+
+  # Pre-expand the VLM design matrix once and pass via `X.vlm.arg` when within
+  # 32 MiB; avoids rebuilding `lm2vlm.model.matrix()` (~35% of `vglm.fit()`
+  # time) on every draw while capping serialization overhead for parallel
+  # workers on very large datasets.
+  X_vlm <- NULL
+  xvlm_bytes <- as.double(nrow(x_fit)) *
+    as.double(M) *
+    as.double(length(model_coef)) *
+    8
+  if (is.finite(xvlm_bytes) && xvlm_bytes <= 32 * 1024^2) {
+    lm2vlm <- utils::getFromNamespace("lm2vlm.model.matrix", "VGAM")
+    X_vlm <- tryCatch(
+      lm2vlm(
+        x_fit,
+        Hlist = constraints_fitted,
+        xij = control$xij,
+        Xm2 = NULL
+      ),
+      error = function(e) NULL
+    )
+    if (
+      !is.matrix(X_vlm) ||
+        !identical(nrow(X_vlm), nrow(x_fit) * M) ||
+        !identical(ncol(X_vlm), length(model_coef))
+    ) {
+      X_vlm <- NULL
+    }
+  }
+
+  control_fit <- control
+  control_fit$save.weights <- FALSE
+
+  # Build a lightweight S4 `vglm` template once (keeping terms, xlevels,
+  # contrasts, assign, constraints, family, extra, misc, and smart.prediction
+  # while stripping observation-level matrices).
+  fit_template <- fit
+  empty_mat <- matrix(numeric(0), 0L, 0L)
+  methods::slot(fit_template, "x") <- empty_mat
+  methods::slot(fit_template, "y") <- empty_mat
+  methods::slot(fit_template, "qr") <- list()
+  methods::slot(fit_template, "residuals") <- empty_mat
+  methods::slot(fit_template, "fitted.values") <- empty_mat
+  methods::slot(fit_template, "predictors") <- empty_mat
+  methods::slot(fit_template, "weights") <- empty_mat
+  methods::slot(fit_template, "prior.weights") <- empty_mat
+  methods::slot(fit_template, "effects") <- numeric(0)
+  methods::slot(fit_template, "model") <- data.frame()
+  methods::slot(fit_template, "R") <- empty_mat
+
+  model_template <- new_mostm(
+    fit = fit_template,
+    engine = "vglm",
+    settings = model$settings,
+    call = model$call,
+    vcov = list(robust = NULL, model = NULL, info = NULL),
+    data = list(
+      fit = NULL,
+      refit = NULL,
+      starting_profiles = NULL,
+      starting_profile_metadata = NULL,
+      refit_args = NULL,
+      prior_weight_column = markov_model_prior_weight_column(model)
+    )
+  )
+
+  structure(
+    list(
+      engine = "vglm",
+      id_var = id_var,
+      orig_id_raw = orig_id_raw,
+      unique_ids = unique_ids,
+      fit_row_id_idx = fit_row_id_idx,
+      prior_weights = prior_weights,
+      x = x_fit,
+      y = y_mat,
+      X_vlm = X_vlm,
+      family = family,
+      control = control_fit,
+      constraints = constraints_arg,
+      extra = refit_args[["extra"]] %||% list(),
+      terms = terms_obj,
+      use_coefstart = isTRUE(use_coefstart),
+      model_coef = model_coef,
+      stored_coefstart = refit_args[["coefstart"]],
+      n_coef = length(model_coef),
+      coef_names = names(model_coef),
+      constraint_names = names(constraints_fitted),
+      M = M,
+      fit_template = fit_template,
+      model_template = model_template
+    ),
+    class = c("mostr_fwb_refitter_vglm", "mostr_fwb_refitter")
+  )
+}
+
+# Resolve fitted-row weights `prior_weights * fwb_weights[fit_row_id_idx]` from
+# either a data frame (`original_id`, `fwb_weight`) or a participant weight
+# vector (named by ID or aligned with `refitter$unique_ids`). Returns `NULL`
+# when any weight is missing, non-finite, or `<= 0` so callers fall back
+# cleanly to `update_bootstrap_model()`.
+fwb_resolve_row_weights <- function(refitter, fwb_weights) {
+  n_clusters <- length(refitter$unique_ids)
+  w_cluster <- NULL
+
+  if (
+    is.data.frame(fwb_weights) &&
+      all(c("original_id", "fwb_weight") %in% names(fwb_weights))
+  ) {
+    if (identical(fwb_weights$original_id, refitter$orig_id_raw)) {
+      w_cluster <- fwb_weights$fwb_weight
+    } else {
+      pos <- match(refitter$unique_ids, as.character(fwb_weights$original_id))
+      if (anyNA(pos)) {
+        return(NULL)
+      }
+      w_cluster <- fwb_weights$fwb_weight[pos]
+    }
+  } else if (is.numeric(fwb_weights)) {
+    wnames <- names(fwb_weights)
+    if (!is.null(wnames)) {
+      if (identical(wnames, refitter$unique_ids)) {
+        w_cluster <- unname(fwb_weights)
+      } else {
+        pos <- match(refitter$unique_ids, wnames)
+        if (anyNA(pos)) {
+          return(NULL)
+        }
+        w_cluster <- unname(fwb_weights[pos])
+      }
+    } else if (length(fwb_weights) == n_clusters) {
+      w_cluster <- fwb_weights
+    } else {
+      return(NULL)
+    }
+  } else {
+    return(NULL)
+  }
+
+  if (!is.numeric(w_cluster) || length(w_cluster) != n_clusters) {
+    return(NULL)
+  }
+
+  row_w <- as.numeric(w_cluster[refitter$fit_row_id_idx])
+  if (!is.null(refitter$prior_weights)) {
+    row_w <- refitter$prior_weights * row_w
+  }
+  if (any(!is.finite(row_w)) || any(row_w <= 0)) {
+    return(NULL)
+  }
+  row_w
+}
+
+run_fwb_refit_orm <- function(refitter, row_w) {
+  args <- refitter$orm_args
+  args$weights <- row_w
+  raw <- do.call(rms::orm.fit, args)
+  if (isTRUE(raw$fail)) {
+    stop_failed_orm_fit()
+  }
+
+  coefs <- raw$coefficients
+  if (
+    !is.numeric(coefs) ||
+      length(coefs) != refitter$n_coef ||
+      any(!is.finite(coefs)) ||
+      !identical(names(coefs), refitter$coef_names) ||
+      !identical(as.integer(raw$non.slopes), refitter$non_slopes) ||
+      !identical(as_state_labels(raw$yunique), refitter$yunique_labels)
+  ) {
+    return(NULL)
+  }
+
+  fit_out <- refitter$fit_template
+  fit_out$coefficients <- coefs
+  fit_out$non.slopes <- raw$non.slopes
+  fit_out$yunique <- raw$yunique
+  fit_out$interceptRef <- raw$interceptRef
+  fit_out$deviance <- raw$deviance
+  fit_out$iter <- raw$iter
+  fit_out$freq <- raw$freq
+  fit_out$fail <- FALSE
+  if (isTRUE(refitter$has_yde)) {
+    fit_out$qyde <- raw$qyde
+    fit_out$ytransmat <- raw$ytransmat
+  }
+
+  out <- refitter$model_template
+  out$fit <- fit_out
+  out
+}
+
+run_fwb_refit_vglm <- function(refitter, row_w, coefstart = NULL) {
+  raw <- VGAM::vglm.fit(
+    x = refitter$x,
+    y = refitter$y,
+    w = row_w,
+    X.vlm.arg = refitter$X_vlm,
+    offset = 0,
+    etastart = NULL,
+    mustart = NULL,
+    coefstart = coefstart,
+    family = refitter$family,
+    control = refitter$control,
+    qr.arg = FALSE,
+    constraints = refitter$constraints,
+    extra = refitter$extra,
+    Terms = refitter$terms,
+    function.name = "vglm"
+  )
+
+  coefs <- raw$coefficients
+  if (
+    !is.numeric(coefs) ||
+      length(coefs) != refitter$n_coef ||
+      any(!is.finite(coefs)) ||
+      !identical(names(coefs), refitter$coef_names) ||
+      !is.list(raw$constraints) ||
+      !identical(names(raw$constraints), refitter$constraint_names) ||
+      !identical(as.integer(raw$misc$M), refitter$M)
+  ) {
+    return(NULL)
+  }
+
+  fit_out <- refitter$fit_template
+  methods::slot(fit_out, "coefficients") <- coefs
+  methods::slot(fit_out, "constraints") <- raw$constraints
+  methods::slot(fit_out, "iter") <- raw$iter
+  methods::slot(fit_out, "rank") <- raw$rank
+  methods::slot(fit_out, "criterion") <- raw$crit.list
+  if (!is.null(raw$extra$colnames.y)) {
+    fit_out@extra$colnames.y <- raw$extra$colnames.y
+  }
+  fit_out@misc$M <- raw$misc$M
+
+  out <- refitter$model_template
+  out$fit <- fit_out
+  out
+}
+
+run_fwb_refit_fallback <- function(
+  model,
+  fwb_weights,
+  boot_data = NULL,
+  fit_weights = NULL,
+  coefstart = NULL,
+  drop_coefstart = FALSE,
+  refitter = NULL
+) {
+  fit_model <- bootstrap_refit_model(model)
+  if (is.null(boot_data)) {
+    refit_src <- markov_model_refit_data(fit_model)
+    id_var <- markov_model_id_var(fit_model)
+    if (is.null(refit_src) || is.null(id_var)) {
+      mostr_abort(
+        "Cannot fall back to `update_bootstrap_model()`: `boot_data` was not ",
+        "supplied and the model has no stored refit data."
+      )
+    }
+    fw_df <- fwb_weights
+    if (!is.data.frame(fw_df) && is.numeric(fw_df) && !is.null(refitter)) {
+      orig_ids <- if (!is.null(names(fw_df))) {
+        names(fw_df)
+      } else {
+        refitter$orig_id_raw
+      }
+      fw_df <- data.frame(
+        original_id = orig_ids,
+        fwb_weight = as.numeric(fw_df),
+        boot_id = 1L
+      )
+    }
+    boot_data <- materialize_fwb_bootstrap_sample(fw_df, refit_src, id_var)
+    if (is.null(fit_weights)) {
+      fit_weights <- boot_data$fwb_weight
+    }
+  }
+
+  if (!is.null(fit_weights) && !".mostr_fit_weight" %in% names(boot_data)) {
+    original_weights <- bootstrap_original_fit_weights(fit_model, boot_data)
+    boot_data$.mostr_fit_weight <- original_weights * fit_weights
+  }
+
+  old_options <- options(datadist = NULL)
+  on.exit(options(old_options), add = TRUE)
+
+  update_bootstrap_model(
+    fit_model,
+    boot_data,
+    fit_weights = fit_weights,
+    coefstart = coefstart,
+    drop_coefstart = drop_coefstart
+  )
+}
+
+# Run one FWB model refit via the precomputed direct refitter (`rms::orm.fit()`
+# or `VGAM::vglm.fit()`), falling back cleanly to `update_bootstrap_model()`
+# whenever `refitter` is `NULL`, weights are non-positive/non-finite, or an
+# unexpected structural mismatch occurs.
+run_fwb_refit <- function(
+  refitter,
+  fwb_weights,
+  model,
+  boot_data = NULL,
+  fit_weights = NULL,
+  coefstart = NULL,
+  drop_coefstart = FALSE
+) {
+  if (is.null(refitter) || !inherits(refitter, "mostr_fwb_refitter")) {
+    return(run_fwb_refit_fallback(
+      model = model,
+      fwb_weights = fwb_weights,
+      boot_data = boot_data,
+      fit_weights = fit_weights,
+      coefstart = coefstart,
+      drop_coefstart = drop_coefstart,
+      refitter = NULL
+    ))
+  }
+
+  row_w <- fwb_resolve_row_weights(refitter, fwb_weights)
+  if (is.null(row_w)) {
+    return(run_fwb_refit_fallback(
+      model = model,
+      fwb_weights = fwb_weights,
+      boot_data = boot_data,
+      fit_weights = fit_weights,
+      coefstart = coefstart,
+      drop_coefstart = drop_coefstart,
+      refitter = refitter
+    ))
+  }
+
+  out <- if (identical(refitter$engine, "orm")) {
+    run_fwb_refit_orm(refitter, row_w)
+  } else if (identical(refitter$engine, "vglm")) {
+    effective_coefstart <- if (isTRUE(drop_coefstart)) {
+      NULL
+    } else if (!is.null(coefstart)) {
+      coefstart
+    } else if (isTRUE(refitter$use_coefstart)) {
+      refitter$model_coef
+    } else {
+      refitter$stored_coefstart
+    }
+    run_fwb_refit_vglm(refitter, row_w, coefstart = effective_coefstart)
+  } else {
+    NULL
+  }
+
+  if (is.null(out)) {
+    return(run_fwb_refit_fallback(
+      model = model,
+      fwb_weights = fwb_weights,
+      boot_data = boot_data,
+      fit_weights = fit_weights,
+      coefstart = coefstart,
+      drop_coefstart = drop_coefstart,
+      refitter = refitter
+    ))
+  }
+
+  out
 }

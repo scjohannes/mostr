@@ -215,43 +215,141 @@ state_time <- function(
     setup$newdata_supplied
   )
 
-  # Posterior totals are summarized from each draw's totals, so `borm` SOP
-  # draws are always needed here.
-  ind <- muffle_skipped_sop_visits(sops_impl(
-    model = model,
-    newdata = setup$newdata_pred,
-    variables = NULL,
-    times = setup$times,
-    settings = setup$settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = is_borm_model(model),
-    ...
-  ))
-  setup <- copy_sops_attrs_to_setup(setup, ind)
-  state_sets <- normalize_comparison_state_sets(
-    state_sets,
-    summary_state_labels(ind, time_map, baseline_time)
-  )
+  # Direct matrix/chunked path: avoids materializing `[D * N * T * K]` tidy
+  # SOP tables and running tidy `interpolate_sops()`.
+  direct_done <- FALSE
+  if (can_use_matrix_fast_path(model)) {
+    if (is.null(setup$settings$y_levels)) {
+      stop_no_fitted_states()
+    }
+    resolved_times <- resolve_sop_times(
+      model,
+      setup$newdata_pred,
+      setup$times,
+      setup$settings$time_var,
+      default = "unique"
+    )$times
+    state_sets_norm <- normalize_comparison_state_sets(
+      state_sets,
+      summary_state_labels_from_inputs(
+        setup$settings,
+        setup$variables,
+        setup$baseline_data,
+        time_map,
+        baseline_time
+      )
+    )
+    plan <- build_profile_matrix_plan(
+      kind = "time",
+      setup = setup,
+      args = list(
+        state_sets = state_sets_norm,
+        time_map = time_map,
+        baseline_time = baseline_time,
+        target_times = target_times,
+        time_unit = time_unit
+      ),
+      resolved_times = resolved_times
+    )
+    if (!is.null(plan)) {
+      state_sets <- state_sets_norm
+      setup$times <- resolved_times
+      if (is_borm_model(model)) {
+        draw_indices <- select_posterior_draws(
+          sops_model_fit(model),
+          n_draws,
+          seed
+        )
+        validate_comparison_draw_cells(length(draw_indices), nrow(plan$cells))
+        draw_res <- predict_markov_sops_draws(
+          model = model,
+          newdata = setup$newdata_pred,
+          times = resolved_times,
+          settings = setup$settings,
+          draw_indices = draw_indices,
+          include_re = include_re,
+          draw_chunk_size = mostr_option("borm_chunk_size"),
+          chunk_reducer = function(arr, ids, pos) {
+            reduce_profile_sops_draw_array(arr, plan)
+          }
+        )
+        draw_values <- do.call(rbind, draw_res$chunks)
+        stats <- summarize_posterior_draw_matrix(
+          draw_values,
+          posterior_summary = posterior_summary,
+          conf_level = conf_level
+        )
+        result <- cbind(plan$cells, stats)
+        if (isTRUE(return_draws)) {
+          attr(result, "draws") <- posterior_draw_matrix_to_df(
+            draw_values,
+            plan$cells,
+            draw_indices
+          )
+        }
+        setup$call_args <- sops_call_args(
+          resolved_times,
+          include_re = include_re,
+          n_draws = n_draws,
+          seed = seed,
+          posterior_summary = posterior_summary,
+          conf_level = conf_level
+        )
+      } else {
+        sops_arr <- predict_markov_sops(
+          model = model,
+          newdata = setup$newdata_pred,
+          times = resolved_times,
+          settings = setup$settings
+        )
+        arr4 <- array(sops_arr, dim = c(1L, dim(sops_arr)))
+        result <- plan$cells
+        result$estimate <- as.numeric(reduce_profile_sops_draw_array(arr4, plan))
+        setup$call_args <- sops_call_args(resolved_times)
+      }
+      direct_done <- TRUE
+    }
+  }
 
-  reducer <- profile_array_reducer(
-    "time",
-    list(state_sets = state_sets, time_map = time_map, time_unit = time_unit)
-  )
-  result <- profile_results_from_individual_sops(
-    x = ind,
-    setup = setup,
-    reducer = reducer,
-    time_map = time_map,
-    baseline_time = baseline_time,
-    target_times = target_times,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level,
-    return_draws = return_draws
-  )
+  if (!direct_done) {
+    # Posterior totals are summarized from each draw's totals, so `borm` SOP
+    # draws are always needed here.
+    ind <- muffle_skipped_sop_visits(sops_impl(
+      model = model,
+      newdata = setup$newdata_pred,
+      variables = NULL,
+      times = setup$times,
+      settings = setup$settings,
+      include_re = include_re,
+      n_draws = n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = is_borm_model(model),
+      ...
+    ))
+    setup <- copy_sops_attrs_to_setup(setup, ind)
+    state_sets <- normalize_comparison_state_sets(
+      state_sets,
+      summary_state_labels(ind, time_map, baseline_time)
+    )
+
+    reducer <- profile_array_reducer(
+      "time",
+      list(state_sets = state_sets, time_map = time_map, time_unit = time_unit)
+    )
+    result <- profile_results_from_individual_sops(
+      x = ind,
+      setup = setup,
+      reducer = reducer,
+      time_map = time_map,
+      baseline_time = baseline_time,
+      target_times = target_times,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = return_draws
+    )
+  }
   # `rowid` numbers the stacked scenario-profile rows, so it indexes the
   # stacked prediction data, whose `variables` columns hold the values used.
   result <- add_profile_columns(

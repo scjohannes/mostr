@@ -82,14 +82,111 @@ inferences_bootstrap <- function(
   # Dimensions for result expansion
   n_times <- length(times)
   n_states <- length(y_levels)
+  ylevel_names <- as_state_labels(y_levels)
+  grid <- create_counterfactual_grid(variables)
+  n_cf <- nrow(grid)
+  group_cols <- unique(c("time", "state", names(variables), by))
+  group_cols_pred <- unique(c(names(variables), by))
+  object_keys <- sop_draw_cell_key(object, group_cols)
 
-  # --- 2. Identify State Columns ---
+  # Precompute object-cell alignment once so compiled draws return compact
+  # numeric vectors aligned 1-to-1 with `object` rows.
+  object_group_meta <- if (length(group_cols_pred) > 0L) {
+    unique(as.data.frame(object)[, group_cols_pred, drop = FALSE])
+  } else {
+    data.frame(row.names = 1L)
+  }
+  object_group_keys <- if (length(group_cols_pred) > 0L) {
+    sop_draw_cell_key(object_group_meta, group_cols_pred)
+  } else {
+    "1"
+  }
+  object_cells <- posterior_group_cells(object_group_meta, times, y_levels)
+  object_cell_index <- match(
+    object_keys,
+    sop_draw_cell_key(object_cells, group_cols)
+  )
+  can_align_object <- !anyNA(object_cell_index)
+
+  # --- 2. Identify State Columns & Pre-Compile Reusable FWB / SOP Plans ---
   factor_cols <- bootstrap_state_columns(
     model,
     refit_data,
     settings$p_var,
     settings$p2_var
   )
+
+  refit_wrapper_mocked <- bootstrap_binding_is_mocked(
+    bootstrap_analysis_wrapper
+  )
+  predict_sops_mocked <- bootstrap_binding_is_mocked(predict_markov_sops)
+
+  fwb_refitter <- NULL
+  baseline_fixed <- NULL
+  newdata_cf_fixed <- NULL
+  fwb_orig_id_raw <- NULL
+  fwb_baseline_pos <- NULL
+  if (method == "fwb") {
+    if (!refit_wrapper_mocked) {
+      fwb_refitter <- prepare_fwb_bootstrap_refitter(
+        model = model,
+        refit_data = refit_data,
+        factor_cols = factor_cols,
+        y_levels = y_levels,
+        absorb = settings$absorb,
+        use_coefstart = use_coefstart
+      )
+    }
+    if (newdata_supplied) {
+      newdata_cf_fixed <- prediction_data
+    } else {
+      baseline_fixed <- markov_bootstrap_starting_rows(
+        refit_data,
+        id_var = id_var,
+        time_var = settings$time_var,
+        first_followup_time = first_followup_time
+      )
+      newdata_cf_fixed <- create_counterfactual_data(
+        baseline_fixed,
+        grid,
+        variables,
+        by = by
+      )
+      fwb_orig_id_raw <- unique(refit_data[[id_var]])
+      fwb_baseline_pos <- match(
+        as.character(baseline_fixed[[id_var]]),
+        as.character(fwb_orig_id_raw)
+      )
+    }
+  } else if (newdata_supplied) {
+    newdata_cf_fixed <- prediction_data
+  }
+
+  fixed_avg_plan <- NULL
+  if (
+    !predict_sops_mocked &&
+      !is.null(newdata_cf_fixed) &&
+      !isTRUE(mostr_option("use_r_engine")) &&
+      inherits(model, "mostm") &&
+      model_supports_compiled_sops(model) &&
+      is.null(settings$p2_var) &&
+      can_align_object
+  ) {
+    fixed_avg_plan <- tryCatch(
+      prepare_avg_bootstrap_split_plan(
+        model = model,
+        newdata_cf = newdata_cf_fixed,
+        grid = grid,
+        variables = variables,
+        by = by,
+        times = times,
+        settings = settings,
+        object = object,
+        group_cols = group_cols
+      ),
+      error = function(e) NULL
+    )
+  }
 
   # --- 3. Define Analysis Function ---
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
@@ -107,16 +204,29 @@ inferences_bootstrap <- function(
     }
 
     # A. Relevel factors and refit model
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
-      model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = y_levels,
-      absorb = settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = fit_weights
-    )
+    boot_result <- if (method == "fwb" && !is.null(fwb_refitter)) {
+      fwb_direct_refit_wrapper(
+        fwb_refitter = fwb_refitter,
+        fwb_weights = fwb_weights,
+        model = model,
+        boot_data = boot_data,
+        fit_weights = fit_weights,
+        use_coefstart = use_coefstart,
+        y_levels = y_levels,
+        absorb = settings$absorb
+      )
+    } else {
+      bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = y_levels,
+        absorb = settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = fit_weights
+      )
+    }
 
     m_boot <- boot_result$model
     boot_data <- boot_result$data
@@ -129,15 +239,12 @@ inferences_bootstrap <- function(
     }
 
     # Get states present in original numbering (for mapping back later)
-    ylevel_names <- as_state_labels(y_levels)
     states_present <- ylevel_names[
       !ylevel_names %in% as_state_labels(missing_states)
     ]
 
-    grid <- create_counterfactual_grid(variables)
     if (newdata_supplied) {
       newdata_cf <- prediction_data
-      n_cf <- nrow(grid)
       if (is.null(newdata_cf) || nrow(newdata_cf) %% n_cf != 0L) {
         mostr_abort(
           "Stored prediction data is not aligned with counterfactual grid."
@@ -156,34 +263,126 @@ inferences_bootstrap <- function(
           first_followup_time = first_followup_time
         )
         baseline_weights <- NULL
+        newdata_cf <- create_counterfactual_data(
+          baseline_boot,
+          grid,
+          variables,
+          by = by
+        )
       } else {
-        baseline_boot <- markov_bootstrap_starting_rows(
-          boot_data,
-          id_var = id_var,
-          time_var = settings$time_var,
-          first_followup_time = first_followup_time
-        )
-        baseline_weights <- fwb_baseline_weights(
-          fwb_weights = fwb_weights,
-          baseline_data = baseline_boot,
-          id_var = id_var
-        )
+        baseline_boot <- baseline_fixed
+        baseline_weights <- if (
+          !is.null(fwb_baseline_pos) &&
+            !anyNA(fwb_baseline_pos) &&
+            is.data.frame(fwb_weights) &&
+            identical(fwb_weights$original_id, fwb_orig_id_raw)
+        ) {
+          fwb_weights$fwb_weight[fwb_baseline_pos]
+        } else {
+          fwb_baseline_weights(
+            fwb_weights = fwb_weights,
+            baseline_data = baseline_boot,
+            id_var = id_var
+          )
+        }
+        newdata_cf <- newdata_cf_fixed
       }
 
-      baseline_anchor <- empirical_baseline_anchor_from_data(
-        x = object,
-        baseline = baseline_boot,
-        baseline_time = 0,
-        weights = baseline_weights
-      )
+      if (isTRUE(return_draws)) {
+        baseline_anchor <- empirical_baseline_anchor_from_data(
+          x = object,
+          baseline = baseline_boot,
+          baseline_time = 0,
+          weights = baseline_weights
+        )
+      }
+    }
 
-      # Create counterfactual datasets for each variable value
-      newdata_cf <- create_counterfactual_data(
-        baseline_boot,
-        grid,
-        variables,
-        by = by
+    # Fast path 1: pre-compiled split-design plan (FWB & fixed-newdata bootstrap
+    # when the refit keeps identical design structure and full state support).
+    skip_compiled_avg <- FALSE
+    if (!is.null(fixed_avg_plan) && length(missing_states) == 0L) {
+      split_out <- tryCatch(
+        run_avg_bootstrap_split_draw(
+          fixed_plan = fixed_avg_plan,
+          orig_model = model,
+          m_boot = m_boot,
+          boot_ylevels = boot_ylevels,
+          boot_absorb = boot_absorb,
+          settings = settings,
+          baseline_weights = baseline_weights
+        ),
+        error = function(e) NULL
       )
+      if (is.list(split_out)) {
+        if (identical(split_out$status, "ok")) {
+          vec <- split_out$values
+          attr(vec, "baseline_anchor") <- baseline_anchor
+          return(vec)
+        }
+        if (identical(split_out$status, "crossed_or_na")) {
+          skip_compiled_avg <- TRUE
+        }
+      }
+    }
+
+    # Fast path 2: direct averaged draw matrix via `predict_avg_sops_draws_matrix()`
+    # (ordinary bootstrap with resampled cohort, 2nd-order, base * yprev, or
+    # resamples with shifted spline knots / dropped outcome states).
+    if (
+      !predict_sops_mocked &&
+        !skip_compiled_avg &&
+        !isTRUE(mostr_option("use_r_engine")) &&
+        inherits(m_boot, "mostm") &&
+        model_supports_compiled_sops(m_boot) &&
+        can_align_object
+    ) {
+      boot_settings <- markov_settings_update(
+        settings,
+        y_levels = state_factor(boot_ylevels),
+        absorb = boot_absorb
+      )
+      expanded_weights <- if (is.null(baseline_weights)) {
+        NULL
+      } else {
+        rep(baseline_weights, times = n_cf)
+      }
+      avg_res <- tryCatch(
+        predict_avg_sops_draws_matrix(
+          model = m_boot,
+          newdata_expanded = newdata_cf,
+          grid = grid,
+          variables = variables,
+          by = by,
+          times = times,
+          settings = boot_settings,
+          Gamma = model_gamma_matrix(sops_model_fit(m_boot)),
+          workers = 1L,
+          weights = expanded_weights
+        ),
+        error = function(e) {
+          rethrow_crossed_thresholds(e)
+          warning("soprob_markov failed: ", e$message)
+          return(NULL)
+        }
+      )
+      if (is.null(avg_res)) {
+        return(NULL)
+      }
+      vec <- align_avg_draw_matrix_row(
+        avg_res = avg_res,
+        boot_ylevels = boot_ylevels,
+        ylevel_names = ylevel_names,
+        n_times = n_times,
+        n_states = n_states,
+        group_cols_pred = group_cols_pred,
+        object_group_keys = object_group_keys,
+        object_cell_index = object_cell_index
+      )
+      if (!is.null(vec)) {
+        attr(vec, "baseline_anchor") <- baseline_anchor
+        return(vec)
+      }
     }
 
     # Compute individual SOPs for counterfactual data. The refit keeps the
@@ -214,7 +413,6 @@ inferences_bootstrap <- function(
 
     # C. Marginalize (average) across participants for each counterfactual
     # sops_array is [n_pat, n_times, n_boot_states]
-    n_cf <- nrow(grid)
     n_each <- nrow(newdata_cf) / n_cf
     boot_avg <- marginalize_sops_array(
       sops_array = sops_array,
@@ -372,22 +570,45 @@ inferences_bootstrap <- function(
 
   # --- 5. Combine and Compute Summary Statistics ---
   boot_results <- keep_successful_draws(boot_results)
-  baseline_anchor_draws <- combine_baseline_anchor_draws(
-    lapply(boot_results, attr, "baseline_anchor"),
-    seq_along(boot_results)
-  )
-
-  group_cols <- c("time", "state", names(variables))
-  if (!is.null(by)) {
-    group_cols <- unique(c(group_cols, by))
+  baseline_anchor_draws <- if (isTRUE(return_draws)) {
+    combine_baseline_anchor_draws(
+      lapply(boot_results, attr, "baseline_anchor"),
+      seq_along(boot_results)
+    )
+  } else {
+    NULL
   }
-  summarized <- summarize_refit_draws(
-    object,
-    boot_results,
-    group_cols = group_cols,
-    conf_level = conf_level,
-    conf_type = conf_type
-  )
+
+  if (all(vapply(boot_results, is.data.frame, logical(1)))) {
+    summarized <- summarize_refit_draws(
+      object,
+      boot_results,
+      group_cols = group_cols,
+      conf_level = conf_level,
+      conf_type = conf_type
+    )
+  } else {
+    draw_vecs <- lapply(boot_results, function(el) {
+      if (is.data.frame(el)) {
+        pack_sop_draw_result(el, group_cols, object_keys)
+      } else {
+        as.numeric(el)
+      }
+    })
+    draw_values <- matrix(
+      unlist(draw_vecs, use.names = FALSE),
+      nrow = length(draw_vecs),
+      ncol = nrow(object),
+      byrow = TRUE
+    )
+    summarized <- summarize_bootstrap_draw_matrix(
+      object = object,
+      draw_values = draw_values,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws
+    )
+  }
   final_result <- summarized$result
   boot_df <- summarized$draws
 
@@ -458,19 +679,111 @@ inferences_bootstrap_sops_fwb <- function(
     settings$p2_var
   )
 
+  # Pre-compile direct FWB refitter, cluster-weight index map, cell alignment,
+  # and deduplicated first-order split SOP plan once before the FWB loop.
+  refit_wrapper_mocked <- bootstrap_binding_is_mocked(
+    bootstrap_analysis_wrapper
+  )
+  predict_sops_mocked <- bootstrap_binding_is_mocked(predict_markov_sops)
+
+  fwb_refitter <- if (refit_wrapper_mocked) {
+    NULL
+  } else {
+    prepare_fwb_bootstrap_refitter(
+      model = model,
+      refit_data = refit_data,
+      factor_cols = factor_cols,
+      y_levels = y_levels,
+      absorb = settings$absorb,
+      use_coefstart = use_coefstart
+    )
+  }
+  fwb_orig_id_raw <- unique(refit_data[[id_var]])
+  fwb_pred_pos <- if (newdata_supplied) {
+    NULL
+  } else {
+    match(
+      as.character(prediction_data[[id_var]]),
+      as.character(fwb_orig_id_raw)
+    )
+  }
+
+  n_pat_pred <- nrow(prediction_data)
+  n_times_pred <- length(times)
+  n_states_pred <- length(y_levels)
+  expected_sops_len <- n_pat_pred * n_times_pred * n_states_pred
+  cell_align <- tryCatch(
+    {
+      cells <- data.frame(
+        rowid = rep.int(prediction_data$rowid, times = n_times_pred * n_states_pred),
+        time = rep(rep(times, each = n_pat_pred), times = n_states_pred),
+        state = rep(y_levels, each = n_pat_pred * n_times_pred),
+        stringsAsFactors = FALSE
+      )
+      object_keys <- sop_draw_cell_key(object, c("rowid", "time", "state"))
+      idx <- match(
+        object_keys,
+        sop_draw_cell_key(cells, c("rowid", "time", "state"))
+      )
+      if (anyNA(idx)) {
+        NULL
+      } else {
+        list(
+          cell_index = idx,
+          identity_order = identical(idx, seq_len(length(idx))),
+          pat_idx = rep.int(seq_len(n_pat_pred), times = n_times_pred * n_states_pred)[idx]
+        )
+      }
+    },
+    error = function(e) NULL
+  )
+  can_align_sops <- !is.null(cell_align)
+
+  fixed_sops_plan <- NULL
+  if (
+    !predict_sops_mocked &&
+      !isTRUE(mostr_option("use_r_engine")) &&
+      inherits(model, "mostm") &&
+      model_supports_compiled_sops(model) &&
+      is.null(settings$p2_var)
+  ) {
+    fixed_sops_plan <- tryCatch(
+      prepare_sops_bootstrap_split_plan(
+        model = model,
+        prediction_data = prediction_data,
+        times = times,
+        settings = settings
+      ),
+      error = function(e) NULL
+    )
+  }
+
   analysis_fn <- function(boot_data, fwb_weights = NULL) {
     fit_weights <- boot_data$fwb_weight
 
-    boot_result <- bootstrap_analysis_wrapper(
-      boot_data = boot_data,
-      model = model,
-      factor_cols = factor_cols,
-      original_data = refit_data,
-      y_levels = y_levels,
-      absorb = settings$absorb,
-      use_coefstart = use_coefstart,
-      fit_weights = fit_weights
-    )
+    boot_result <- if (!is.null(fwb_refitter)) {
+      fwb_direct_refit_wrapper(
+        fwb_refitter = fwb_refitter,
+        fwb_weights = fwb_weights,
+        model = model,
+        boot_data = boot_data,
+        fit_weights = fit_weights,
+        use_coefstart = use_coefstart,
+        y_levels = y_levels,
+        absorb = settings$absorb
+      )
+    } else {
+      bootstrap_analysis_wrapper(
+        boot_data = boot_data,
+        model = model,
+        factor_cols = factor_cols,
+        original_data = refit_data,
+        y_levels = y_levels,
+        absorb = settings$absorb,
+        use_coefstart = use_coefstart,
+        fit_weights = fit_weights
+      )
+    }
 
     m_boot <- boot_result$model
     boot_ylevels <- boot_result$ylevels
@@ -489,23 +802,40 @@ inferences_bootstrap_sops_fwb <- function(
       return(NULL)
     }
 
-    sops_array <- tryCatch(
-      predict_markov_sops(
-        model = m_boot,
-        newdata = prediction_data,
-        times = times,
-        settings = markov_settings_update(
-          settings,
-          y_levels = state_factor(boot_ylevels),
-          absorb = boot_absorb
-        )
-      ),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning("soprob_markov failed: ", e$message)
-        return(NULL)
-      }
-    )
+    sops_array <- NULL
+    if (!is.null(fixed_sops_plan)) {
+      sops_array <- tryCatch(
+        run_sops_bootstrap_split_draw(
+          fixed_plan = fixed_sops_plan,
+          orig_model = model,
+          m_boot = m_boot,
+          boot_ylevels = boot_ylevels,
+          boot_absorb = boot_absorb,
+          settings = settings
+        ),
+        error = function(e) NULL
+      )
+    }
+
+    if (is.null(sops_array)) {
+      sops_array <- tryCatch(
+        predict_markov_sops(
+          model = m_boot,
+          newdata = prediction_data,
+          times = times,
+          settings = markov_settings_update(
+            settings,
+            y_levels = state_factor(boot_ylevels),
+            absorb = boot_absorb
+          )
+        ),
+        error = function(e) {
+          rethrow_crossed_thresholds(e)
+          warning("soprob_markov failed: ", e$message)
+          return(NULL)
+        }
+      )
+    }
 
     if (is.null(sops_array)) {
       return(NULL)
@@ -513,12 +843,30 @@ inferences_bootstrap_sops_fwb <- function(
 
     prediction_weights <- if (newdata_supplied) {
       NULL
+    } else if (
+      !is.null(fwb_pred_pos) &&
+        !anyNA(fwb_pred_pos) &&
+        is.data.frame(fwb_weights) &&
+        identical(fwb_weights$original_id, fwb_orig_id_raw)
+    ) {
+      fwb_weights$fwb_weight[fwb_pred_pos]
     } else {
       fwb_baseline_weights(
         fwb_weights = fwb_weights,
         baseline_data = prediction_data,
         id_var = id_var
       )
+    }
+
+    if (can_align_sops && length(sops_array) == expected_sops_len) {
+      vals <- as.vector(sops_array)
+      if (!cell_align$identity_order) {
+        vals <- vals[cell_align$cell_index]
+      }
+      return(list(
+        values = vals,
+        weights = if (isTRUE(return_draws)) prediction_weights else NULL
+      ))
     }
 
     array_to_df_individual(
@@ -548,15 +896,57 @@ inferences_bootstrap_sops_fwb <- function(
 
   boot_results <- keep_successful_draws(boot_results)
 
-  summarized <- summarize_refit_draws(
-    object,
-    boot_results,
-    group_cols = c("rowid", "time", "state"),
-    conf_level = conf_level,
-    conf_type = conf_type
-  )
-  final_result <- summarized$result
-  boot_df <- summarized$draws
+  if (can_align_sops && !any(vapply(boot_results, is.data.frame, logical(1)))) {
+    n_ok <- length(boot_results)
+    draw_values <- matrix(
+      unlist(lapply(boot_results, `[[`, "values"), use.names = FALSE),
+      nrow = n_ok,
+      ncol = nrow(object),
+      byrow = TRUE
+    )
+    summarized <- summarize_bootstrap_draw_matrix(
+      object = object,
+      draw_values = draw_values,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = FALSE
+    )
+    final_result <- summarized$result
+    boot_df <- if (isTRUE(return_draws)) {
+      weight_mat <- if (!is.null(draw_weight_col)) {
+        matrix(
+          unlist(lapply(boot_results, `[[`, "weights"), use.names = FALSE),
+          nrow = n_ok,
+          ncol = n_pat_pred,
+          byrow = TRUE
+        )
+      } else {
+        NULL
+      }
+      build_sops_fwb_draws_df(
+        draw_values = draw_values,
+        prediction_data = prediction_data,
+        object = object,
+        pat_idx = cell_align$pat_idx,
+        draw_ids = seq_len(n_ok),
+        weight_mat = weight_mat,
+        weight_col = draw_weight_col
+      )
+    } else {
+      NULL
+    }
+  } else {
+    summarized <- summarize_refit_draws(
+      object,
+      boot_results,
+      group_cols = c("rowid", "time", "state"),
+      conf_level = conf_level,
+      conf_type = conf_type
+    )
+    final_result <- summarized$result
+    boot_df <- summarized$draws
+  }
+
   attr(final_result, "fwb_weight_type") <- "exponential"
   attr(final_result, "fwb_weight_scale") <- "cluster_mean_1"
   attr(final_result, "draw_weights_attached") <- draw_weights_attached
@@ -938,4 +1328,755 @@ complete_bootstrap_sop_states <- function(
   out <- merge(full, boot_avg, by = keys, all.x = TRUE, sort = FALSE)
   out$estimate[is.na(out$estimate)] <- 0
   out
+}
+
+# =============================================================================
+# DIRECT FWB REFITTING, PRE-COMPILED SPLIT PLANS & MATRIX SUMMARIZATION
+# =============================================================================
+
+# Detect when a test replaces an internal package binding (such as
+# `predict_markov_sops` or `bootstrap_analysis_wrapper`) with a mock closure so
+# the bootstrap paths defer to the mocked function instead of bypassing it.
+bootstrap_binding_is_mocked <- function(fn) {
+  env <- environment(fn)
+  !is.environment(env) ||
+    !isNamespace(env) ||
+    !identical(getNamespaceName(env), "mostr")
+}
+
+# Prepare a reusable direct FWB refitter (`rms::orm.fit()` / `VGAM::vglm.fit()`)
+# once before the FWB loop. Because FWB assigns strictly positive weights to
+# every participant in `refit_data`, checking `drop_absent_states()` once on
+# `refit_data` confirms no state or factor level is dropped on any draw.
+prepare_fwb_bootstrap_refitter <- function(
+  model,
+  refit_data,
+  factor_cols,
+  y_levels,
+  absorb,
+  use_coefstart
+) {
+  present <- tryCatch(
+    drop_absent_states(
+      data = refit_data,
+      factor_cols = factor_cols,
+      response_col = bootstrap_response_column(model),
+      original_data = refit_data,
+      y_levels = y_levels,
+      absorb = absorb
+    ),
+    error = function(e) NULL
+  )
+  if (
+    is.null(present) ||
+      length(present$missing_levels) > 0L ||
+      isTRUE(present$levels_dropped)
+  ) {
+    return(NULL)
+  }
+  prepare_fwb_refitter(
+    model = model,
+    refit_data = refit_data,
+    use_coefstart = use_coefstart
+  )
+}
+
+# Run one FWB refit through `run_fwb_refit()`, preserving `use_coefstart`
+# retry (`drop_coefstart = TRUE`) and failure-to-warning/NULL conversion
+# identical to `bootstrap_analysis_wrapper()`.
+fwb_direct_refit_wrapper <- function(
+  fwb_refitter,
+  fwb_weights,
+  model,
+  boot_data = NULL,
+  fit_weights = NULL,
+  use_coefstart = FALSE,
+  y_levels = NULL,
+  absorb = NULL
+) {
+  fit_model <- bootstrap_refit_model(model)
+  coefstart <- NULL
+  if (isTRUE(use_coefstart) && inherits(fit_model, c("mostm_vglm", "vglm"))) {
+    coefstart <- fwb_refitter$model_coef %||% stats::coef(fit_model)
+  }
+  uses_coefstart <- !is.null(coefstart) ||
+    !is.null(fwb_refitter$stored_coefstart) ||
+    !is.null(bootstrap_model_call(fit_model)$coefstart)
+
+  refit <- function(with_coefstart) {
+    run_fwb_refit(
+      refitter = fwb_refitter,
+      fwb_weights = fwb_weights,
+      model = model,
+      boot_data = boot_data,
+      fit_weights = fit_weights,
+      coefstart = if (with_coefstart) coefstart else NULL,
+      drop_coefstart = !with_coefstart
+    )
+  }
+
+  m_boot <- tryCatch(
+    if (uses_coefstart) {
+      tryCatch(refit(TRUE), error = function(e) refit(FALSE))
+    } else {
+      refit(FALSE)
+    },
+    error = function(e) {
+      warning("Bootstrap model fitting failed: ", e$message)
+      NULL
+    }
+  )
+
+  list(
+    model = m_boot,
+    data = boot_data,
+    ylevels = y_levels,
+    absorb = absorb,
+    missing_states = character(0)
+  )
+}
+
+# Compare the design-relevant fields of two rms `Design`/`zDesign` objects
+# (ignoring sample summaries like `limits` that do not affect `model.matrix`).
+rms_design_specs_identical <- function(d1, d2) {
+  if (is.null(d1) && is.null(d2)) {
+    return(TRUE)
+  }
+  if (is.null(d1) || is.null(d2)) {
+    return(FALSE)
+  }
+  identical(d1$colnames, d2$colnames) &&
+    identical(d1$name, d2$name) &&
+    identical(d1$assume.code, d2$assume.code) &&
+    identical(d1$parms, d2$parms) &&
+    identical(d1$interactions, d2$interactions)
+}
+
+# Verify that a pre-compiled `split_plan` built from `orig_model` produces the
+# exact same design matrices and threshold/constraint structure for `boot_model`.
+# In ordinary bootstrap, data-dependent spline knots (`rcs(x, 3)`, `ns(x, 3)`)
+# or dropped factor levels can differ between resamples, in which case this
+# returns FALSE so the draw falls back cleanly to building its own design.
+split_plan_compatible_with_refit <- function(
+  split_plan,
+  orig_model,
+  boot_model,
+  Gamma_boot,
+  boot_ylevels,
+  boot_absorb,
+  settings
+) {
+  if (
+    is.null(split_plan) ||
+      !is.matrix(Gamma_boot) ||
+      !identical(nrow(Gamma_boot), split_plan$M) ||
+      !identical(colnames(Gamma_boot), split_plan$col_names) ||
+      !identical(as_state_labels(boot_ylevels), split_plan$y_levels) ||
+      !identical(
+        as_state_labels(boot_absorb %||% character(0)),
+        as_state_labels(settings$absorb %||% character(0))
+      )
+  ) {
+    return(FALSE)
+  }
+
+  fit_orig <- sops_model_fit(orig_model)
+  fit_boot <- sops_model_fit(boot_model)
+  engine <- split_plan$engine
+
+  if (identical(engine, "orm")) {
+    return(
+      rms_design_specs_identical(fit_boot$Design, fit_orig$Design) &&
+        rms_design_specs_identical(fit_boot$zDesign, fit_orig$zDesign) &&
+        identical(fit_boot$sformula, fit_orig$sformula) &&
+        identical(fit_boot$zsformula, fit_orig$zsformula) &&
+        identical(
+          attr(fit_boot$terms, "predvars"),
+          attr(fit_orig$terms, "predvars")
+        )
+    )
+  }
+
+  if (identical(engine, "vglm")) {
+    terms_orig <- tryCatch(
+      methods::slot(fit_orig, "terms")$terms,
+      error = function(e) NULL
+    )
+    terms_boot <- tryCatch(
+      methods::slot(fit_boot, "terms")$terms,
+      error = function(e) NULL
+    )
+    if (is.null(terms_orig) || is.null(terms_boot)) {
+      return(FALSE)
+    }
+    return(
+      identical(
+        attr(terms_boot, "predvars"),
+        attr(terms_orig, "predvars")
+      ) &&
+        identical(
+          methods::slot(fit_boot, "smart.prediction"),
+          methods::slot(fit_orig, "smart.prediction")
+        ) &&
+        identical(
+          methods::slot(fit_boot, "xlevels"),
+          methods::slot(fit_orig, "xlevels")
+        ) &&
+        identical(
+          methods::slot(fit_boot, "contrasts"),
+          methods::slot(fit_orig, "contrasts")
+        ) &&
+        identical(
+          methods::slot(fit_boot, "constraints"),
+          methods::slot(fit_orig, "constraints")
+        )
+    )
+  }
+
+  FALSE
+}
+
+# Given total weight per unique initial profile (`init_w_total`), compute exact
+# starting-state collapse weights (`init_weights`) and group-averaging weights
+# (`chain_weights`). Because chain transitions after visit 1 are linear in the
+# visit-1 state distribution, weighting initial profiles by
+# `init_w / chain_w` and chains by `chain_w / group_w` is algebraically exact.
+compute_avg_split_weights <- function(
+  init_w_total,
+  init_to_chain,
+  do_collapse,
+  chain_group,
+  n_groups
+) {
+  if (do_collapse) {
+    chain_w_total <- as.numeric(rowsum(
+      init_w_total,
+      init_to_chain,
+      reorder = TRUE
+    ))
+    denom_init <- chain_w_total[init_to_chain]
+    init_weights <- ifelse(denom_init > 0, init_w_total / denom_init, 0)
+  } else {
+    chain_w_total <- init_w_total
+    init_weights <- numeric()
+  }
+
+  group_w_total <- numeric(n_groups)
+  grp_sums <- rowsum(chain_w_total, chain_group, reorder = TRUE)
+  group_w_total[as.integer(rownames(grp_sums))] <- as.numeric(grp_sums)
+  denom_chain <- group_w_total[chain_group]
+  chain_weights <- ifelse(denom_chain > 0, chain_w_total / denom_chain, 0)
+
+  list(
+    init_weights = as.double(init_weights),
+    chain_weights = as.double(chain_weights)
+  )
+}
+
+# Pre-compile a deduplicated + post-visit-1 collapsed split SOP plan for
+# `avg_sops` bootstrap/FWB draws when `newdata_cf` is fixed across all draws.
+prepare_avg_bootstrap_split_plan <- function(
+  model,
+  newdata_cf,
+  grid,
+  variables,
+  by,
+  times,
+  settings,
+  object,
+  group_cols
+) {
+  n_cf <- nrow(grid)
+  if (
+    !is.data.frame(newdata_cf) ||
+      nrow(newdata_cf) < 1L ||
+      n_cf < 1L ||
+      nrow(newdata_cf) %% n_cf != 0L
+  ) {
+    return(NULL)
+  }
+  n_each <- nrow(newdata_cf) / n_cf
+  group_cols_pred <- unique(c(names(variables), by))
+  group_setup <- if (is.null(by)) {
+    list(
+      rows = seq_len(nrow(newdata_cf)),
+      groups = rep(seq_len(n_cf), each = n_each),
+      n_groups = n_cf,
+      metadata = grid[, names(variables), drop = FALSE]
+    )
+  } else {
+    posterior_group_setup(newdata_cf, group_cols_pred)
+  }
+
+  prediction_data <- newdata_cf[group_setup$rows, , drop = FALSE]
+  stop_absorbing_start(prediction_data, settings, source = "rows")
+  prediction_data <- prepare_prediction_rows(model, prediction_data, settings)
+  n_rows <- nrow(prediction_data)
+
+  if (n_rows == 1L) {
+    U_init <- 1L
+    U_chain <- 1L
+    do_collapse <- FALSE
+    init_map <- 1L
+    init_to_chain <- 1L
+    newdata_init <- prediction_data
+    newdata_chain <- prediction_data
+    chain_group <- as.integer(group_setup$groups[1L])
+    default_weights <- list(init_weights = numeric(), chain_weights = 1)
+  } else {
+    dedup_init <- deduplicate_sop_profiles(
+      model = model,
+      data = prediction_data,
+      settings = settings,
+      extra_keep_cols = group_cols_pred
+    )
+    if (is.null(dedup_init)) {
+      return(NULL)
+    }
+    U_init <- dedup_init$n_unique
+    init_map <- as.integer(dedup_init$map)
+    newdata_init <- prediction_data[dedup_init$first_idx, , drop = FALSE]
+    init_group <- as.integer(group_setup$groups[dedup_init$first_idx])
+    init_counts <- as.double(dedup_init$counts)
+
+    # Never collapse across a starting-state column that defines output groups.
+    chain_exclude <- setdiff(c(settings$p_var, settings$p2_var), group_cols_pred)
+    if (U_init == 1L || length(chain_exclude) == 0L) {
+      U_chain <- U_init
+      init_to_chain <- seq_len(U_init)
+      chain_first_init <- seq_len(U_init)
+      newdata_chain <- newdata_init
+    } else {
+      dedup_chain <- deduplicate_sop_profiles(
+        model = model,
+        data = newdata_init,
+        settings = settings,
+        extra_keep_cols = group_cols_pred,
+        exclude_cols = chain_exclude
+      )
+      if (is.null(dedup_chain)) {
+        U_chain <- U_init
+        init_to_chain <- seq_len(U_init)
+        chain_first_init <- seq_len(U_init)
+        newdata_chain <- newdata_init
+      } else {
+        U_chain <- dedup_chain$n_unique
+        init_to_chain <- as.integer(dedup_chain$map)
+        chain_first_init <- as.integer(dedup_chain$first_idx)
+        newdata_chain <- newdata_init[chain_first_init, , drop = FALSE]
+      }
+    }
+    do_collapse <- U_chain < U_init
+    chain_group <- as.integer(init_group[chain_first_init])
+    default_weights <- compute_avg_split_weights(
+      init_w_total = init_counts,
+      init_to_chain = init_to_chain,
+      do_collapse = do_collapse,
+      chain_group = chain_group,
+      n_groups = group_setup$n_groups
+    )
+  }
+
+  split_plan <- build_sop_split_plan(
+    model = model,
+    newdata_u = newdata_init,
+    times = times,
+    settings = settings,
+    init_to_chain = if (do_collapse) init_to_chain else integer(),
+    init_weights = if (do_collapse) default_weights$init_weights else numeric(),
+    newdata_chain = newdata_chain,
+    rows_prepared = TRUE,
+    require_budget = TRUE
+  )
+  if (is.null(split_plan)) {
+    return(NULL)
+  }
+
+  cells <- posterior_group_cells(
+    group_setup$metadata,
+    split_plan$times,
+    settings$y_levels
+  )
+  object_keys <- sop_draw_cell_key(object, group_cols)
+  cell_index <- match(object_keys, sop_draw_cell_key(cells, group_cols))
+  if (anyNA(cell_index)) {
+    return(NULL)
+  }
+
+  list(
+    split_plan = split_plan,
+    group_setup = group_setup,
+    n_cf = n_cf,
+    n_each = n_each,
+    do_collapse = do_collapse,
+    init_map = init_map,
+    init_to_chain = init_to_chain,
+    chain_group = chain_group,
+    default_chain_weights = default_weights$chain_weights,
+    cell_index = cell_index,
+    identity_order = identical(cell_index, seq_len(length(cell_index)))
+  )
+}
+
+# Execute one `avg_sops` bootstrap/FWB draw on a pre-compiled split plan.
+# Returns `list(status = "ok", values = <numeric>)`, `list(status = "incompatible")`,
+# or `list(status = "crossed_or_na")` so callers route crossed/NA draws directly
+# to un-deduplicated `predict_markov_sops()` for exact diagnostic counts.
+run_avg_bootstrap_split_draw <- function(
+  fixed_plan,
+  orig_model,
+  m_boot,
+  boot_ylevels,
+  boot_absorb,
+  settings,
+  baseline_weights = NULL
+) {
+  Gamma_boot <- model_gamma_matrix(sops_model_fit(m_boot))
+  if (
+    !split_plan_compatible_with_refit(
+      split_plan = fixed_plan$split_plan,
+      orig_model = orig_model,
+      boot_model = m_boot,
+      Gamma_boot = Gamma_boot,
+      boot_ylevels = boot_ylevels,
+      boot_absorb = boot_absorb,
+      settings = settings
+    )
+  ) {
+    return(list(status = "incompatible"))
+  }
+
+  sp <- fixed_plan$split_plan
+  if (is.null(baseline_weights)) {
+    chain_w <- fixed_plan$default_chain_weights
+  } else {
+    row_w <- rep(as.double(baseline_weights), times = fixed_plan$n_cf)[
+      fixed_plan$group_setup$rows
+    ]
+    init_w_total <- as.numeric(rowsum(
+      row_w,
+      fixed_plan$init_map,
+      reorder = TRUE
+    ))
+    w_res <- compute_avg_split_weights(
+      init_w_total = init_w_total,
+      init_to_chain = fixed_plan$init_to_chain,
+      do_collapse = fixed_plan$do_collapse,
+      chain_group = fixed_plan$chain_group,
+      n_groups = fixed_plan$group_setup$n_groups
+    )
+    if (fixed_plan$do_collapse) {
+      sp$init_weights <- w_res$init_weights
+    }
+    chain_w <- w_res$chain_weights
+  }
+
+  res <- run_sop_split_plan(
+    split_plan = sp,
+    model = m_boot,
+    Gamma = Gamma_boot,
+    n_groups = fixed_plan$group_setup$n_groups,
+    chain_group = fixed_plan$chain_group,
+    chain_weights = chain_w,
+    n_threads = 1L
+  )
+  if (any(res$has_na) || any(res$crossed_draws)) {
+    return(list(status = "crossed_or_na"))
+  }
+
+  vals <- as.numeric(aperm(res$values, c(1L, 3L, 4L, 2L)))
+  if (!fixed_plan$identity_order) {
+    vals <- vals[fixed_plan$cell_index]
+  }
+  list(status = "ok", values = vals)
+}
+
+# Zero-pad absent outcome states and align a single-draw `[1 x (G*T*K_boot)]`
+# matrix from `predict_avg_sops_draws_matrix()` to `object`'s row order.
+align_avg_draw_matrix_row <- function(
+  avg_res,
+  boot_ylevels,
+  ylevel_names,
+  n_times,
+  n_states,
+  group_cols_pred,
+  object_group_keys,
+  object_cell_index
+) {
+  if (length(avg_res$times) != n_times) {
+    return(NULL)
+  }
+  G_draw <- avg_res$group_setup$n_groups
+  boot_labels <- as_state_labels(boot_ylevels)
+  k_boot <- length(boot_labels)
+  vals <- as.numeric(avg_res$draw_values)
+  if (length(vals) != n_times * k_boot * G_draw) {
+    return(NULL)
+  }
+
+  if (k_boot < n_states || !identical(boot_labels, ylevel_names)) {
+    present_idx <- match(boot_labels, ylevel_names)
+    if (anyNA(present_idx)) {
+      return(NULL)
+    }
+    arr_boot <- array(vals, dim = c(n_times, k_boot, G_draw))
+    arr_full <- array(0, dim = c(n_times, n_states, G_draw))
+    arr_full[, present_idx, ] <- arr_boot
+  } else {
+    arr_full <- array(vals, dim = c(n_times, n_states, G_draw))
+  }
+
+  n_obj_groups <- length(object_group_keys)
+  if (length(group_cols_pred) > 0L) {
+    draw_group_keys <- sop_draw_cell_key(
+      avg_res$group_setup$metadata,
+      group_cols_pred
+    )
+    grp_pos <- match(object_group_keys, draw_group_keys)
+    if (anyNA(grp_pos)) {
+      arr_out <- array(NA_real_, dim = c(n_times, n_states, n_obj_groups))
+      ok <- !is.na(grp_pos)
+      if (any(ok)) {
+        arr_out[, , ok] <- arr_full[, , grp_pos[ok], drop = FALSE]
+      }
+      arr_full <- arr_out
+    } else if (
+      G_draw != n_obj_groups || !identical(grp_pos, seq_len(n_obj_groups))
+    ) {
+      arr_full <- arr_full[, , grp_pos, drop = FALSE]
+    }
+  } else if (G_draw != 1L) {
+    return(NULL)
+  }
+
+  as.numeric(arr_full)[object_cell_index]
+}
+
+# Pre-compile a deduplicated first-order split SOP plan for individual `sops()`
+# FWB draws where `prediction_data` is fixed across all draws.
+prepare_sops_bootstrap_split_plan <- function(
+  model,
+  prediction_data,
+  times,
+  settings
+) {
+  stop_absorbing_start(prediction_data, settings, source = "rows")
+  pred_prepared <- prepare_prediction_rows(model, prediction_data, settings)
+  dedup <- deduplicate_sop_profiles(
+    model = model,
+    data = pred_prepared,
+    settings = settings
+  )
+  is_reduced <- !is.null(dedup) && dedup$n_unique < nrow(pred_prepared)
+  newdata_u <- if (is_reduced) {
+    pred_prepared[dedup$first_idx, , drop = FALSE]
+  } else {
+    pred_prepared
+  }
+  split_plan <- build_sop_split_plan(
+    model = model,
+    newdata_u = newdata_u,
+    times = times,
+    settings = settings,
+    rows_prepared = TRUE,
+    require_budget = TRUE
+  )
+  if (is.null(split_plan)) {
+    return(NULL)
+  }
+  list(
+    split_plan = split_plan,
+    is_reduced = is_reduced,
+    map = if (is_reduced) dedup$map else NULL
+  )
+}
+
+run_sops_bootstrap_split_draw <- function(
+  fixed_plan,
+  orig_model,
+  m_boot,
+  boot_ylevels,
+  boot_absorb,
+  settings
+) {
+  Gamma_boot <- model_gamma_matrix(sops_model_fit(m_boot))
+  if (
+    !split_plan_compatible_with_refit(
+      split_plan = fixed_plan$split_plan,
+      orig_model = orig_model,
+      boot_model = m_boot,
+      Gamma_boot = Gamma_boot,
+      boot_ylevels = boot_ylevels,
+      boot_absorb = boot_absorb,
+      settings = settings
+    )
+  ) {
+    return(NULL)
+  }
+  res <- run_sop_split_plan(
+    split_plan = fixed_plan$split_plan,
+    model = m_boot,
+    Gamma = Gamma_boot,
+    n_threads = 1L
+  )
+  if (any(res$has_na) || any(res$crossed_draws)) {
+    return(NULL)
+  }
+  arr_u <- array(
+    res$values,
+    dim = c(
+      fixed_plan$split_plan$U_chain,
+      length(fixed_plan$split_plan$times),
+      fixed_plan$split_plan$n_states
+    )
+  )
+  if (fixed_plan$is_reduced) {
+    arr_u[fixed_plan$map, , , drop = FALSE]
+  } else {
+    arr_u
+  }
+}
+
+# Summarize a `[n_draws x n_cells]` draw matrix aligned 1-to-1 with `object`
+# rows via `summarize_draw_matrix_native()` (respecting `use_r_engine = TRUE`).
+summarize_bootstrap_draw_matrix <- function(
+  object,
+  draw_values,
+  conf_level,
+  conf_type,
+  return_draws = FALSE
+) {
+  conf_level <- validate_conf_level(conf_level)
+  if (
+    !is.character(conf_type) ||
+      length(conf_type) != 1L ||
+      is.na(conf_type) ||
+      !conf_type %in% c("perc", "wald")
+  ) {
+    mostr_abort("conf_type must be 'perc' or 'wald'")
+  }
+
+  alpha <- 1 - conf_level
+  is_perc <- identical(conf_type, "perc")
+  stats <- summarize_draw_matrix_native(
+    draw_values = draw_values,
+    alpha = alpha,
+    is_perc = is_perc,
+    critical = abs(stats::qnorm(alpha / 2)),
+    point_estimates = if (is_perc) numeric() else as.double(object$estimate),
+    summary_mode = 0L
+  )
+  warn_undefined_bootstrap_draw_counts(stats$n_nan, nrow(draw_values))
+
+  result <- object
+  result$conf.low <- as.numeric(stats$conf.low)
+  result$conf.high <- as.numeric(stats$conf.high)
+  result$std.error <- as.numeric(stats$std.error)
+  rownames(result) <- NULL
+  result <- restore_sops_attrs(result, object)
+  attr(result, "n_successful") <- nrow(draw_values)
+
+  boot_df <- if (isTRUE(return_draws)) {
+    build_avg_bootstrap_draws_df(
+      draw_values = draw_values,
+      object = object,
+      draw_ids = seq_len(nrow(draw_values))
+    )
+  } else {
+    NULL
+  }
+
+  list(result = result, draws = boot_df)
+}
+
+warn_undefined_bootstrap_draw_counts <- function(n_nan, n_draws) {
+  affected <- which(n_nan > 0L)
+  if (length(affected) == 0L) {
+    return(invisible(NULL))
+  }
+  worst <- max(n_nan[affected])
+  counts <- paste(worst, "of", n_draws, "draws")
+  if (length(affected) == 1L) {
+    warning(
+      counts,
+      " of an estimate were undefined (0 / 0) and were left out of its ",
+      "interval.",
+      call. = FALSE
+    )
+  } else {
+    warning(
+      "Draws of ",
+      length(affected),
+      " estimates were undefined (0 / 0) and were left out of their ",
+      "intervals: up to ",
+      counts,
+      " of an estimate.",
+      call. = FALSE
+    )
+  }
+  invisible(NULL)
+}
+
+build_avg_bootstrap_draws_df <- function(draw_values, object, draw_ids) {
+  meta_cols <- setdiff(names(object), inference_columns())
+  meta <- as.data.frame(object)[, meta_cols, drop = FALSE]
+  n_draws <- nrow(draw_values)
+  n_cells <- ncol(draw_values)
+  n_out <- n_draws * n_cells
+  idx <- rep.int(seq_len(n_cells), times = n_draws)
+
+  cols <- lapply(as.list(meta), function(col) {
+    if (!is.null(dim(col))) {
+      col[idx, , drop = FALSE]
+    } else {
+      rep(col, times = n_draws)
+    }
+  })
+  cols$estimate <- as.vector(t(draw_values))
+  cols$draw_id <- rep(draw_ids, each = n_cells)
+
+  structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
+}
+
+build_sops_fwb_draws_df <- function(
+  draw_values,
+  prediction_data,
+  object,
+  pat_idx,
+  draw_ids,
+  weight_mat = NULL,
+  weight_col = NULL
+) {
+  n_draws <- nrow(draw_values)
+  n_cells <- ncol(draw_values)
+  n_out <- n_draws * n_cells
+  full_pat_idx <- rep.int(pat_idx, times = n_draws)
+
+  cols <- lapply(as.list(prediction_data), function(col) {
+    if (!is.null(dim(col))) {
+      col[full_pat_idx, , drop = FALSE]
+    } else {
+      col[full_pat_idx]
+    }
+  })
+  if (!"rowid" %in% names(cols)) {
+    cols$rowid <- rep(object$rowid, times = n_draws)
+  }
+  cols$time <- rep(object$time, times = n_draws)
+  cols$state <- rep(object$state, times = n_draws)
+  cols$estimate <- as.vector(t(draw_values))
+  if (!is.null(weight_mat) && !is.null(weight_col)) {
+    cols[[weight_col]] <- as.vector(t(weight_mat[, pat_idx, drop = FALSE]))
+  }
+  cols$draw_id <- rep(draw_ids, each = n_cells)
+
+  structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
 }

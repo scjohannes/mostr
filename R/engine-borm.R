@@ -367,6 +367,75 @@ borm_design_matrix <- function(model, newdata, second = FALSE) {
   X
 }
 
+borm_design_with_terms <- function(model, newdata, beta_names = NULL) {
+  fit <- unwrap_borm_fit(sops_model_fit(model))
+  if (is.null(fit$Design) || is.null(fit$sformula)) {
+    return(NULL)
+  }
+  has_yde <- borm_has_yde(fit)
+  if (has_yde && (is.null(fit$zDesign) || is.null(fit$zsformula))) {
+    return(NULL)
+  }
+
+  main <- rms_design_block_with_terms(
+    design = fit$Design,
+    sformula = fit$sformula,
+    newdata = newdata,
+    engine = "borm"
+  )
+  X <- main$X
+  assign_x <- main$assign
+  if (!is.null(beta_names) && length(beta_names) > 0L) {
+    perm <- match(beta_names, colnames(X))
+    if (anyNA(perm)) {
+      return(NULL)
+    }
+    X <- X[, perm, drop = FALSE]
+    assign_x <- assign_x[perm]
+  }
+
+  if (has_yde) {
+    yde <- rms_design_block_with_terms(
+      design = fit$zDesign,
+      sformula = fit$zsformula,
+      newdata = newdata,
+      engine = "borm"
+    )
+    Z <- yde$X
+    colnames(Z) <- paste0(orm_yde_col_prefix(), colnames(Z))
+    npo_cols <- if (ncol(Z) > 0L) {
+      seq.int(ncol(X) + 1L, ncol(X) + ncol(Z))
+    } else {
+      integer(0)
+    }
+    X <- cbind(X, Z)
+    combined <- combine_rms_design_terms(
+      terms_x = main$terms,
+      assign_x = assign_x,
+      terms_z = yde$terms,
+      assign_z = yde$assign,
+      has_intercept = FALSE
+    )
+  } else {
+    npo_cols <- integer(0)
+    combined <- combine_rms_design_terms(
+      terms_x = main$terms,
+      assign_x = assign_x,
+      has_intercept = FALSE
+    )
+  }
+
+  if (is.null(combined) || length(combined$assign) != ncol(X)) {
+    return(NULL)
+  }
+  list(
+    X = X,
+    assign = combined$assign,
+    terms = combined$terms,
+    npo_cols = as.integer(npo_cols)
+  )
+}
+
 select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
   model <- unwrap_borm_fit(model)
   n_available <- nrow(model$draws)
