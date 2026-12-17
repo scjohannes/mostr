@@ -7,7 +7,7 @@
 create_counterfactual_data(baseline_data, grid, variables, by = NULL)
 }
 \arguments{
-\item{baseline_data}{Data frame with one row per patient.}
+\item{baseline_data}{Data frame with one row per participant.}
 
 \item{grid}{Data frame of variable combinations.}
 

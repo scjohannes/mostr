@@ -85,7 +85,7 @@ test_that("delta intervals difference each profile's SOP derivatives", {
       info = label
     )
 
-    block <- vcov(inferred, rows = 1:3)
+    block <- mostr:::delta_vcov(inferred, rows = 1:3)
     expect_equal(
       unname(block),
       unname(expected[1:3, ] %*% V %*% t(expected[1:3, ])),
@@ -239,7 +239,7 @@ test_that("averaged delta derivatives of each profile match the averages", {
       tolerance = 1e-10,
       info = label
     )
-    block <- vcov(unit, rows = 1:2)
+    block <- mostr:::delta_vcov(unit, rows = 1:2)
     expect_equal(
       unname(sqrt(diag(block))),
       unit$std.error[1:2],

@@ -17,17 +17,18 @@ reference:
       - mostr-package
   - title: Prepare data and fit models
     desc: >
-      Turn trajectories with one row per patient and visit into model data,
+      Turn trajectories with one row per participant and visit into model data,
       and fit a transition model with the rms, VGAM, or rmsb package. The
       other functions need a fit made by `mostm()`.
     contents:
       - prepare_markov_data
       - mostm
+      - mostm-methods
   - title: Estimate probabilities, time in states, and treatment contrasts
     desc: >
       Calculate state occupancy probabilities, expected time in states, and
-      comparisons between treatments, for each patient or averaged over
-      patients, then add confidence intervals with `inferences()`.
+      comparisons between treatments, for each participant or averaged over
+      participants, then add confidence intervals with `inferences()`.
     contents:
       - sops
       - avg_sops
@@ -36,9 +37,8 @@ reference:
       - avg_comparisons
       - comparisons
       - inferences
-      - time_in_state
+      - get_draws
       - interpolate_sops
-      - vcov.markov_sops
       - mostr_options
       - soprob_markov
   - title: Plot results and diagnose models
@@ -63,23 +63,6 @@ reference:
       - actt1_preset
       - actt2_preset
       - violet_preset
-  - title: Bootstrap and coefficient utilities
-    desc: >
-      Lower-level tools used by `inferences()`: bootstrap the model
-      coefficients, extract simulation or bootstrap draws, compute standard
-      errors that allow for repeated transitions of one patient, and replace
-      a model's coefficients.
-    contents:
-      - bootstrap_model_coefs
-      - get_draws
-      - get_effective_coefs
-      - get_vcov_robust
-      - set_coef
-      - robcov_vglm
-      - coef.robcov_vglm
-      - vcov.robcov_vglm
-      - print.robcov_vglm
-      - summary.robcov_vglm
 
 articles:
   - title: Get started
@@ -111,7 +94,7 @@ articles:
     desc: >
       Choose between analytical intervals (with conditional or unconditional
       variance), simulation, the bootstrap, and Bayesian posterior intervals,
-      and compare treatments for all patients or for each patient.
+      and compare treatments for all participants or for each participant.
     contents:
       - articles/analytical-confidence-intervals
       - articles/mvn-vs-bootstrap-orm-sops

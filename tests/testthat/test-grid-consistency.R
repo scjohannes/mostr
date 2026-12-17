@@ -187,7 +187,7 @@ test_that("a state set is the sum of its members, with matching variance (R6)", 
     for (vcov in grid_vcov_types(cell)) {
       members_inf <- grid_delta(members, vcov)
       lumped_inf <- grid_delta(lumped, vcov)
-      covariance <- stats::vcov(members_inf)
+      covariance <- mostr:::delta_vcov(members_inf)
       for (tx in c(0, 1)) {
         w <- as.numeric(members_inf$state_set %in% c("1", "2") & members_inf$tx == tx)
         expect_equal(
@@ -268,7 +268,7 @@ test_that("analytical covariances give the standard errors and contrast variance
       )
       for (x in list(sop, totals, sop_contrast, time_contrast)) {
         expect_lt(
-          max(abs(sqrt(diag(stats::vcov(x))) - x$std.error)),
+          max(abs(sqrt(diag(mostr:::delta_vcov(x))) - x$std.error)),
           1e-12,
           label = paste(what, "R14", class(x)[1])
         )
@@ -276,7 +276,7 @@ test_that("analytical covariances give the standard errors and contrast variance
 
       # Var(a - b) = Var(a) + Var(b) - 2 Cov(a, b).
       contrast_se <- function(summary, contrast, keys) {
-        covariance <- stats::vcov(summary)
+        covariance <- mostr:::delta_vcov(summary)
         key_summary <- grid_key(summary, keys)
         vapply(seq_len(nrow(contrast)), function(i) {
           key <- grid_key(contrast[i, , drop = FALSE], keys)

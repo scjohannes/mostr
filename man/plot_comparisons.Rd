@@ -71,9 +71,9 @@ comparisons vary across profiles, plot the data frame directly with
 ggplot2, for example as a histogram of \code{estimate}.
 }
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -83,14 +83,14 @@ fit <- mostm(
 )
 
 # Effect of treatment on the probability of being outside hospital and of
-# death on each day, with delta-method confidence bands
+# death on each day, with 95\% confidence bands
 daily <- avg_comparisons(
   fit,
   variables = list(tx = c(0, 1)),
   state_sets = list(home = c("1", "2"), dead = "8"),
   times = 1:14
 )
-plot_comparisons(inferences(daily, method = "delta"))
+plot_comparisons(inferences(daily, method = "mvn", n_draws = 50, seed = 1))
 
 # Effect on the expected days in each group of states over days 1 to 14
 days <- avg_comparisons(
@@ -100,6 +100,6 @@ days <- avg_comparisons(
   state_sets = list(home = c("1", "2"), hospital = as.character(3:7)),
   times = 1:14
 )
-plot_comparisons(inferences(days, method = "delta"))
+plot_comparisons(inferences(days, method = "mvn", n_draws = 50, seed = 1))
 
 }

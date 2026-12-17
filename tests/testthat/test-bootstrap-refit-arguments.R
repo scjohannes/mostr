@@ -164,9 +164,9 @@ expect_refit_weights_follow_rows <- function(backend) {
   expect_false(is.null(boot$model))
   # The row weights the engine fitted with.
   engine_weights <- if (backend == "vglm") {
-    boot$model@prior.weights
+    boot$model$fit@prior.weights
   } else {
-    boot$model$weights
+    boot$model$fit$weights
   }
   expect_equal(as.numeric(engine_weights), boot$data$w_copy)
 
@@ -235,7 +235,7 @@ test_that("stored row weights stay out of starting profiles and SOP output", {
     data$w_copy
   )
   expect_false(
-    weight_column %in% names(attr(fit, "markov_starting_profile_data"))
+    weight_column %in% names(fit$data$starting_profiles)
   )
   out <- sops(fit, times = 1:2)
   expect_false(weight_column %in% names(out))
@@ -361,7 +361,7 @@ test_that("refits on samples with every state reuse the fit-time coefstart", {
 
   expect_length(boot$missing_states, 0L)
   expect_equal(
-    methods::slot(boot$model, "call")$coefstart,
+    mostr:::bootstrap_model_call(boot$model)$coefstart,
     mostr:::markov_model_refit_args(fit)$coefstart
   )
 })
@@ -393,6 +393,6 @@ test_that("refits on samples missing a state are fit without coefstart", {
 
     expect_true(6 %in% boot$missing_states)
     expect_false(is.null(boot$model))
-    expect_null(methods::slot(boot$model, "call")$coefstart)
+    expect_null(mostr:::bootstrap_model_call(boot$model)$coefstart)
   }
 })

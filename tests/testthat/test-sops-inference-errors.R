@@ -118,30 +118,8 @@ test_that("inferences() validates the homogenized method interface", {
   expect_equal(attr(out, "method"), "fwb")
 })
 
-test_that("inferences() reports repeated R fallbacks only once", {
-  object <- structure(
-    data.frame(estimate = 0.5),
-    class = c("markov_sops", "data.frame")
-  )
-
-  with_mocked_bindings(
-    inferences_impl = function(...) {
-      for (i in seq_len(1000L)) {
-        notify_sop_r_engine_fallback(paste("draw", i))
-      }
-      object
-    },
-    {
-      messages <- testthat::capture_messages(inferences(object))
-    }
-  )
-
-  expect_length(messages, 1L)
-  expect_match(messages, "Compiled C\\+\\+ SOP calculations were not used")
-})
-
-test_that("inferences_simulation() falls back when fast-path setup fails", {
-  model <- structure(list(coefficients = c(a = 0, b = 0)), class = "vglm")
+test_that("inferences_simulation() routes custom models cleanly through pure-R Track 2", {
+  model <- structure(list(coefficients = c(a = 0, b = 0)), class = "mock_model")
   newdata <- data.frame(id = 1:2, tx = c(0, 1), yprev = c(1, 2), time = 1)
   object <- make_avg_sops_object(model, newdata)
 
@@ -149,9 +127,8 @@ test_that("inferences_simulation() falls back when fast-path setup fails", {
     get_coef = function(model) c(a = 0, b = 0),
     get_vcov_robust = function(model) diag(2),
     validate_coef_vcov = function(beta, Sigma, arg = "vcov") Sigma,
-    compile_sop_execution_plan = function(...) stop("build failed"),
     set_coef = function(model, new_coefs) model,
-    predict_markov_sops = function(...) {
+    soprob_markov_pure_r = function(...) {
       array(
         c(
           0.8,
@@ -176,7 +153,7 @@ test_that("inferences_simulation() falls back when fast-path setup fails", {
     },
     {
       withr::local_seed(1)
-      expect_message(
+      expect_no_message(
         out <- mostr:::inferences_simulation(
           object,
           n_draws = 2,
@@ -185,8 +162,7 @@ test_that("inferences_simulation() falls back when fast-path setup fails", {
           conf_type = "wald",
           workers = NULL,
           return_draws = TRUE
-        ),
-        "Compiled C\\+\\+ SOP calculations were not used"
+        )
       )
     }
   )
@@ -196,81 +172,47 @@ test_that("inferences_simulation() falls back when fast-path setup fails", {
   expect_s3_class(attr(out, "draws"), "data.frame")
 })
 
-test_that("inferences_simulation() errors when all compiled-path or R-engine draws fail", {
+test_that("inferences_simulation() errors when all pure-R simulation draws fail", {
   newdata <- data.frame(id = 1:2, tx = c(0, 1), yprev = c(1, 2), time = 1)
-  shared_mocks <- list(
+  model <- structure(list(coefficients = c(a = 0, b = 0)), class = "mock_model")
+  object <- make_avg_sops_object(model, newdata)
+
+  local_mocked_bindings(
     get_coef = function(model) c(a = 0, b = 0),
     get_vcov_robust = function(model) diag(2),
-    validate_coef_vcov = function(beta, Sigma, arg = "vcov") Sigma
+    validate_coef_vcov = function(beta, Sigma, arg = "vcov") Sigma,
+    set_coef = function(model, new_coefs) model,
+    soprob_markov_pure_r = function(...) stop("sop failed")
   )
-
-  cases <- list(
-    # A vglm fit takes the compiled path, where every plan run fails.
-    list(
-      label = "compiled path",
-      class = "vglm",
-      mocks = list(
-        compile_sop_execution_plan = function(...) {
-          structure(list(ok = TRUE), class = "markov_sop_exec_plan")
-        },
-        get_effective_coefs = function(model, beta = NULL) {
-          matrix(c(0, 0), nrow = 1)
-        },
-        run_sop_execution_plan = function(...) stop("run failed")
+  withr::local_seed(4)
+  expect_warning(
+    expect_error(
+      mostr:::inferences_simulation(
+        object,
+        n_draws = 1,
+        vcov = diag(2),
+        conf_level = 0.95,
+        conf_type = "perc",
+        workers = NULL,
+        return_draws = FALSE
       ),
-      seed = 2,
-      vcov = NULL,
-      warning = "markov_msm_run failed"
+      "All simulation draws failed",
+      fixed = TRUE
     ),
-    # Another model class takes the R path, where every SOP call fails.
-    list(
-      label = "R engine",
-      class = "mock_model",
-      mocks = list(
-        set_coef = function(model, new_coefs) model,
-        predict_markov_sops = function(...) stop("sop failed")
-      ),
-      seed = 4,
-      vcov = diag(2),
-      warning = "soprob_markov failed"
-    )
+    "soprob_markov failed"
   )
-
-  run_case <- function(case) {
-    model <- structure(list(coefficients = c(a = 0, b = 0)), class = case$class)
-    object <- make_avg_sops_object(model, newdata)
-    local_mocked_bindings(!!!c(shared_mocks, case$mocks))
-    withr::local_seed(case$seed)
-    expect_warning(
-      expect_error(
-        mostr:::inferences_simulation(
-          object,
-          n_draws = 1,
-          vcov = case$vcov,
-          conf_level = 0.95,
-          conf_type = "perc",
-          workers = NULL,
-          return_draws = FALSE
-        ),
-        "All simulation draws failed",
-        fixed = TRUE,
-        info = case$label
-      ),
-      case$warning,
-      info = case$label
-    )
-  }
-  for (case in cases) {
-    run_case(case)
-  }
 })
 
 test_that("FWB draw weights are normalized within by groups", {
   # Draws start each patient at `first_followup_time`, which `mostm()` stores.
-  model <- structure(
-    list(coefficients = c(a = 0)),
-    class = "mock_model",
-    markov_starting_profile_metadata = list(first_followup_time = 1)
+  model <- with_fit_settings(
+    structure(
+      list(coefficients = c(a = 0)),
+      class = "orm",
+      markov_starting_profile_metadata = list(first_followup_time = 1)
+    ),
+    id_var = "id",
+    y_levels = 1:2
   )
   make_by_group_object <- function(newdata, refit_data = NULL) {
     object <- expand.grid(
@@ -538,10 +480,14 @@ test_that("soprob_markov() validates model classes and propagates Bayesian draws
 
 test_that("inferences_bootstrap() validates inputs and records callback outcomes", {
   # Draws start each patient at `first_followup_time`, which `mostm()` stores.
-  model <- structure(
-    list(coefficients = c(a = 0)),
-    class = "mock_model",
-    markov_starting_profile_metadata = list(first_followup_time = 1)
+  model <- with_fit_settings(
+    structure(
+      list(coefficients = c(a = 0)),
+      class = "orm",
+      markov_starting_profile_metadata = list(first_followup_time = 1)
+    ),
+    id_var = "id",
+    y_levels = 1:2
   )
   newdata <- data.frame(
     id = rep(1:2, each = 2),
@@ -738,10 +684,14 @@ test_that("inferences_bootstrap() validates inputs and records callback outcomes
 
 test_that("inferences_bootstrap() supports fractional weighted refits", {
   # Draws start each patient at `first_followup_time`, which `mostm()` stores.
-  model <- structure(
-    list(coefficients = c(a = 0)),
-    class = "mock_model",
-    markov_starting_profile_metadata = list(first_followup_time = 1)
+  model <- with_fit_settings(
+    structure(
+      list(coefficients = c(a = 0)),
+      class = "orm",
+      markov_starting_profile_metadata = list(first_followup_time = 1)
+    ),
+    id_var = "id",
+    y_levels = 1:2
   )
   newdata <- data.frame(
     id = rep(1:2, each = 2),

@@ -193,7 +193,7 @@ delta_reference_fits <- local({
         id_var = "id",
         absorb = 6
       ))
-      vglm_fit <- make_test_model(data)$vglm_fit
+      vglm_fit <- make_test_model(data)$fit
       equidistant_fit <- suppressWarnings(mostm(
         ordered(y) ~ time_lin + time_nlin_1 + tx + yprev,
         family = VGAM::cumulative(
@@ -205,7 +205,7 @@ delta_reference_fits <- local({
         id_var = "id",
         absorb = 6,
         engine = "vglm"
-      ))$vglm_fit
+      ))$fit
       baseline <- data[!duplicated(data$id), , drop = FALSE]
       baseline <- baseline[1:4, , drop = FALSE]
       value <<- list(
@@ -310,7 +310,7 @@ test_that("fitted orm and vglm delta plans match the independent reference", {
 
   for (model in fits$models) {
     for (absorb in list(6, c(1, 6), c(3, 6))) {
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = fits$baseline,
         times = 1:4,
@@ -341,12 +341,12 @@ test_that("factor-time delta plans match the independent reference", {
       id_var = "id",
       first_followup_time = "1",
       engine = "vglm"
-    ))$vglm_fit
+    ))$fit
   )
 
   for (model in models) {
     for (absorb in list(NULL, 2)) {
-      plan <- compile_sop_execution_plan(
+      plan <- build_sop_plan(
         model = model,
         newdata = baseline,
         times = levels(data$time),

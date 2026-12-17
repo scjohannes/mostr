@@ -1,4 +1,4 @@
-# Patient-cluster covariance and unconditional delta-method helpers.
+# Participant-cluster covariance and unconditional delta-method helpers.
 
 delta_validate_full_po_model <- function(model) {
   fit <- sop_delta_backend_model(model)
@@ -107,7 +107,10 @@ delta_validate_named_matrix <- function(
   # definiteness below.
   scale <- max(abs(value))
   symmetry_error <- max(abs(value - t(value)))
-  if (!is.finite(symmetry_error) || symmetry_error > 1e-8 * scale) {
+  if (
+    !is.finite(symmetry_error) ||
+      symmetry_error > mostr_const("matrix_symmetry_tol") * scale
+  ) {
     mostr_abort("`", label, "` is not numerically symmetric.")
   }
   value <- value / 2 + t(value) / 2
@@ -154,7 +157,12 @@ delta_validate_named_matrix <- function(
 }
 
 delta_fitting_row_count <- function(model) {
-  if (inherits(model, "robcov_vglm")) {
+  if (inherits(model, "mostm")) {
+    scores <- model$vcov$info$scores
+    if (is.matrix(scores)) {
+      return(nrow(scores))
+    }
+  } else if (inherits(model, "robcov_vglm")) {
     if (!is.matrix(model$scores)) {
       mostr_abort(
         "The `robcov_vglm` object does not contain row-aligned score ",
@@ -202,7 +210,7 @@ delta_align_explicit_cluster <- function(model, cluster, n_rows) {
 delta_validate_cluster <- function(cluster, n_rows) {
   if (length(cluster) != n_rows) {
     mostr_abort(
-      "The patient cluster vector has length ",
+      "The participant cluster vector has length ",
       length(cluster),
       ", but the fitted model has ",
       n_rows,
@@ -211,35 +219,35 @@ delta_validate_cluster <- function(cluster, n_rows) {
   }
   if (is.list(cluster) || is.data.frame(cluster) || is.matrix(cluster)) {
     mostr_abort(
-      "`cluster` must be a one-dimensional patient ID vector."
+      "`cluster` must be a one-dimensional participant ID vector."
     )
   }
   if (anyNA(cluster)) {
     mostr_abort(
-      "The patient cluster vector contains missing values after alignment ",
+      "The participant cluster vector contains missing values after alignment ",
       "with the fitted rows."
     )
   }
   cluster_character <- as.character(cluster)
   if (anyNA(cluster_character) || any(cluster_character == "")) {
     mostr_abort(
-      "Patient cluster IDs must be non-missing and non-empty."
+      "Participant cluster IDs must be non-missing and non-empty."
     )
   }
   ids <- unique(cluster_character)
   if (length(ids) < 2L) {
     mostr_abort(
-      "Patient-cluster inference requires at least two independent patients."
+      "Participant-cluster inference requires at least two independent participants."
     )
   }
   list(cluster = cluster, ids = ids)
 }
 
-# An explicit `cluster` must group the fitting rows exactly as the patient
-# column stored by `mostm()` does: one label per patient and one patient per
-# label. Labels may differ. Without a stored patient column there is nothing to
+# An explicit `cluster` must group the fitting rows exactly as the participant
+# column stored by `mostm()` does: one label per participant and one participant per
+# label. Labels may differ. Without a stored participant column there is nothing to
 # compare with, and the explicit cluster is taken as given.
-delta_check_patient_partition <- function(model, cluster, n_rows) {
+delta_check_participant_partition <- function(model, cluster, n_rows) {
   id_var <- markov_model_id_var(model)
   data <- markov_model_data(model)
   if (
@@ -255,9 +263,9 @@ delta_check_patient_partition <- function(model, cluster, n_rows) {
   explicit_code <- match(explicit, unique(explicit))
   stored_code <- match(stored, unique(stored))
   pairs <- unique(data.frame(explicit = explicit_code, stored = stored_code))
-  patients_per_cluster <- tabulate(pairs$explicit)
-  clusters_per_patient <- tabulate(pairs$stored)
-  if (all(patients_per_cluster == 1L) && all(clusters_per_patient == 1L)) {
+  participants_per_cluster <- tabulate(pairs$explicit)
+  clusters_per_participant <- tabulate(pairs$stored)
+  if (all(participants_per_cluster == 1L) && all(clusters_per_participant == 1L)) {
     return(invisible(NULL))
   }
 
@@ -266,40 +274,40 @@ delta_check_patient_partition <- function(model, cluster, n_rows) {
     paste0("`", values, "`", collapse = ", ")
   }
   problems <- character()
-  if (any(patients_per_cluster > 1L)) {
+  if (any(participants_per_cluster > 1L)) {
     problems <- c(
       problems,
       paste0(
-        "Some clusters hold several patients, as sites do or a vector in ",
+        "Some clusters hold several participants, as sites do or a vector in ",
         "another order would (for example clusters ",
-        examples(unique(explicit)[patients_per_cluster > 1L]),
+        examples(unique(explicit)[participants_per_cluster > 1L]),
         ")."
       )
     )
   }
-  if (any(clusters_per_patient > 1L)) {
+  if (any(clusters_per_participant > 1L)) {
     problems <- c(
       problems,
       paste0(
-        "Some patients are split across clusters, as with one cluster per ",
-        "row or a vector in another order (for example patients ",
-        examples(unique(stored)[clusters_per_patient > 1L]),
+        "Some participants are split across clusters, as with one cluster per ",
+        "row or a vector in another order (for example participants ",
+        examples(unique(stored)[clusters_per_participant > 1L]),
         ")."
       )
     )
   }
   mostr_abort(
-    "`cluster` does not group the fitting rows by patient, as the stored ",
-    "patient column `",
+    "`cluster` does not group the fitting rows by participant, as the stored ",
+    "participant column `",
     id_var,
-    "` does. `cluster` must give the patient of each fitting row, in the ",
+    "` does. `cluster` must give the participant of each fitting row, in the ",
     "order the rows were fitted. ",
     paste(problems, collapse = " "),
-    " Clusters other than patients are not supported."
+    " Clusters other than participants are not supported."
   )
 }
 
-# Resolve the patient of each fitting row for analytical inference with
+# Resolve the participant of each fitting row for analytical inference with
 # conditional or unconditional variance. Explicit row-level IDs take
 # precedence; fitting rows are never implicit clusters. The data stored by
 # `mostm()` are the fitted rows in the order of the score rows, so an ID column
@@ -316,7 +324,7 @@ resolve_delta_cluster <- function(model, cluster = NULL) {
       cluster_vars <- all.vars(cluster)
       if (length(cluster_vars) != 1L) {
         mostr_abort(
-          "A `cluster` formula must select exactly one patient ID column, ",
+          "A `cluster` formula must select exactly one participant ID column, ",
           "for example `~ id`."
         )
       }
@@ -340,16 +348,16 @@ resolve_delta_cluster <- function(model, cluster = NULL) {
     data <- markov_model_data(model)
     if (is.null(id_var) || !is.data.frame(data)) {
       mostr_abort(
-        "Analytical standard errors need the patient of each fitting row, ",
-        "but the model does not record its fitting data and patient-ID ",
+        "Analytical standard errors need the participant of each fitting row, ",
+        "but the model does not record its fitting data and participant-ID ",
         "column. Refit it with `mostm(..., id_var = ...)`, or give the ",
-        "patient of each fitting row in `cluster`. Rows are never treated as ",
-        "separate patients."
+        "participant of each fitting row in `cluster`. Rows are never treated as ",
+        "separate participants."
       )
     }
     if (!id_var %in% names(data)) {
       mostr_abort(
-        "Stored patient ID column `",
+        "Stored participant ID column `",
         id_var,
         "` is absent from the stored fitting data."
       )
@@ -360,11 +368,11 @@ resolve_delta_cluster <- function(model, cluster = NULL) {
 
   checked <- delta_validate_cluster(cluster, n_rows)
   if (source != "stored_id_var") {
-    # The variance below is labelled patient-clustered. A vector in another
+    # The variance below is labelled participant-clustered. A vector in another
     # order, sites or one cluster per row would sum the scores of different
-    # patients or split one patient's correlated rows, and give wrong standard
+    # participants or split one participant's correlated rows, and give wrong standard
     # errors without any warning.
-    delta_check_patient_partition(model, checked$cluster, n_rows)
+    delta_check_participant_partition(model, checked$cluster, n_rows)
   }
   list(
     cluster = checked$cluster,
@@ -372,7 +380,7 @@ resolve_delta_cluster <- function(model, cluster = NULL) {
     metadata = list(
       source = source,
       id_var = id_var,
-      cluster_level = "patient",
+      cluster_level = "participant",
       n_rows = n_rows,
       n_clusters = length(checked$ids)
     )
@@ -382,7 +390,7 @@ resolve_delta_cluster <- function(model, cluster = NULL) {
 delta_vglm_covariance_metadata <- function(robust, source) {
   list(
     source = source,
-    covariance = "patient_cluster_robust",
+    covariance = "participant_cluster_robust",
     backend = "vglm",
     type = robust$type,
     cadjust = robust$cadjust,
@@ -495,26 +503,26 @@ delta_reject_weighted_unconditional <- function(model) {
     "unconditional variance, because its calculation has not been checked ",
     "with weights. Unconditional variance is the default for averages; pass ",
     "`vcov = \"conditional\"` to `inferences()` for conditional variance, ",
-    "which accounts for coefficient estimation and treats the patients' ",
+    "which accounts for coefficient estimation and treats the participants' ",
     "starting states and covariates as given."
   )
 }
 
 delta_reject_penalized_orm_unconditional <- function(model) {
-  if (!orm_fit_is_penalized(model)) {
+  if (!orm_fit_is_penalized(sop_delta_backend_model(model))) {
     return(invisible(NULL))
   }
 
   mostr_abort(
     "Unconditional delta inference does not currently support penalized ",
-    "orm likelihoods because the patient scores and sensitivity have not ",
+    "orm likelihoods because the participant scores and sensitivity have not ",
     "been shown to incorporate the penalty consistently. Ordinary spline ",
     "transformations remain supported with `vcov = \"conditional\"`."
   )
 }
 
 # Resolve a complete raw-coefficient covariance, preferring an explicit matrix
-# and otherwise using the backend's patient-cluster robust convention.
+# and otherwise using the backend's participant-cluster robust convention.
 get_delta_cluster_vcov <- function(model, cluster = NULL, vcov = NULL) {
   delta_validate_full_po_model(model)
   beta <- sop_delta_raw_coef(model)
@@ -544,94 +552,153 @@ get_delta_cluster_vcov <- function(model, cluster = NULL, vcov = NULL) {
 
   cluster_info <- resolve_delta_cluster(model, cluster = cluster)
   fit <- sop_delta_backend_model(model)
+  is_mostm <- inherits(model, "mostm")
+  stored_info <- if (is_mostm) model$vcov$info else NULL
+  stored_vcov <- if (is_mostm) model$vcov$robust else NULL
 
   if (inherits(fit, "vglm")) {
-    stored_cluster_matches <- inherits(model, "robcov_vglm") &&
-      !is.null(model$cluster) &&
+    stored_cluster <- if (is_mostm) {
+      stored_info$cluster
+    } else if (inherits(model, "robcov_vglm")) {
+      model$cluster
+    } else {
+      NULL
+    }
+    stored_var <- if (is_mostm) {
+      stored_vcov
+    } else if (inherits(model, "robcov_vglm")) {
+      model$var
+    } else {
+      NULL
+    }
+    stored_cluster_matches <- !is.null(stored_cluster) &&
       identical(
-        as.character(model$cluster),
+        as.character(stored_cluster),
         as.character(cluster_info$cluster)
       )
-    use_stored <- inherits(model, "robcov_vglm") &&
+    use_stored <- (is_mostm || inherits(model, "robcov_vglm")) &&
       is.null(cluster) &&
-      !is.null(model$var) &&
+      !is.null(stored_var) &&
       stored_cluster_matches
-    robust <- if (use_stored) {
-      model
+    if (use_stored) {
+      covariance <- delta_validate_named_matrix(
+        stored_var,
+        names(beta),
+        "participant-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      meta_src <- if (is_mostm) stored_info else model
+      metadata <- delta_vglm_covariance_metadata(
+        meta_src,
+        "stored_robcov_vglm"
+      )
     } else {
-      robcov_vglm(
+      meta_src <- if (is_mostm) {
+        stored_info
+      } else if (inherits(model, "robcov_vglm")) {
+        model
+      } else {
+        NULL
+      }
+      robust <- robcov_vglm(
         fit,
         cluster = cluster_info$cluster,
-        bread = if (inherits(model, "robcov_vglm")) {
-          model$bread_type %||% "observed"
-        } else {
-          "observed"
-        },
-        type = if (inherits(model, "robcov_vglm")) {
-          model$type %||% "HC0"
-        } else {
-          "HC0"
-        },
-        cadjust = if (inherits(model, "robcov_vglm")) {
-          model$cadjust %||% TRUE
-        } else {
-          TRUE
-        }
+        bread = meta_src$bread_type %||% "observed",
+        type = meta_src$type %||% "HC0",
+        cadjust = meta_src$cadjust %||% TRUE
+      )
+      covariance <- delta_validate_named_matrix(
+        robust$var,
+        names(beta),
+        "participant-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      metadata <- delta_vglm_covariance_metadata(
+        robust,
+        "computed_robcov_vglm"
       )
     }
-    covariance <- delta_validate_named_matrix(
-      robust$var,
-      names(beta),
-      "patient-cluster robust covariance",
-      positive_semidefinite = TRUE
-    )
-    metadata <- delta_vglm_covariance_metadata(
-      robust,
-      if (use_stored) "stored_robcov_vglm" else "computed_robcov_vglm"
-    )
   } else {
-    stored_metadata <- orm_robust_metadata(model)
-    use_stored <- is.null(cluster) &&
-      orm_stored_covariance_valid(model, cluster_info$cluster)
-    robust <- if (use_stored) {
-      model
+    stored_metadata <- if (is_mostm) {
+      stored_info
     } else {
-      robcov_orm(
+      orm_robust_metadata(model)
+    }
+    use_stored <- if (is_mostm) {
+      stored_cluster_matches <- !is.null(stored_info$cluster) &&
+        identical(
+          as.character(stored_info$cluster),
+          as.character(cluster_info$cluster)
+        )
+      identity_ok <- is.null(stored_info$covariance_identity) ||
+        identical(stored_vcov, stored_info$covariance_identity)
+      is.null(cluster) &&
+        !is.null(stored_vcov) &&
+        stored_cluster_matches &&
+        identity_ok
+    } else {
+      is.null(cluster) &&
+        orm_stored_covariance_valid(model, cluster_info$cluster)
+    }
+    if (use_stored) {
+      backend_covariance <- delta_normalize_orm_backend_matrix(
+        if (is_mostm) stored_vcov else model$var,
+        fit,
+        names(beta)
+      )
+      covariance <- delta_validate_named_matrix(
+        backend_covariance,
+        names(beta),
+        "participant-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      metadata <- list(
+        source = "stored_markov_robcov_orm",
+        covariance = "participant_cluster_robust",
+        backend = "orm",
+        type = stored_metadata$type,
+        cadjust = stored_metadata$cadjust,
+        adjustment_factor = stored_metadata$adjustment_factor,
+        bread_type = stored_metadata$bread_type %||%
+          stored_metadata$bread_convention,
+        n_clusters = stored_metadata$n_clusters
+      )
+    } else {
+      robust <- robcov_orm(
         fit,
         cluster = cluster_info$cluster,
         type = stored_metadata$type %||% "HC0",
         cadjust = stored_metadata$cadjust %||% TRUE
       )
+      robust_var <- if (!is.null(robust$var)) robust$var else robust$robust
+      robust_meta <- orm_robust_metadata(robust) %||% robust$info
+      backend_covariance <- delta_normalize_orm_backend_matrix(
+        robust_var,
+        fit,
+        names(beta)
+      )
+      covariance <- delta_validate_named_matrix(
+        backend_covariance,
+        names(beta),
+        "participant-cluster robust covariance",
+        positive_semidefinite = TRUE
+      )
+      metadata <- list(
+        source = "computed_markov_robcov_orm",
+        covariance = "participant_cluster_robust",
+        backend = "orm",
+        type = robust_meta$type,
+        cadjust = robust_meta$cadjust,
+        adjustment_factor = robust_meta$adjustment_factor,
+        bread_type = robust_meta$bread_type %||%
+          robust_meta$bread_convention,
+        n_clusters = robust_meta$n_clusters
+      )
     }
-    backend_covariance <- delta_normalize_orm_backend_matrix(
-      robust$var,
-      fit,
-      names(beta)
-    )
-    covariance <- delta_validate_named_matrix(
-      backend_covariance,
-      names(beta),
-      "patient-cluster robust covariance",
-      positive_semidefinite = TRUE
-    )
-    metadata <- list(
-      source = if (use_stored) {
-        "stored_markov_robcov_orm"
-      } else {
-        "computed_markov_robcov_orm"
-      },
-      covariance = "patient_cluster_robust",
-      backend = "orm",
-      type = orm_robust_metadata(robust)$type,
-      cadjust = orm_robust_metadata(robust)$cadjust,
-      adjustment_factor = orm_robust_metadata(robust)$adjustment_factor,
-      bread_type = orm_robust_metadata(robust)$bread_convention,
-      n_clusters = orm_robust_metadata(robust)$n_clusters
-    )
   }
 
   metadata$cluster_source <- cluster_info$metadata$source
-  metadata$cluster_level <- "patient"
+  metadata$cluster_level <- "participant"
   list(
     vcov = covariance,
     metadata = metadata,
@@ -672,7 +739,7 @@ delta_validate_scores <- function(scores, coefficient_names, n_rows) {
   scores
 }
 
-# Aggregate raw likelihood scores by patient and construct inverse
+# Aggregate raw likelihood scores by participant and construct inverse
 # per-participant sensitivity for the stacked influence function.
 get_delta_score_components <- function(model, cluster = NULL) {
   delta_validate_full_po_model(model)
@@ -685,7 +752,33 @@ get_delta_score_components <- function(model, cluster = NULL) {
   cluster_info <- resolve_delta_cluster(model, cluster = cluster)
   n_rows <- cluster_info$metadata$n_rows
 
-  if (inherits(model, "robcov_vglm")) {
+  stored_info <- if (inherits(model, "mostm")) model$vcov$info else NULL
+  has_stored_sandwich <- !is.null(stored_info) &&
+    is.matrix(stored_info$scores) &&
+    is.matrix(stored_info$bread)
+
+  if (has_stored_sandwich) {
+    row_scores <- stored_info$scores
+    bread <- if (inherits(fit, "orm")) {
+      delta_normalize_orm_backend_matrix(
+        stored_info$bread,
+        fit,
+        names(beta)
+      )
+    } else {
+      stored_info$bread
+    }
+    bread_source <- if (inherits(fit, "vglm")) {
+      paste0("robcov_vglm_", stored_info$bread_type %||% "observed")
+    } else {
+      "rms_inverse_total_information"
+    }
+    component_metadata <- list(
+      bread_source = bread_source,
+      backend_hc_type_ignored = stored_info$type %||% NA_character_,
+      backend_cadjust_ignored = stored_info$cadjust %||% NA
+    )
+  } else if (inherits(model, "robcov_vglm")) {
     row_scores <- model$scores
     bread <- model$bread
     component_metadata <- list(
@@ -735,7 +828,7 @@ get_delta_score_components <- function(model, cluster = NULL) {
   dimnames(Ainv) <- list(names(beta), names(beta))
 
   component_metadata$cluster_source <- cluster_info$metadata$source
-  component_metadata$n_patients <- n
+  component_metadata$n_participants <- n
   list(
     ids = cluster_info$ids,
     scores = scores,
@@ -747,8 +840,8 @@ get_delta_score_components <- function(model, cluster = NULL) {
 
 # Combine centered profile functionals and fitted-coefficient influence for the
 # fitted-cohort unconditional target.
-# `individual_values` is [patient, cell], `average_jacobian` [cell,
-# coefficient] with the cells in the same order, `profile_ids` the patient of
+# `individual_values` is [participant, cell], `average_jacobian` [cell,
+# coefficient] with the cells in the same order, `profile_ids` the participant of
 # each row of `individual_values`, and `score_components` the result of
 # `get_delta_score_components()`. The callers build all four, so their shapes
 # and names are not checked again here.
@@ -760,7 +853,7 @@ delta_stacked_influence <- function(
 ) {
   values <- as.matrix(individual_values)
   n <- nrow(values)
-  # The variance below is a sample covariance over patients, which needs at
+  # The variance below is a sample covariance over participants, which needs at
   # least two of them.
   if (n < 2L) {
     mostr_abort(
@@ -768,8 +861,8 @@ delta_stacked_influence <- function(
     )
   }
 
-  # Each patient's row of values is added to that patient's scores, so both
-  # must hold the same patients. A patient in only one of them would need a
+  # Each participant's row of values is added to that participant's scores, so both
+  # must hold the same participants. A participant in only one of them would need a
   # made-up row in the other.
   profile_ids <- as.character(profile_ids)
   score_ids <- as.character(score_components$ids)
@@ -777,24 +870,24 @@ delta_stacked_influence <- function(
   unmatched_profiles <- setdiff(profile_ids, score_ids)
   if (length(unmatched_scores)) {
     mostr_abort(
-      "Likelihood-score patients are absent from the target profiles: ",
+      "Likelihood-score participants are absent from the target profiles: ",
       paste(utils::head(unmatched_scores, 5L), collapse = ", "),
       if (length(unmatched_scores) > 5L) " ..." else "",
-      ". Fitted-cohort unconditional inference requires every score patient to ",
+      ". Fitted-cohort unconditional inference requires every score participant to ",
       "appear exactly once in `profile_ids`."
     )
   }
   if (length(unmatched_profiles)) {
     mostr_abort(
-      "Target-profile patients have no usable likelihood transition: ",
+      "Target-profile participants have no usable likelihood transition: ",
       paste(utils::head(unmatched_profiles, 5L), collapse = ", "),
       if (length(unmatched_profiles) > 5L) " ..." else "",
-      ". Unconditional inference includes only fitted patients and does not ",
-      "insert zero patient-score rows."
+      ". Unconditional inference includes only fitted participants and does not ",
+      "insert zero participant-score rows."
     )
   }
 
-  # Scores in the patient order of the profiles; Jacobian and inverse
+  # Scores in the participant order of the profiles; Jacobian and inverse
   # information in the coefficient order of the scores.
   scores <- as.matrix(score_components$scores)
   coefficient_names <- colnames(scores)
@@ -812,8 +905,8 @@ delta_stacked_influence <- function(
   influence <- profile_component + coefficient_influence
   dimnames(influence) <- list(profile_ids, colnames(values))
 
-  # Each estimate is an average over the n patients, so its variance is the
-  # variance of the patients' influence values divided by n. The sample variance
+  # Each estimate is an average over the n participants, so its variance is the
+  # variance of the participants' influence values divided by n. The sample variance
   # divides by n - 1, as cov() does, which gives the same n / (n - 1) factor as
   # the default conditional variance (HC0 with `cadjust = TRUE`);
   # test-sops-delta-unconditional-identity.R relies on this. With
@@ -832,14 +925,14 @@ delta_stacked_influence <- function(
     std.error = sqrt(pmax(variance, 0)),
     metadata = c(
       list(
-        source = "stacked_patient_influence",
-        covariance_source = "stacked_patient_influence",
+        source = "stacked_participant_influence",
+        covariance_source = "stacked_participant_influence",
         target = "unconditional",
-        cohort = "fitted_patients_with_starting_profiles",
+        cohort = "fitted_participants_with_starting_profiles",
         covariance_convention = "sample_covariance_of_influence_divided_by_n",
-        finite_sample_method = "patient_level_sample_covariance",
+        finite_sample_method = "participant_level_sample_covariance",
         finite_sample_factor = n / (n - 1),
-        n_patients = n,
+        n_participants = n,
         n_score_clusters = score_components$n
       ),
       score_components$metadata %||% list()

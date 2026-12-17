@@ -34,7 +34,7 @@ markov_sandwich_adjustment <- function(
 }
 
 markov_assemble_sandwich <- function(
-  sandwich_scores,
+  sandwich_scores, # scores summed within participants
   bread,
   n,
   p,
@@ -50,10 +50,55 @@ markov_assemble_sandwich <- function(
     type = type,
     cadjust = cadjust
   )
+  # `sandwich_scores` (G x p) holds each participant's summed log-likelihood
+  # gradient (score) for each parameter. Every column sums to 0 at the MLE.
+  #
+  # Interpreting a score contribution (holding all parameters at beta_hat):
+  # If we nudge a parameter slightly upward, does this row's observed outcome
+  # become more or less likely? A positive score means a slightly higher
+  # parameter value increases that row's log-likelihood.
+  #
+  # The meat M = c * S'S estimates how much the total score varies and covaries
+  # across samples:
+  # - Diagonal (j, j): square each participant's score for parameter j and sum.
+  #   With strong intra-participant correlation, a participant's daily scores tend to
+  #   point in the same direction, so summing within participant before squaring
+  #   gives a large number. With weak intra-participant correlation, daily scores
+  #   partly cancel out toward 0 before squaring, giving a smaller number.
+  # - Off-diagonal (j, k): multiply each participant's scores for parameters j and
+  #   k (e.g. time and tx) and sum across all G participants.
   meat <- crossprod(sandwich_scores) * adjustment_factor
+
+  # Bread B = I^-1 is the inverse of the observed information matrix, which
+  # measures the curvature (steepness) of the log-likelihood peak:
+  # - Steep peak -> large I -> small B: a participant's score barely moves beta_hat.
+  # - Flat hill  -> small I -> large B: the same score moves beta_hat further.
+  #
+  # Why `sandwich_scores %*% bread` gives each participant's influence on beta_hat:
+  # At the MLE all participant scores sum to 0. Dropping participant g leaves the
+  # remaining participants' scores at -s_g. One Newton step back to a zero score
+  # solves I * (beta_hat - beta_hat_(-g)) ~= s_g, giving:
+  #   beta_hat - beta_hat_(-g) ~= I^-1 %*% s_g = B %*% s_g.
+  #
+  # With multiple parameters, multiplying row s_g by the full matrix B combines
+  # participant g's direct pull on a parameter (e.g., s_alpha * Var(alpha)) with
+  # spillover from every other parameter through their covariances (e.g.,
+  # s_tx * Cov(alpha, tx)). That is why even a control participant with s_tx = 0
+  # still influences beta_hat_tx via the intercepts.
+  #
+  # Result (G x p): one row per participant, one column per estimated coefficient.
+  # - A positive entry +d means dropping that participant and refitting would lower
+  #   that estimated coefficient by roughly d.
+  # - Every column still sums to 0 (at the unpenalized MLE).
   transformed_scores <- sandwich_scores %*% bread
+
+  # Because beta_hat - beta* ~= sum_g t_g over independent participants and each
+  # t_g = B %*% s_g already scales like 1/G (just like (x_g - mean(x)) / G for
+  # a sample mean, where Var(mean) = (G / (G - 1)) * sum(((x_g - xbar) / G)^2)),
+  # squaring and summing `transformed_scores` gives Var(beta_hat) = B M B
+  # directly, while staying numerically positive semidefinite.
   covariance <- crossprod(transformed_scores) * adjustment_factor
-  covariance <- (covariance + t(covariance)) / 2
+  covariance <- (covariance + t(covariance)) / 2 # Symmetrize rounding error.
 
   list(
     meat = meat,
@@ -91,11 +136,16 @@ markov_correlation_positive_definite <- function(x) {
   # inverting it would lose about 10 of 16 digits. On simulated trial fits the
   # ratio is 2e-4 to 3e-3 (measured Nov 2026), about 1e5 times above the
   # cut-off; only nearly duplicated covariates reach it.
-  tolerance <- max(1, max(abs(eigenvalues))) * length(variances) * 1e-10
+  tolerance <- max(1, max(abs(eigenvalues))) *
+    length(variances) *
+    mostr_const("cor_pd_rel_tol")
   min(eigenvalues) > tolerance
 }
 
-orm_case_weights <- function(model, n) {
+validate_orm_case_weights <- function(model, n) {
+  if (inherits(model, "mostm_orm")) {
+    model <- model$fit
+  }
   weights <- model$weights
   if (is.null(weights) || length(weights) == 0L) {
     return(rep(1, n))
@@ -109,24 +159,6 @@ orm_case_weights <- function(model, n) {
     mostr_abort("Fitted orm case weights must be finite and nonnegative.")
   }
   as.numeric(weights)
-}
-
-# Since rms 8.2-0, the "LM" algorithm relaxes its damping slowly (by 1.5 instead
-# of 10 after each accepted step), so it often needs more than orm()'s default
-# 30 iterations: suggest it only together with a larger `maxit`. Measured Nov
-# 2026 on simulated ACTT-2 data: with `maxit = 100` LM converged in every case
-# under rms 8.1-1 and 8.2-1, at most 98 iterations. Small data sets where a
-# state never follows some previous state have no finite estimates, which is
-# why merging rare states is suggested too.
-stop_failed_orm_fit <- function() {
-  mostr_abort(
-    "`rms::orm()` could not fit the model: its fitting algorithm stopped ",
-    "without finding the coefficient estimates. You can try another ",
-    "algorithm with more iterations, `opt_method = \"LM\", maxit = 100`, ",
-    "scale the covariates with `scale = TRUE`, or simplify the model, for ",
-    "example by removing covariates that are nearly collinear or by merging ",
-    "states that are rarely observed."
-  )
 }
 
 validate_robcov_orm_fit <- function(fit) {
@@ -210,6 +242,9 @@ orm_penalty_gradient <- function(fit, coefficients) {
 }
 
 orm_model_bread <- function(fit) {
+  if (inherits(fit, "mostm_orm")) {
+    fit <- fit$fit
+  }
   coefficients <- stats::coef(fit)
   penalized <- orm_fit_is_penalized(fit)
   requested_penalty_variance <- fit$call$var.penalty
@@ -229,6 +264,7 @@ orm_model_bread <- function(fit) {
   source <- "stats::vcov(fit, intercepts = \"all\")"
   if (sandwich_penalty) {
     bread <- fit$var.from.info.matrix
+    # fit$var is already sandwiched; using it as bread would double-sandwich it.
     source <- "var.from.info.matrix"
   } else {
     bread <- fit$orig.var
@@ -248,6 +284,8 @@ orm_model_bread <- function(fit) {
     )
   }
 
+  # Convert orm's covariance representation into a plain R matrix whose row and
+  # column names match names(coef(fit)) (already plain when from stats::vcov).
   bread <- delta_normalize_orm_backend_matrix(bread, fit, names(coefficients))
   bread <- tryCatch(
     validate_coef_vcov(coefficients, bread, arg = "orm model bread"),
@@ -262,8 +300,13 @@ orm_model_bread <- function(fit) {
       mostr_abort(error)
     }
   )
+  # Floating-point rounding error scales with entry magnitude; max(1, ...)
+  # avoids dividing by 0 if the matrix were all zeros.
   symmetry_error <- max(abs(bread - t(bread))) / max(1, max(abs(bread)))
-  if (!is.finite(symmetry_error) || symmetry_error > 1e-8) {
+  if (
+    !is.finite(symmetry_error) ||
+      symmetry_error > mostr_const("matrix_symmetry_tol")
+  ) {
     mostr_abort(
       if (sandwich_penalty) {
         "The penalized orm `var.from.info.matrix` is not numerically symmetric."
@@ -286,10 +329,22 @@ orm_model_bread <- function(fit) {
 }
 
 orm_robust_metadata <- function(model) {
+  if (inherits(model, "mostm_orm")) {
+    return(model$vcov$info)
+  }
   attr(model, "markov_robust_covariance", exact = TRUE)
 }
 
 orm_stored_covariance_valid <- function(model, cluster = NULL) {
+  if (inherits(model, "mostm_orm")) {
+    if (is.null(model$vcov$robust) || is.null(model$vcov$info)) {
+      return(FALSE)
+    }
+    if (!is.null(cluster) && !identical(cluster, model$vcov$info$cluster)) {
+      return(FALSE)
+    }
+    return(TRUE)
+  }
   metadata <- orm_robust_metadata(model)
   if (
     !inherits(model, "orm") ||
@@ -307,12 +362,15 @@ orm_stored_covariance_valid <- function(model, cluster = NULL) {
   TRUE
 }
 
-robcov_orm <- function(
+robcov_orm_components <- function(
   fit,
   cluster = NULL,
   type = c("HC0", "HC1"),
   cadjust = NULL
 ) {
+  if (inherits(fit, "mostm_orm")) {
+    fit <- fit$fit
+  }
   coefficients <- validate_robcov_orm_fit(fit)
   type <- match.arg(type)
   n <- nrow(fit$x)
@@ -332,7 +390,7 @@ robcov_orm <- function(
   ) {
     mostr_abort("Observation-level orm scores are incomplete or misaligned.")
   }
-  weights <- orm_case_weights(fit, n)
+  weights <- validate_orm_case_weights(fit, n)
   weighted <- any(weights != 1)
   represented <- weights > 0
   n_represented <- sum(represented)
@@ -370,10 +428,10 @@ robcov_orm <- function(
   # The scores are log-likelihood gradients. A penalized fit maximizes
   # loglik - 0.5 * beta' P beta, so at its estimate the scores sum to the
   # penalty gradient P beta rather than to zero, and leaving it in adds
-  # (P beta)(P beta)' / G to the meat. Each sandwich unit (patient, or row
+  # (P beta)(P beta)' / G to the meat. Each sandwich unit (participant, or row
   # without a cluster) therefore gives up an equal share P beta / G of it;
   # zero-weight rows have zero scores, so the represented units still sum to
-  # P beta. In simulated ACTT-2 fits with 250 patients, leaving the share in
+  # P beta. In simulated ACTT-2 fits with 250 participants, leaving the share in
   # inflated coefficient SEs by up to 1.6 times at penalty 10 and 2 times at
   # penalty 100; with it removed, the SEs were within 0.89 to 1.10 of the
   # Monte Carlo SD over 200 data sets (#49). The explicit gradient is
@@ -387,8 +445,8 @@ robcov_orm <- function(
       penalty_gradient / nrow(sandwich_scores)
     )
   }
-  # By default a patient-clustered variance is multiplied by G / (G - 1), with
-  # G the number of patients, as sandwich::vcovCL() does (`cadjust = TRUE`,
+  # By default a participant-clustered variance is multiplied by G / (G - 1), with
+  # G the number of participants, as sandwich::vcovCL() does (`cadjust = TRUE`,
   # HC0 for models other than lm); rms::robcov() applies no factor. With HC0
   # this also makes the variance equal cov(influence) / G, the convention of
   # the unconditional variance. Without a cluster no factor is applied.
@@ -400,6 +458,27 @@ robcov_orm <- function(
   }
 
   bread_result <- orm_model_bread(fit)
+  model_vcov <- if (identical(bread_result$source, "var.from.info.matrix")) {
+    raw_model_vcov <- tryCatch(
+      stats::vcov(fit, intercepts = "all"),
+      error = function(e) NULL
+    )
+    if (!is.null(raw_model_vcov)) {
+      delta_normalize_orm_backend_matrix(
+        raw_model_vcov,
+        fit,
+        names(coefficients)
+      )
+    } else {
+      bread_result$bread
+    }
+  } else {
+    bread_result$bread
+  }
+
+  influence_beta_obs <- scores %*% bread_result$bread
+  dimnames(influence_beta_obs) <- list(rownames(scores), names(coefficients))
+
   assembled <- markov_assemble_sandwich(
     sandwich_scores = sandwich_scores,
     bread = bread_result$bread,
@@ -415,33 +494,72 @@ robcov_orm <- function(
     names(coefficients)
   )
 
-  result <- fit
-  result$orig.var <- bread_result$bread
-  result$var <- assembled$covariance
-  result$clusterInfo <- list(
-    name = if (is.null(cluster)) NULL else "cluster",
-    n = n_clusters %||% n_represented
-  )
-  attr(result, "markov_robust_covariance") <- list(
-    implementation = "mostr::robcov_orm",
-    backend = "orm",
+  list(
+    fit = fit,
+    coefficients = coefficients,
+    covariance = assembled$covariance,
+    model_vcov = model_vcov,
+    bread = bread_result$bread,
+    bread_source = bread_result$source,
+    scores = scores,
+    influence_beta_obs = influence_beta_obs,
+    meat = assembled$meat,
     cluster = cluster,
     type = type,
     cadjust = cadjust,
     adjustment_factor = assembled$adjustment_factor,
     n_rows = n,
-    n_represented_rows = n_represented,
+    n_represented = n_represented,
     n_parameters = p,
     n_clusters = n_clusters,
-    bread_convention = bread_result$source,
     weighted = weighted,
-    penalty_gradient_removed = !is.null(penalty_gradient),
-    covariance_identity = assembled$covariance
+    penalty_gradient_removed = !is.null(penalty_gradient)
+  )
+}
+
+robcov_orm <- function(
+  fit,
+  cluster = NULL,
+  type = c("HC0", "HC1"),
+  cadjust = NULL
+) {
+  comp <- robcov_orm_components(
+    fit,
+    cluster = cluster,
+    type = type,
+    cadjust = cadjust
+  )
+
+  result <- comp$fit
+  result$orig.var <- comp$bread
+  result$var <- comp$covariance
+  result$clusterInfo <- list(
+    name = if (is.null(comp$cluster)) NULL else "cluster",
+    n = comp$n_clusters %||% comp$n_represented
+  )
+  attr(result, "markov_robust_covariance") <- list(
+    implementation = "mostr::robcov_orm",
+    backend = "orm",
+    cluster = comp$cluster,
+    type = comp$type,
+    cadjust = comp$cadjust,
+    adjustment_factor = comp$adjustment_factor,
+    n_rows = comp$n_rows,
+    n_represented_rows = comp$n_represented,
+    n_parameters = comp$n_parameters,
+    n_clusters = comp$n_clusters,
+    bread_convention = comp$bread_source,
+    weighted = comp$weighted,
+    penalty_gradient_removed = comp$penalty_gradient_removed,
+    covariance_identity = comp$covariance
   )
   result
 }
 
 compute_scores_orm <- function(model) {
+  if (inherits(model, "mostm_orm")) {
+    model <- model$fit
+  }
   if (!inherits(model, "orm")) {
     mostr_abort("'model' must be an orm object.")
   }
@@ -453,11 +571,11 @@ compute_scores_orm <- function(model) {
   }
 
   beta <- stats::coef(model)
-  Gamma <- get_effective_coefs(model, beta = beta)
+  Gamma <- model_gamma_matrix(model, beta = beta) # builds the linear predictors
   X <- cbind("(Intercept)" = 1, as.matrix(model$x))
   X <- X[, colnames(Gamma), drop = FALSE]
 
-  eta <- X %*% t(Gamma)
+  eta <- tcrossprod(X, Gamma)
 
   y_levels <- as_state_labels(model$yunique)
   y_idx <- match(as_state_labels(model$y), y_levels)
@@ -480,8 +598,14 @@ compute_scores_orm <- function(model) {
   # ratios of tail probabilities on the log scale so that they stay exact even
   # when both tails underflow.
   lowest <- y_idx == 1L
+  # Derivative of log P(Y = 1) = log(1 - F(eta_1)) with respect to eta_1 is
+  # -F'(eta_1) / (1 - F(eta_1)) = -F(eta_1)(1 - F(eta_1)) / (1 - F(eta_1)) =
+  # -F(eta_1).
   d_eta[lowest, 1L] <- -stats::plogis(eta[lowest, 1L])
   highest <- y_idx == M + 1L
+  # Derivative of log P(Y = M + 1) = log F(eta_M) with respect to eta_M is
+  # F'(eta_M) / F(eta_M) = F(eta_M)(1 - F(eta_M)) / F(eta_M) = 1 - F(eta_M) =
+  # F(-eta_M).
   d_eta[highest, M] <- stats::plogis(eta[highest, M], lower.tail = FALSE)
 
   middle <- which(y_idx > 1L & y_idx <= M)
@@ -489,12 +613,11 @@ compute_scores_orm <- function(model) {
     k <- y_idx[middle]
     upper <- cbind(middle, k - 1L)
     lower <- cbind(middle, k)
+    # Linear predictors at the upper and lower cut-points for each middle row.
     a <- eta[upper]
     b <- eta[lower]
     # eta_{k-1} - eta_k from the coefficient differences rather than a - b,
-    # which would lose precision when |eta| is large. With
-    # P(Y = k) = F(a) F(-b) (1 - exp(b - a)), the scores are
-    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
+    # which would lose precision when |eta| is large.
     gap <- rowSums(
       X[middle, , drop = FALSE] *
         (Gamma[k - 1L, , drop = FALSE] - Gamma[k, , drop = FALSE])
@@ -510,7 +633,10 @@ compute_scores_orm <- function(model) {
         "zero or less."
       )
     }
+    # 1 - exp(b - a) = 1 - exp(-gap)
     one_minus_ratio <- -expm1(-gap)
+    # With P(Y = k) = F(a) - F(b) = F(a) F(-b) (1 - exp(b - a)), the scores are
+    # F(-a) / (F(-b) (1 - exp(b - a))) and -F(b) / (F(a) (1 - exp(b - a))).
     d_eta[upper] <- exp(
       stats::plogis(a, lower.tail = FALSE, log.p = TRUE) -
         stats::plogis(b, lower.tail = FALSE, log.p = TRUE)
@@ -525,7 +651,7 @@ compute_scores_orm <- function(model) {
   intercept_scores <- d_eta
   slope_scores <- as.matrix(model$x) * rowSums(d_eta)
   scores <- cbind(intercept_scores, slope_scores)
-  weights <- orm_case_weights(model, n)
+  weights <- validate_orm_case_weights(model, n)
   scores <- scores * weights
   colnames(scores) <- names(beta)
   scores
@@ -557,6 +683,6 @@ align_cluster_orm <- function(model, cluster, n_scores) {
     length(cluster),
     ") does not match the number of orm score rows (",
     n_scores,
-    "). Supply the row-level patient ID vector used to fit the model."
+    "). Supply the row-level participant ID vector used to fit the model."
   )
 }

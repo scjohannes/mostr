@@ -3,24 +3,22 @@ add_test_age <- function(data) {
   data
 }
 
-# SOPs from markov_msm_build() followed by markov_msm_run(), with each visit's
-# design built one previous state at a time, as for large designs (option
-# `mostr.max_batched_design_rows`). `args` are the arguments of sops(); the
-# settings, absorbing states included, come from the fit as in sops().
+# SOPs from build_sop_plan() followed by run_sop_plan_order1(), with each
+# visit's design built one previous state at a time, as for large designs
+# (option `mostr.max_batched_design_rows`). `args` are the arguments of sops();
+# the settings, absorbing states included, come from the fit as in sops().
 streamed_builder_sops <- function(fit, profiles, args) {
   withr::local_options(mostr.max_batched_design_rows = 0)
   settings <- mostr:::resolve_markov_settings(fit)
-  components <- mostr:::markov_msm_build(
+  plan <- mostr:::build_sop_plan(
     model = fit,
     newdata = profiles,
     times = args$times,
     settings = settings
   )
-  mostr:::markov_msm_run(
-    components,
-    mostr::get_effective_coefs(fit),
-    times = args$times,
-    absorb = settings$absorb
+  mostr:::run_sop_plan_order1(
+    plan,
+    mostr:::model_gamma_matrix(fit)
   )
 }
 
@@ -32,9 +30,9 @@ test_that("designs built one previous state at a time match sops() on every mode
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
 
-  # markov_msm_run() handles first-order recursion only, so the second-order
-  # cells (orm and vglm with linear, rcs and factor time, and vglm with partial
-  # odds) are left out.
+  # run_sop_plan_order1() handles first-order recursion only, so the
+  # second-order cells (orm and vglm with linear, rcs and factor time, and vglm
+  # with partial odds) are left out.
   grid_cells <- Filter(
     function(cell) cell$order == 1L,
     grid_consistency_cells()
@@ -244,7 +242,7 @@ test_that("orm SOPs report a state count that differs from the fit and a missing
   # from the fit can reach the recursion only through internal settings.
   fewer_states <- mostr:::markov_settings_update(
     mostr:::resolve_markov_settings(fit),
-    y_levels = fit$yunique[-length(fit$yunique)]
+    y_levels = fit$fit$yunique[-length(fit$fit$yunique)]
   )
   expect_snapshot(
     mostr:::predict_markov_sops(
@@ -266,7 +264,7 @@ test_that("orm SOPs report a state count that differs from the fit and a missing
   )
 })
 
-test_that("execution-plan budgets bound all retained first-order designs", {
+test_that("execution-plan budgets bound prebuilt plans while Track 1 streams in C++", {
   skip_if_not_installed("rms")
 
   data <- make_test_data(n_patients = 40, times = 1:6, seed = 6112)
@@ -283,42 +281,31 @@ test_that("execution-plan budgets bound all retained first-order designs", {
     newdata = baseline,
     times = 1:5
   )
-  # The compiled result, before the budget forces the R fallback.
+  # The full compiled plan result before shrinking the budget.
   expect_no_message(expected <- do.call(mostr::soprob_markov, args))
 
   withr::local_options(mostr.execution_plan_max_bytes = 1)
   for (max_rows in c(5e4, 0)) {
     withr::local_options(mostr.max_batched_design_rows = max_rows)
     condition <- tryCatch(
-      mostr:::compile_sop_execution_plan(
+      mostr:::build_sop_plan(
         fit,
         baseline,
         times = 1:5,
-        settings = mostr:::resolve_markov_settings(fit)
+        settings = mostr:::resolve_markov_settings(fit),
+        require_budget = TRUE
       ),
       error = function(e) e
     )
     expect_s3_class(condition, "mostr_execution_plan_too_large")
     expect_gt(condition$required_bytes, condition$max_bytes)
   }
-  expect_message(
-    actual <- do.call(mostr::soprob_markov, args),
-    "Compiled C\\+\\+ SOP calculations were not used"
+  # Above the plan budget, soprob_markov() stays on chunked C++ Track 1 with no
+  # R-engine fallback message.
+  expect_no_message(
+    actual <- do.call(mostr::soprob_markov, args)
   )
   expect_equal(actual, expected, tolerance = 1e-12)
-})
-
-test_that("fallback notifications are emitted once per inference call", {
-  messages <- testthat::capture_messages({
-    mostr:::with_sop_fallback_notification_scope({
-      mostr:::notify_sop_r_engine_fallback("first draw failed.")
-      mostr:::with_sop_fallback_notification_scope({
-        mostr:::notify_sop_r_engine_fallback("second draw failed.")
-      })
-    })
-  })
-  expect_length(messages, 1L)
-  expect_match(messages, "Compiled C\\+\\+ SOP calculations were not used")
 })
 
 test_that("orm fast path agrees with predict.orm for numeric previous state", {
@@ -375,7 +362,7 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
   baseline <- data[!duplicated(data$id), ]
 
   predict_scaled <- stats::predict(
-    fit_scaled,
+    fit_scaled$fit,
     newdata = baseline,
     type = "fitted.ind"
   )
@@ -477,7 +464,7 @@ test_that("orm checks the size of an MVN covariance matrix", {
     mostr::inferences(
       avg,
       method = "mvn",
-      vcov = stats::vcov(fit),
+      vcov = stats::vcov(fit$fit),
       n_draws = 2
     ),
     "Dimension mismatch"
@@ -489,7 +476,7 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
   skip_on_cran()
   skip_if_not_installed("rms")
 
-  data <- sim_markov("actt2", n_patients = 200, seed = 1)
+  data <- sim_markov("actt2", n = 200, seed = 1)
   first_data <- prepare_markov_data(
     data,
     absorb = 8,
@@ -523,13 +510,13 @@ test_that("orm SOPs and design matrices do not require the outcome column in new
 
   run_plan <- function(newdata, max_rows) {
     withr::local_options(mostr.max_batched_design_rows = max_rows)
-    plan <- mostr:::compile_sop_execution_plan(
+    plan <- mostr:::build_sop_plan(
       first_fit,
       newdata,
       times = 1:3,
       settings = mostr:::markov_settings(y_levels = 1:8, absorb = 8)
     )
-    mostr:::run_sop_execution_plan(plan, mostr::get_effective_coefs(first_fit))
+    mostr:::run_sop_plan(plan, mostr:::model_gamma_matrix(first_fit))
   }
 
   cases <- list(

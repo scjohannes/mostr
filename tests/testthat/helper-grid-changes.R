@@ -242,7 +242,7 @@ check_unused_column <- function(cell) {
     same_rows_tolerance,
     label = paste(label, "mean of state_time()")
   )
-  totals <- time_in_state(
+  totals <- mostr:::time_in_state(
     do.call(sops, c(list(fit), args)),
     state_sets = "1",
     time_map = time_map

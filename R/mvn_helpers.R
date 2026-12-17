@@ -28,7 +28,7 @@
 #' to replace the coefficients - not any stored linear predictors.
 #'
 #' @examplesIf rlang::is_installed("rms")
-#' trial <- sim_markov("actt2", n_patients = 40, times = 1:6, seed = 1)
+#' trial <- sim_markov("actt2", n = 40, times = 1:6, seed = 1)
 #' markov_data <- prepare_markov_data(trial, absorb = 8)
 #' fit <- rms::orm(y ~ time + tx + yprev, data = markov_data, x = TRUE, y = TRUE)
 #'
@@ -37,16 +37,30 @@
 #' fit_shifted <- set_coef(fit, new_coefs)
 #' coef(fit_shifted)["tx"]
 #'
-#' @seealso [get_vcov_robust()] for obtaining robust covariance matrices
+#' @seealso `get_vcov_robust()` for obtaining robust covariance matrices
 #'
-#' @export
+#' @noRd
 set_coef <- function(model, new_coefs) {
+  set_coef_dispatch(model, new_coefs)
+}
+
+# Dispatches through a package-scoped helper so `UseMethod()` finds unexported
+# `set_coef.*` methods in the `mostr` namespace even when called from outside
+# the package (for example `mostr:::set_coef()` in tests against an installed
+# build) without registering internal S3 methods in `NAMESPACE`.
+set_coef_dispatch <- function(model, new_coefs) {
   UseMethod("set_coef")
 }
 
 
-#' @rdname set_coef
-#' @export
+#' @noRd
+set_coef.mostm <- function(model, new_coefs) {
+  model$fit <- set_coef(model$fit, new_coefs)
+  model
+}
+
+
+#' @noRd
 set_coef.default <- function(model, new_coefs) {
   # Default method for S3 objects with $coefficients
   if (is.null(model$coefficients)) {
@@ -78,29 +92,25 @@ set_coef.default <- function(model, new_coefs) {
 }
 
 
-#' @rdname set_coef
-#' @export
+#' @noRd
 set_coef.orm <- function(model, new_coefs) {
   set_coef.default(model, new_coefs)
 }
 
 
-#' @rdname set_coef
-#' @export
+#' @noRd
 set_coef.lrm <- function(model, new_coefs) {
   set_coef.default(model, new_coefs)
 }
 
 
-#' @rdname set_coef
-#' @export
+#' @noRd
 set_coef.rms <- function(model, new_coefs) {
   set_coef.default(model, new_coefs)
 }
 
 
-#' @rdname set_coef
-#' @export
+#' @noRd
 set_coef.robcov_vglm <- function(model, new_coefs) {
   # 1. Update the top-level coefficients (robcov structure)
   model <- set_coef.default(model, new_coefs)
@@ -115,8 +125,7 @@ set_coef.robcov_vglm <- function(model, new_coefs) {
 }
 
 
-#' @rdname set_coef
-#' @export
+#' @noRd
 set_coef.vglm <- function(model, new_coefs) {
   # S4 object - use @ for slot access
   if (length(new_coefs) != length(model@coefficients)) {
@@ -177,22 +186,22 @@ set_coef.vglm <- function(model, new_coefs) {
 #' This function handles several cases:
 #'
 #' **1. Pre-computed robust vcov (`robcov_vglm` object):**
-#' If the model is already a `robcov_vglm` object (from [robcov_vglm()] or
+#' If the model is already a `robcov_vglm` object (from `robcov_vglm()` or
 #' `mostm(engine = "vglm")`) and none of `cluster`, `type`, `cadjust` and
 #' `bread` is supplied, its stored robust vcov is returned unchanged. If any of
-#' them is supplied, the covariance is recomputed with [robcov_vglm()] from
+#' them is supplied, the covariance is recomputed with `robcov_vglm()` from
 #' the underlying `vglm` fit, as described in the cases below.
 #'
 #' Without `cluster`, a `type` or `cadjust` override (or a `bread` override
 #' for VGLM) treats every fitting row as independent, for ORM and VGLM models
 #' alike: the stored
-#' covariance from [mostm()] is clustered by patient, but the recomputed one
-#' is not. To keep the patient clusters, also pass `cluster = ~id` (with your
-#' patient-ID column).
+#' covariance from [mostm()] is clustered by participant, but the recomputed one
+#' is not. To keep the participant clusters, also pass `cluster = ~id` (with your
+#' participant-ID column).
 #'
 #' **2. No clustering requested:**
 #' If `cluster = NULL`, returns the robust sandwich covariance. VGLM models use
-#' [robcov_vglm()], while ORM models use the package-internal analytic-score
+#' `robcov_vglm()`, while ORM models use the package-internal analytic-score
 #' sandwich. A stored package-owned ORM covariance is reused only when its
 #' provenance and covariance identity remain valid and no correction override
 #' is requested.
@@ -218,9 +227,9 @@ set_coef.vglm <- function(model, new_coefs) {
 #' [mostm()] is returned unchanged.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days; state 8, death, is
+#' # 200 simulated participants followed for 14 days; state 8, death, is
 #' # absorbing
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -229,7 +238,7 @@ set_coef.vglm <- function(model, new_coefs) {
 #'   absorb = "8"
 #' )
 #'
-#' # The robust covariance stored by mostm(), clustered by patient. The
+#' # The robust covariance stored by mostm(), clustered by participant. The
 #' # square roots of its diagonal entries are the robust standard errors.
 #' robust <- get_vcov_robust(fit)
 #' sqrt(diag(robust))[c("time", "tx")]
@@ -238,10 +247,9 @@ set_coef.vglm <- function(model, new_coefs) {
 #' robust_hc1 <- get_vcov_robust(fit, cluster = ~id, type = "HC1")
 #' sqrt(diag(robust_hc1))[c("time", "tx")]
 #'
-#' @seealso [mostm()], [robcov_vglm()], [set_coef()]
+#' @seealso [mostm()], `robcov_vglm()`, `set_coef()`
 #'
-#' @importFrom stats vcov
-#' @export
+#' @noRd
 get_vcov_robust <- function(
   model,
   cluster = NULL,
@@ -255,8 +263,31 @@ get_vcov_robust <- function(
   bread_missing <- missing(bread)
   type <- match.arg(type)
   # A `cluster` formula is read from the data `mostm()` stored on the model as
-  # given, before a `robcov_vglm` is replaced by its vglm fit below.
+  # given, before a `mostm` or `robcov_vglm` is unwrapped to its engine fit.
   stored_data_model <- model
+  stored_info <- NULL
+
+  # --- Case 0: Option A1 `mostm` object ---
+  if (inherits(model, "mostm")) {
+    if (identical(model$engine, "blrm")) {
+      mostr_abort(
+        "`vcov()` is not available for `engine = \"blrm\"` fits: Bayesian ",
+        "models represent uncertainty with posterior draws rather than a ",
+        "frequentist covariance matrix."
+      )
+    }
+    if (
+      is.null(cluster) &&
+        type_missing &&
+        cadjust_missing &&
+        bread_missing &&
+        !is.null(model$vcov$robust)
+    ) {
+      return(model$vcov$robust)
+    }
+    stored_info <- model$vcov$info
+    model <- model$fit
+  }
 
   # --- Case 1: Already a robcov_vglm object ---
   if (inherits(model, "robcov_vglm")) {
@@ -305,7 +336,7 @@ get_vcov_robust <- function(
       return(rms::robcov(model)$var)
     }
     # Fallback for other models
-    return(vcov(model))
+    return(stats::vcov(model))
   }
 
   # --- Case 4: Extract cluster variable from formula ---
@@ -403,7 +434,7 @@ get_vcov_robust <- function(
     )
     return(robcov_result$var)
   } else if (inherits(model, "orm")) {
-    stored_metadata <- orm_robust_metadata(model)
+    stored_metadata <- stored_info %||% orm_robust_metadata(model)
     orm_type <- if (type_missing) stored_metadata$type %||% type else type
     orm_cadjust <- if (cadjust_missing) {
       stored_metadata$cadjust %||% cadjust

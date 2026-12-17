@@ -15,7 +15,7 @@ profile_result_source <- function(object) {
   }
 }
 
-# The profile (patient) of each row: `rowidcf` when scenarios repeat the
+# The profile (participant) of each row: `rowidcf` when scenarios repeat the
 # profiles, otherwise `rowid`.
 profile_index <- function(data) {
   if ("rowidcf" %in% names(data)) data$rowidcf else data$rowid
@@ -96,7 +96,7 @@ inferences_profile_results <- function(
       keys,
       draws$draw_ids
     )
-    # Each row gets its patient's weight in that draw, in the same
+    # Each row gets its participant's weight in that draw, in the same
     # draw-by-row order as the estimates.
     if (isTRUE(draws$metadata$draw_weights_attached)) {
       draws_df[[draws$metadata$draw_weight_col]] <- as.vector(t(
@@ -111,7 +111,7 @@ inferences_profile_results <- function(
 # The draw values are held as a draws x result-rows matrix, and returned
 # draws expand it further, so the size is checked before any draw is run.
 validate_comparison_draw_cells <- function(n_draws, n_rows) {
-  max_cells <- getOption("mostr.max_sops_draw_cells", 5e7)
+  max_cells <- mostr_option("max_sops_draw_cells")
   n_cells <- as.double(n_draws) * n_rows
   if (n_cells > max_cells) {
     mostr_abort(
@@ -259,41 +259,6 @@ check_comparison_replay <- function(object, setup, reduce_draw, model) {
   invisible(NULL)
 }
 
-# Returns a function from a coefficient vector to the stacked SOP array.
-comparison_coefficient_predictor <- function(model, setup) {
-  model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (inherits(model_plan, c("vglm", "orm")) && !inherits(model_plan, "blrm")) {
-    plan <- tryCatch(
-      compile_sop_execution_plan(
-        model = model_plan,
-        newdata = setup$newdata_pred,
-        times = setup$times,
-        settings = setup$settings
-      ),
-      error = function(e) {
-        notify_sop_r_engine_fallback(conditionMessage(e))
-        NULL
-      }
-    )
-    if (!is.null(plan)) {
-      return(function(beta) {
-        run_sop_execution_plan(
-          plan,
-          get_effective_coefs(model_plan, beta = beta)
-        )
-      })
-    }
-  }
-  function(beta) {
-    predict_markov_sops(
-      model = set_coef(model, beta),
-      newdata = setup$newdata_pred,
-      times = setup$times,
-      settings = setup$settings
-    )
-  }
-}
-
 comparison_simulation_draws <- function(
   model,
   setup,
@@ -307,39 +272,31 @@ comparison_simulation_draws <- function(
     n_draws = n_draws,
     vcov = vcov
   )
-  predict_array <- comparison_coefficient_predictor(model, setup)
 
-  analysis_fn <- function(i) {
-    sops_array <- tryCatch(
-      predict_array(beta_draws[i, ]),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning(
-          "SOP prediction failed in draw ",
-          i,
-          ": ",
-          conditionMessage(e),
-          call. = FALSE
-        )
-        NULL
-      }
-    )
-    if (is.null(sops_array)) {
-      return(NULL)
+  chunk_reducer <- function(arr, ids, pos) {
+    n_c <- dim(arr)[1L]
+    rows <- vector("list", n_c)
+    for (b in seq_len(n_c)) {
+      rows[[b]] <- reduce_draw(slice_draw_3d(arr, b))
     }
-    reduce_draw(sops_array)
+    do.call(rbind, rows)
   }
-  results <- apply_sop_simulation_draws(
-    n_draws = nrow(beta_draws),
-    analysis_fn = analysis_fn,
-    workers = workers
+
+  draw_res <- predict_markov_sops_draws(
+    model = model,
+    newdata = setup$newdata_pred,
+    times = setup$times,
+    settings = setup$settings,
+    beta_draws = beta_draws,
+    workers = workers,
+    chunk_reducer = chunk_reducer
   )
-  successful <- which(!vapply(results, is.null, logical(1)))
+  successful <- draw_res$draw_ids
   if (length(successful) == 0L) {
     mostr_abort("All simulation draws failed.")
   }
   list(
-    values = do.call(rbind, results[successful]),
+    values = do.call(rbind, draw_res$chunks),
     draw_ids = successful,
     metadata = list(n_successful = length(successful))
   )
@@ -368,10 +325,10 @@ comparison_fwb_draws <- function(
     setup$settings$p2_var
   )
 
-  # The patient weights enter the comparisons only through the refits, but,
-  # as for `sops()`, the stored patients' weights are returned with the draws
+  # The participant weights enter the comparisons only through the refits, but,
+  # as for `sops()`, the stored participants' weights are returned with the draws
   # as `fwb_weight` so the comparisons can be averaged afterwards. Supplied
-  # profiles cannot be matched to the bootstrap patients.
+  # profiles cannot be matched to the bootstrap participants.
   weight_col <- if (setup$newdata_supplied) NULL else "fwb_weight"
   if (is.null(weight_col)) {
     if (isTRUE(return_draws)) {

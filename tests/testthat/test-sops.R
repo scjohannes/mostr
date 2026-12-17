@@ -18,10 +18,10 @@ test_that("soprob_markov matches Hmisc::soprobMarkovOrdm for a proportional-odds
       absorb = "6",
       engine = "vglm"
     )
-  )$vglm_fit
+  )
 
   expected <- Hmisc::soprobMarkovOrdm(
-    model,
+    model$fit,
     data = data[1, ],
     time = seq_len(follow_up),
     ylevels = factor(1:6),
@@ -34,7 +34,8 @@ test_that("soprob_markov matches Hmisc::soprobMarkovOrdm for a proportional-odds
   )
 
   expect_probability_array(actual, expected_dim = c(1L, follow_up, 6L))
-  expect_equal(actual[1, , ], expected, tolerance = 1e-10)
+  # Identical Markov recursion on the same fitted model (~1.1e-16 max abs diff).
+  expect_equal(actual[1, , ], expected, tolerance = MOSTR_TOL_EXACT)
 })
 
 test_that("soprob_markov follows custom partial proportional-odds constraints and treatment interactions", {
@@ -99,8 +100,8 @@ test_that("soprob_markov follows custom partial proportional-odds constraints an
         constraints = case$constraints,
         engine = "vglm"
       )
-    )$vglm_fit
-    model@call$constraints <- case$constraints
+    )
+    model$fit@call$constraints <- case$constraints
 
     # Treated and control SOPs both follow the model, so the treatment and
     # interaction coefficients enter every transition.

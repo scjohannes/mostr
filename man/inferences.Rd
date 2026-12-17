@@ -2,7 +2,7 @@
 % Please edit documentation in R/sops-inference.R
 \name{inferences}
 \alias{inferences}
-\title{Inference for State Occupation Probabilities and Time Summaries}
+\title{Inference for State Occupancy Probabilities and Time Summaries}
 \usage{
 inferences(
   x,
@@ -31,16 +31,17 @@ visits: run \code{inferences()} first and interpolate its result, as in
 
 \item{method}{Character. Inference method:
 \itemize{
-\item \code{"mvn"}: Multivariate-normal coefficient draws.
+\item \code{"mvn"}: Multivariate-normal coefficient draws (the default).
 \item \code{"delta"}: Deterministic analytical delta-method inference.
-\item \code{"bootstrap"}: Ordinary patient-level refit bootstrap.
+\item \code{"bootstrap"}: Ordinary participant-level refit bootstrap.
 \item \code{"fwb"}: Fractional weighted refits using fixed exponential
-patient weights.
+participant weights.
 }}
 
-\item{n_draws}{Number of simulation draws (for simulation) or bootstrap
-iterations (for bootstrap). Default is 1000. Must be a single whole number
-of at least 2; \code{method = "delta"} does not use it. For \code{blrm} SOP objects this
+\item{n_draws}{Number of simulation draws (for \code{method = "mvn"}) or
+bootstrap iterations (for \code{"bootstrap"} and \code{"fwb"}). Default is 1000.
+Must be a single whole number of at least 2; \code{method = "delta"} does not
+use it. For \code{blrm} SOP objects this
 argument is ignored; rerun \code{sops()}/\code{avg_sops()} with \code{n_draws} and \code{seed}
 to change posterior draws.}
 
@@ -51,24 +52,25 @@ sampling variability and its cross-term with coefficient estimation.
 conditional inference for results with one row per profile. Results for
 each profile, from \code{sops()}, \code{\link[=state_time]{state_time()}}, or \code{\link[=comparisons]{comparisons()}}, support
 only conditional inference, because they do not average over sampled
-patients. A complete, named
+participants. A complete, named
 coefficient covariance matrix selects conditional inference and overrides
 the model covariance. Character choices are available only for delta
-inference; other methods retain their existing matrix/\code{NULL} behavior.
-Averages whose \code{variables} set the starting state (the previous-state
-variable, usually \code{yprev}) support only conditional variance; see Details.}
+inference; for \code{method = "mvn"}, supply \code{NULL} (uses the model's stored
+participant-cluster robust covariance) or a named coefficient covariance
+matrix. Averages whose \code{variables} set the starting state (the
+previous-state variable, usually \code{yprev}) support only conditional
+variance; see Details.}
 
-\item{cluster}{Optional patient-cluster specification. For analytical
-conditional and unconditional variance estimates, supply a
-vector aligned with the fitting rows or a one-sided formula selecting a
-stored fitting-data column. Otherwise the model's stored \code{id_var} is used;
-fitting rows are never treated as implicit clusters. The clusters must be
-the patients: each fitting row gets its patient, in the order the rows
-were fitted. When the fit stores its patient-ID column, a \code{cluster} that
-groups the rows differently, such as sites or one cluster per row, is an
-error. For unconditional
-inference, the cluster labels must match the stored starting-profile patient
-IDs exactly.}
+\item{cluster}{Optional participant-cluster specification. For analytical
+conditional and unconditional variance estimates (\code{method = "delta"}),
+supply a vector aligned with the fitting rows or a one-sided formula
+selecting a stored fitting-data column. Otherwise the model's stored
+\code{id_var} is used; fitting rows are never treated as implicit clusters. The
+clusters must be the participants: each fitting row gets its participant,
+in the order the rows were fitted. When the fit stores its participant-ID
+column, a \code{cluster} that groups the rows differently, such as sites or one
+cluster per row, is an error. For unconditional inference, the cluster
+labels must match the stored starting-profile participant IDs exactly.}
 
 \item{workers}{Number of parallel workers. If NULL (default) or 1, uses
 sequential processing. If > 1, uses parallel processing with that many
@@ -87,9 +89,10 @@ intervals for SOP probabilities, and identity-scale Wald intervals for
 analytical comparisons and average times:
 \itemize{
 \item \code{"auto"}: Method-appropriate default.
-\item \code{"perc"}: Percentile-based intervals from the simulation
-distribution.
-\item \code{"wald"}: Uses simulation standard errors with normal quantiles.
+\item \code{"perc"}: Percentile-based intervals from the simulation or
+bootstrap distribution.
+\item \code{"wald"}: Uses analytical, simulation, or bootstrap standard errors
+with normal quantiles.
 \item \code{"logit"}: Componentwise logit-delta limits for probabilities;
 available only with \code{method = "delta"} on SOP objects.
 }}
@@ -161,7 +164,7 @@ the compared value is 0 too. Infinite draws count in a percentile
 interval, so \code{conf.high} can be \code{Inf}, and the standard error of such an
 estimate is \code{NA}. Undefined draws are left out of the interval, with a
 warning that gives their number. They occur in the ordinary bootstrap
-when a resample has no patient in a rare state, such as death in a small
+when a resample has no participant in a rare state, such as death in a small
 trial.
 
 A comparison of a variable that the model doesn't use (see \code{variables}
@@ -174,18 +177,18 @@ ordinary predictions and keep their standard errors.
 
 For simulation and bootstrap methods, \code{return_draws = TRUE} also stores a
 \code{"draws"} attribute containing all individual draws. Delta results instead
-store a low-rank \code{"analytical"} attribute and never store draws. For
+store internal analytical metadata and never store draws. For
 per-profile results from \code{sops()}, \code{\link[=state_time]{state_time()}}, and \code{\link[=comparisons]{comparisons()}}
 evaluated on the stored prediction cohort, FWB draws include the
 draw-specific \code{fwb_weight} column.
 }
 \description{
 Adds confidence intervals to SOP, average-time, and comparison objects using
-analytical delta, simulation-based, or bootstrap methods. The default is
-multivariate-normal coefficient simulation. Objects produced from
-\code{rmsb::blrm()} models already contain posterior uncertainty, so non-delta
-calls return them unchanged. \code{method = "delta"} is frequentist-only and
-errors for \code{blrm} objects.
+simulation-based, analytical delta, or bootstrap methods. The default is
+multivariate-normal coefficient simulation (\code{method = "mvn"}). Objects
+produced from \code{rmsb::blrm()} models already contain posterior uncertainty, so
+non-delta calls return them unchanged. \code{method = "delta"} is frequentist-only
+and errors for \code{blrm} objects.
 }
 \details{
 \subsection{Analytical Delta Method}{
@@ -197,30 +200,30 @@ scale. With \code{vcov = "conditional"}, covariance is propagated as
 \eqn{G} contains derivatives of the reported estimates with respect to
 \eqn{\beta^\top}, evaluated at the fitted coefficients \eqn{\hat\beta},
 and \eqn{V_\beta} is their estimated covariance matrix. Rows of \eqn{G}
-correspond to estimates and columns to coefficients. For a simple patient
-average, \eqn{G = \bar G = n^{-1}\sum_{i=1}^n G_i}, where \eqn{G_i}
-contains patient \eqn{i}'s prediction derivatives and \eqn{n} is the number
-of patients. An explicit covariance matrix passed
+correspond to estimates and columns to coefficients. For a simple
+participant average, \eqn{G = \bar G = n^{-1}\sum_{i=1}^n G_i}, where
+\eqn{G_i} contains participant \eqn{i}'s prediction derivatives and \eqn{n}
+is the number of participants. An explicit covariance matrix passed
 as \code{vcov} overrides the model covariance for conditional inference.
 
 \code{vcov = "conditional"} accounts for uncertainty in the estimated model
-coefficients while treating the patients' starting states and covariates
+coefficients while treating the participants' starting states and covariates
 used for prediction or averaging as given.
 \code{vcov = "unconditional"} is the default for averaged results and is available
-only for the patients stored with the fitted model. It also accounts for
-variation in which patients are sampled from the population, including its
-association with coefficient estimation from those same patients. Thus it
-estimates uncertainty in the population average. The calculation combines
-each patient's deviation from the average prediction with their contribution
-to coefficient estimation, then divides the sample covariance of these
-combined contributions by the number of patients. The sample covariance
-uses the usual divisor of one less than the number of patients; the model's
-\code{type} and \code{cadjust} corrections are not applied again.
-User-supplied prediction cohorts require \code{vcov = "conditional"};
+only for the participants stored with the fitted model. It also accounts for
+variation in which participants are sampled from the population, including
+its association with coefficient estimation from those same participants.
+Thus it estimates uncertainty in the population average. The calculation
+combines each participant's deviation from the average prediction with their
+contribution to coefficient estimation, then divides the sample covariance
+of these combined contributions by the number of participants. The sample
+covariance uses the usual divisor of one less than the number of
+participants; the model's \code{type} and \code{cadjust} corrections are not applied
+again. User-supplied prediction cohorts require \code{vcov = "conditional"};
 unavailable unconditional inference errors rather than silently falling back.
 A custom covariance matrix always selects conditional inference because
 unconditional inference requires fitted-model scores and sensitivity.
-Every included patient must contribute at least one usable likelihood
+Every included participant must contribute at least one usable likelihood
 transition and have exactly one complete model-stored starting profile. The
 starting profile may have a missing first transition response; its ID,
 predictors, scheduled starting time, and previous state must be observed.
@@ -228,18 +231,18 @@ Unconditional variance is not available for models fitted with case weights
 (\code{weights} in \code{\link[=mostm]{mostm()}}) with any engine, because its calculation has not
 been checked with weights; this includes the default \code{vcov = NULL} for
 averages. Nor is it available for penalized \code{orm} fits, because their
-patients' contributions to coefficient estimation have not been shown to
+participants' contributions to coefficient estimation have not been shown to
 account for the penalty. Both kinds of fit still give conditional variance
 with \code{vcov = "conditional"}.
 
-Analytical covariance is patient-cluster robust: it groups the fitting rows
-by the \code{id_var} column named in \code{\link[=mostm]{mostm()}}, or by the patient IDs given in
-\code{cluster}. Multiway or otherwise non-patient cluster structures are not
-currently supported.
-Patient-cluster robustness protects variance estimation against
-within-patient score correlation; it does not remove bias from a misspecified
-transition model, informative observation process, or Markov assumption.
-\code{blrm} models are not supported by the analytical method.
+Analytical covariance is participant-cluster robust: it groups the fitting
+rows by the \code{id_var} column named in \code{\link[=mostm]{mostm()}}, or by the participant IDs
+given in \code{cluster}. Multiway or otherwise non-participant cluster structures
+are not currently supported. Participant-cluster robustness protects
+variance estimation against within-participant score correlation; it does
+not remove bias from a misspecified transition model, informative
+observation process, or Markov assumption. \code{blrm} models are not supported
+by the analytical method.
 }
 
 \subsection{Simulation Method}{
@@ -262,10 +265,10 @@ SOPs.
 
 The bootstrap method refits the model on bootstrap-weighted data:
 \enumerate{
-\item Sample patient IDs with replacement (\code{method = "bootstrap"}) or draw
-exponential patient weights normalized to mean 1 (\code{method = "fwb"})
+\item Sample participant IDs with replacement (\code{method = "bootstrap"}) or draw
+exponential participant weights normalized to mean 1 (\code{method = "fwb"})
 \item Refit the model on the bootstrap sample by calling \code{\link[=mostm]{mostm()}} again with
-the original engine and arguments. A state that no sampled patient was
+the original engine and arguments. A state that no sampled participant was
 ever in is left out of that refit, and the other states keep their
 labels (see below)
 \item Compute SOPs using G-computation
@@ -276,21 +279,21 @@ These are the rows used for fitting, after any \code{subset}, together with thei
 fitting weights, so every refit uses the same data rules as the original
 fit. Models not fitted with \code{\link[=mostm]{mostm()}} cannot be
 used for refit bootstraps. The prediction rows are separate: supplying
-\code{newdata} to \code{sops()} or \code{avg_sops()} changes which patient profiles are
+\code{newdata} to \code{sops()} or \code{avg_sops()} changes which participant profiles are
 predicted, not which data are refitted.
 Standard bootstrap is intentionally limited to marginal \code{avg_sops()} objects
 because ordinary resampling can drop outcome-state support needed by fixed
 individual prediction rows. For averages within \code{by} groups, a resample can
-also leave out every patient of a small group, and that resample would then
+also leave out every participant of a small group, and that resample would then
 have no estimate for the group. \code{inferences()} checks the resamples before
 refitting and stops if any resample lacks a group; the fractional weighted
-bootstrap keeps every patient in every refit and has no such gaps.
+bootstrap keeps every participant in every refit and has no such gaps.
 }
 
-In the same way, an ordinary resample can leave out every patient who was
+In the same way, an ordinary resample can leave out every participant who was
 ever in a rare state. The refit of that resample doesn't know the state, so
 in that draw the state's occupancy probability is 0, as it is in a resample
-where no patient visits it. The refit also has no estimate for moving out
+where no participant visits it. The refit also has no estimate for moving out
 of the state, so it cannot predict for a profile that starts there. With
 \code{newdata}, each draw predicts the same supplied profiles, so
 before refitting \code{inferences()} checks that every resample holds every
@@ -298,14 +301,14 @@ state that a profile starts in as a previous state (\code{yprev}, and for
 second-order models also the state two visits back). If one does not, it
 stops, naming the state and the number of resamples that lack it. Use
 \code{method = "fwb"} then, or remove those profiles from \code{newdata}. Without
-\code{newdata}, each draw predicts its own resampled patients, so their starting
-states are always present. Each of these patients starts from their row at
+\code{newdata}, each draw predicts its own resampled participants, so their starting
+states are always present. Each of these participants starts from their row at
 the \code{first_followup_time} of \code{\link[=mostm]{mostm()}}, as in the point estimate, whether
 time is numeric, a factor or character.
 
-A resample can also hold patients who start in a state while nobody in it
+A resample can also hold participants who start in a state while nobody in it
 moves into that state. The refit's outcome states are those that occur as
-outcomes in the resample, so the refit still predicts the patients who
+outcomes in the resample, so the refit still predicts the participants who
 start in the state, and the state's occupancy probability is 0 in that
 draw. This is the estimate from that resample, and keeping such draws
 matters: leaving them out would remove exactly the draws in which the
@@ -324,12 +327,12 @@ why. A final warning then says how many of the draws failed, because the
 confidence intervals rest on the remaining draws only.
 
 Fractional weighted bootstrap keeps every row in
-the refit data with positive patient-level weights, so it is available for
+the refit data with positive participant-level weights, so it is available for
 individual \code{sops()} objects. The same holds for \code{\link[=comparisons]{comparisons()}} results,
 which also support \code{method = "mvn"}. For
-FWB, the same patient weights used for
+FWB, the same participant weights used for
 refitting are used for marginal or subgroup averaging. Stored-data
-\code{sops()} draws and stored-data \code{\link[=comparisons]{comparisons()}} draws expose the patient
+\code{sops()} draws and stored-data \code{\link[=comparisons]{comparisons()}} draws expose the participant
 weight as \code{fwb_weight};
 averaging each draw's comparisons with these weights reproduces the
 \code{\link[=avg_comparisons]{avg_comparisons()}} draws. \code{avg_sops()} uses the weights internally and
@@ -339,18 +342,18 @@ column named \code{fwb_weight}, because that name is reserved for bootstrap draw
 weights.
 
 For marginal \code{avg_sops()} objects built from user-supplied \code{newdata}, the
-supplied patients' starting states and covariates are treated as given.
+supplied participants' starting states and covariates are treated as given.
 This also applies to \code{sops(newdata = ...)}. FWB uses the
 data stored on the fitted model for refit uncertainty, but does
 not attach or apply draw weights to the supplied prediction profiles because
-those rows cannot be assumed to align with the bootstrap patients.
+those rows cannot be assumed to align with the bootstrap participants.
 
-This holds even when \code{newdata} holds the very patients the model was
+This holds even when \code{newdata} holds the very participants the model was
 fitted to. Both calls below refit the model to resamples of the stored
 data, so both reflect the uncertainty of the coefficients; they differ in
 whom each draw predicts for:
 \itemize{
-\item \code{avg_sops(fit)} predicts, in each draw, the patients of that resample,
+\item \code{avg_sops(fit)} predicts, in each draw, the participants of that resample,
 so the draws also vary in which starting states and covariates are
 averaged over. Its intervals match unconditional variance.
 \item \code{avg_sops(fit, newdata = profiles)} predicts the same profiles in every
@@ -358,11 +361,11 @@ draw, so their starting states and covariates are held fixed. Its
 intervals match conditional variance and are narrower.
 }
 
-In one simulated trial (200 patients, 400 draws) with \code{newdata} set to the
-fitted patients' own starting rows, the standard errors with \code{newdata} were
+In one simulated trial (200 participants, 400 draws) with \code{newdata} set to the
+fitted participants' own starting rows, the standard errors with \code{newdata} were
 a median of 0.82 times those without it, and 0.23 times for an early visit
 whose probability depends mostly on the starting state. Leave out \code{newdata}
-to include the variation between patients; supply it to describe fixed
+to include the variation between participants; supply it to describe fixed
 profiles. A profile that starts in a state that some resample lacks has
 no prediction in that draw, so \code{inferences()} then stops and suggests
 \code{method = "fwb"}.
@@ -392,26 +395,26 @@ standard errors and confidence intervals, not the point estimates.
 
 When \code{variables} in \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=avg_state_time]{avg_state_time()}}, or \code{\link[=avg_comparisons]{avg_comparisons()}} sets
 the previous-state variable, for example
-\code{variables = list(yprev = c("1", "2"))}, every patient starts in the set
+\code{variables = list(yprev = c("1", "2"))}, every participant starts in the set
 state in each scenario. The same holds for a second-order model when
 \code{variables} sets the state two visits back (the \code{p2_var} column, for
 example \code{variables = list(ypprev = c("1", "2"))}). Real-time summaries then start from that state
-rather than from the patients' observed starting states. Such results
+rather than from the participants' observed starting states. Such results
 support only conditional variance: use \code{method = "delta"} with
 \code{vcov = "conditional"} (or a coefficient covariance matrix), or
 \code{method = "mvn"}. Unconditional delta inference and the bootstrap and FWB
 methods error, because they also account for which
-patients were sampled, and that calculation is not supported once the
+participants were sampled, and that calculation is not supported once the
 starting state is set. \code{\link[=state_time]{state_time()}} and \code{\link[=comparisons]{comparisons()}} results are not
 averaged over
-patients, so with a set starting state they keep the conditional delta,
+participants, so with a set starting state they keep the conditional delta,
 MVN, and FWB methods.
 }
 }
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -430,29 +433,27 @@ days_home <- avg_comparisons(
   times = 1:14
 )
 
+# 20 draws of the coefficients from their multivariate normal
+# distribution (the default method); use 1000 or more in an analysis
+inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
+
 # Delta method with unconditional variance (the default for averages):
-# accounts for the estimated coefficients and for which patients were
+# accounts for the estimated coefficients and for which participants were
 # sampled
 inferences(days_home, method = "delta")
 
-# Conditional variance treats the patients' starting states and
+# Conditional variance treats the participants' starting states and
 # treatments as given, so its interval is usually narrower
 inferences(days_home, method = "delta", vcov = "conditional")
 
-# 20 draws of the coefficients from their multivariate normal
-# distribution; use 1000 or more in an analysis
-inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
-
 \donttest{
 # Fractional weighted bootstrap: refits the model 10 times with random
-# weights for the patients
+# weights for the participants
 inferences(days_home, method = "fwb", n_draws = 10, seed = 1)
 }
 
 }
 \seealso{
-\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=sops]{sops()}}, \code{\link[=get_draws]{get_draws()}},
-\code{\link[=robcov_vglm]{robcov_vglm()}}, \code{\link[=set_coef]{set_coef()}}
-
-\code{\link[=get_draws]{get_draws()}} to extract individual draws from any inference method
+\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=sops]{sops()}}, \code{\link[=get_draws]{get_draws()}} to extract individual draws
+from any inference method.
 }

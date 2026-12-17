@@ -1,14 +1,14 @@
 # Internal fitted-model plotting helpers.
 
 markov_supported_model <- function(object) {
-  inherits(object, c("orm", "blrm", "vglm", "robcov_vglm"))
+  inherits(object, c("mostm", "orm", "blrm", "vglm", "robcov_vglm"))
 }
 
 # The settings of one diagnostic plot call. For a fitted model, the call's
 # arguments are merged into the fit's settings (`resolve_markov_settings()`):
 # an argument left `NULL` takes the fit's value, and one that contradicts the
 # fit is an error. Trajectory data have no fit, so `NULL` means the default
-# column name; `data_id_var` is the default patient-ID column for data.
+# column name; `data_id_var` is the default participant-ID column for data.
 plot_markov_settings <- function(
   x,
   id_var = NULL,
@@ -42,30 +42,9 @@ markov_model_ylevels <- function(model, y_levels = NULL) {
     return(y_levels)
   }
 
-  if (inherits(model, "vglm")) {
-    out <- tryCatch(model@extra$colnames.y, error = function(e) NULL)
-    if (!is.null(out)) {
-      return(out)
-    }
-  }
-  if (inherits(model, "robcov_vglm")) {
-    out <- model$extra$colnames.y %||%
-      tryCatch(model$vglm_fit@extra$colnames.y, error = function(e) NULL)
-    if (!is.null(out)) {
-      return(out)
-    }
-  }
-  if (inherits(model, "blrm")) {
-    out <- model$ylevels
-    if (!is.null(out)) {
-      return(out)
-    }
-  }
-  if (inherits(model, "orm")) {
-    out <- model$yunique
-    if (!is.null(out)) {
-      return(out)
-    }
+  out <- model_ylevels(model)
+  if (!is.null(out)) {
+    return(out)
   }
 
   mostr_abort("`y_levels` cannot be NULL.")
@@ -235,18 +214,4 @@ complete_plot_numeric_times <- function(
   filled <- if (first <= last) filled[seq.int(first, last)] else numeric()
 
   sort(unique(c(times[below], filled, times[above])))
-}
-
-stop_plot_times_before_first_followup <- function(labels, first_followup) {
-  mostr_abort(
-    "`times` includes ",
-    format_sop_visit_list(labels),
-    ", before the first follow-up visit (",
-    first_followup,
-    ") of the stored starting profiles. These profiles hold each patient's ",
-    "state before that visit, so the plot starts there. Request times from ",
-    first_followup,
-    " on, or supply `newdata` with each patient's state before the first ",
-    "requested time."
-  )
 }

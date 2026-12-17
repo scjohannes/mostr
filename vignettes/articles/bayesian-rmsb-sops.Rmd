@@ -48,7 +48,7 @@ SOP_DRAWS <- 200
 
 raw_data <- sim_markov(
   "actt2",
-  n_patients = N_PATIENTS,
+  n = N_PATIENTS,
   times = 1:FOLLOW_UP,
   treatment_effect = -0.03,
   seed = SEED
@@ -176,7 +176,7 @@ plot_transitions(
 plot_transitions(
   fit_blrm,
   times = diagnostic_times,
-  y_levels = fit_blrm$ylevels,
+  y_levels = fit_blrm$fit$ylevels,
   seed = SEED,
   show_values = FALSE
 ) +
@@ -198,7 +198,7 @@ plot_correlation(
   fill_limits = c(0, 1),
   fit_blrm,
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_blrm$ylevels,
+  y_levels = fit_blrm$fit$ylevels,
   seed = SEED,
   show_values = FALSE
 ) +
@@ -217,7 +217,7 @@ plot_variogram(
 plot_variogram(
   fit_blrm,
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_blrm$ylevels,
+  y_levels = fit_blrm$fit$ylevels,
   seed = SEED
 ) +
   labs(title = "Model-based correlation variogram")

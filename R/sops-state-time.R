@@ -4,7 +4,7 @@
 #'
 #' Estimates each prediction profile's expected total time in each state set
 #' over the requested follow-up, including time accumulated across repeated
-#' visits to a state. Profiles are, by default, the fitted patients' starting
+#' visits to a state. Profiles are, by default, the fitted participants' starting
 #' states and covariates. With `variables`, each profile is predicted once
 #' for every requested value. [avg_state_time()] averages these times over
 #' the profiles.
@@ -12,7 +12,7 @@
 #' @inheritParams avg_state_time
 #' @param newdata Optional data frame of prediction profiles. Each row is one
 #'   profile with its own starting state and covariates. If `NULL`, uses the
-#'   starting profiles stored by [mostm()], one per fitted patient.
+#'   starting profiles stored by [mostm()], one per fitted participant.
 #' @param variables Optional covariates to set: a named list of values, such
 #'   as `list(tx = c(0, 1))`, or bare names, such as `"tx"`, whose values are
 #'   chosen as in [avg_sops()]. Each profile is predicted once for every
@@ -24,7 +24,7 @@
 #'   `TRUE` averages over all profiles, and a character vector of column names
 #'   averages within the groups those columns define; both return the result
 #'   of [avg_state_time()] with the same arguments. A `by` column must have no
-#'   missing values among the averaged profiles; drop or impute those patients
+#'   missing values among the averaged profiles; drop or impute those participants
 #'   first.
 #' @param return_draws Logical. For `blrm`, store the posterior draws of each
 #'   total for extraction with [get_draws()].
@@ -56,21 +56,13 @@
 #'
 #' For frequentist models, pass the result to [inferences()]. Because each
 #' profile's starting state and covariates are held as given, every method
-#' reflects uncertainty in the model coefficients only:
-#' \itemize{
-#'   \item `method = "delta"` uses conditional variance, \eqn{G V_\beta
-#'     G^\top}, where \eqn{G} holds the derivatives of the totals with respect
-#'     to the model coefficients and \eqn{V_\beta} is their covariance. It
-#'     supports first-order full proportional-odds `orm`, `vglm`, and
-#'     `robcov_vglm` fits; [stats::vcov()] then returns the covariance between
-#'     rows.
-#'   \item `method = "mvn"` or `"fwb"` compute every
-#'     profile's totals within each coefficient draw or weighted refit. For
-#'     the stored profiles, FWB draws also carry each
-#'     patient's weight in that draw (`fwb_weight`);
-#'     averaging a draw's totals with these weights reproduces the
-#'     [avg_state_time()] draw. See [get_draws()].
-#' }
+#' reflects uncertainty in the model coefficients only (conditional variance):
+#' `method = "mvn"` (the default) and `method = "fwb"` compute every profile's
+#' totals within each coefficient draw or weighted refit, while
+#' `method = "delta"` propagates analytical derivatives for first-order full
+#' proportional-odds models. For the stored profiles, FWB draws also carry each
+#' participant's weight in that draw (`fwb_weight`); averaging a draw's totals with
+#' these weights reproduces the [avg_state_time()] draw. See [get_draws()].
 #' The ordinary resampling bootstrap (`method = "bootstrap"`) is not
 #' available, because a resampled data set can lack outcome states that the
 #' fixed profiles need.
@@ -90,9 +82,9 @@
 #'   comparisons.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -101,20 +93,20 @@
 #'   absorb = "8"
 #' )
 #'
-#' # The first visit of three patients, with different starting states
-#' patients <- model_data[model_data$time == 1, ][1:3, ]
+#' # The first visit of three participants, with different starting states
+#' participants <- model_data[model_data$time == 1, ][1:3, ]
 #'
-#' # Each patient's expected days outside hospital over days 1 to 14 under
-#' # control and under treatment, with confidence intervals from the delta
-#' # method
+#' # Each participant's expected days outside hospital over days 1 to 14 under
+#' # control and under treatment, with intervals from 20 draws of the
+#' # coefficients; use 1000 or more in an analysis
 #' days_home <- state_time(
 #'   fit,
-#'   newdata = patients,
+#'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   state_sets = list(home = c("1", "2")),
 #'   times = 1:14
 #' )
-#' inferences(days_home, method = "delta")
+#' inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' @export
 state_time <- function(
@@ -136,7 +128,7 @@ state_time <- function(
   return_draws = FALSE,
   ...
 ) {
-  stop_removed_fit_arguments(...)
+  check_unused_dots(...)
   stop_include_re_without_blrm(model, include_re)
   validate_state_time_arguments(
     times,
@@ -192,7 +184,7 @@ state_time <- function(
   if (!is.null(state_sets)) {
     validate_avg_time_state_sets(state_sets)
   }
-  setup <- avg_comparison_setup(
+  setup <- comparison_setup(
     model = model,
     newdata = newdata,
     variables = variables,
@@ -201,7 +193,7 @@ state_time <- function(
     settings = settings,
     include_re = include_re
   )
-  profile_cols <- profile_output_columns(
+  profile_cols <- validate_newdata_output_columns(
     setup$newdata_pred,
     time_var = settings$time_var,
     reserved = c(
@@ -236,7 +228,7 @@ state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
+    return_draws = is_blrm_model(model),
     ...
   ))
   setup <- copy_sops_attrs_to_setup(setup, ind)

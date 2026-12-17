@@ -90,9 +90,9 @@ To compare scenarios with a confidence interval for the difference, use
 \code{avg_comparisons(estimand = "time_in_state")} and \code{\link[=plot_comparisons]{plot_comparisons()}}.
 }
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -101,11 +101,13 @@ fit <- mostm(
   absorb = "8"
 )
 
-# Expected days in each state over days 1 to 14, with all patients under
+# Expected days in each state over days 1 to 14, with all participants under
 # control and then all under treatment
 days <- inferences(
   avg_state_time(fit, variables = list(tx = c(0, 1)), times = 1:14),
-  method = "delta"
+  method = "mvn",
+  n_draws = 50,
+  seed = 1
 )
 
 # How the 14 days are divided between the states in each arm

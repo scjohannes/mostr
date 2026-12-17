@@ -1,6 +1,6 @@
 Package: mostr
 Title: Markov Ordinal State Transition Models
-Version: 0.2.1
+Version: 0.3.0
 Authors@R: c(
     person("Johannes", "Schwenke", , "johannes.schwenke@gmail.com", role = c("aut", "cre", "cph"),
            comment = c(ORCID = "0009-0006-9795-6181")),
@@ -37,15 +37,17 @@ Depends:
 Suggests:
     callr,
     dplyr,
+    Hmisc,
     knitr,
+    MASS,
     Matrix,
     pkgload,
     posterior,
-    rmsb,
     rmarkdown,
-    tidyr,
+    rmsb,
+    sandwich,
     testthat (>= 3.0.0),
-    Hmisc,
+    tidyr,
     withr
 Config/testthat/edition: 3
 VignetteBuilder: knitr

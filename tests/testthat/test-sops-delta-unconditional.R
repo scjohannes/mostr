@@ -64,13 +64,13 @@ test_that("explicit zero ORM penalties preserve unpenalized inference", {
       penalty = 0,
       var.penalty = variance
     )
-    expect_type(model$penalty, "list")
-    expect_equal(orm_model_bread(model)$bread, orm_model_bread(reference)$bread)
+    expect_type(model$fit$penalty, "list")
+    expect_equal(orm_model_bread(model$fit)$bread, orm_model_bread(reference$fit)$bread)
     for (covariance in c("conditional", "unconditional")) {
       actual <- infer(model, covariance)
       expected <- infer(reference, covariance)
       expect_equal(actual$estimate, expected$estimate)
-      expect_equal(stats::vcov(actual), stats::vcov(expected))
+      expect_equal(mostr:::delta_vcov(actual), mostr:::delta_vcov(expected))
     }
   }
 })
@@ -84,7 +84,7 @@ delta_weighted_sop_estimate <- function(
   times,
   y_levels
 ) {
-  weighted_model <- set_coef(model, coefficient)
+  weighted_model <- mostr:::set_coef(model, coefficient)
   probabilities <- soprob_markov(
     model = weighted_model,
     newdata = prediction_data,
@@ -247,7 +247,7 @@ expect_patient_weight_refits_match <- function(oracle, patient_ids) {
   centered <- sweep(oracle$numerical_sop, 2L, colMeans(oracle$numerical_sop))
   covariance <- crossprod(centered) / (n * (n - 1))
   expect_lt(
-    max(abs(stats::vcov(oracle$inferred) - covariance)) / max(abs(covariance)),
+    max(abs(mostr:::delta_vcov(oracle$inferred) - covariance)) / max(abs(covariance)),
     2e-3
   )
   expect_equal(
@@ -264,14 +264,14 @@ expect_patient_weight_refits_match <- function(oracle, patient_ids) {
   )
 }
 
-test_that("patient clusters resolve explicitly or from stored fitting metadata", {
+test_that("participant clusters resolve explicitly or from stored fitting metadata", {
   skip_on_cran()
   fit <- local_delta_vglm_fit()
-  fitted_data <- attr(fit, "markov_data")
-  explicit <- paste0("patient-", fitted_data$id)
+  fitted_data <- fit$data$fit
+  explicit <- paste0("participant-", fitted_data$id)
   cases <- list(
     list(
-      label = "stored patient-ID column",
+      label = "stored participant-ID column",
       cluster = NULL,
       expected = fitted_data$id,
       source = "stored_id_var"
@@ -296,17 +296,15 @@ test_that("patient clusters resolve explicitly or from stored fitting metadata",
   }
   stored <- resolve_delta_cluster(fit)
   expect_equal(stored$ids, unique(as.character(fitted_data$id)))
-  expect_equal(stored$metadata$cluster_level, "patient")
+  expect_equal(stored$metadata$cluster_level, "participant")
 
-  # Without the stored fitting data and patient-ID column, the clusters never
+  # Without the stored fitting data and participant-ID column, the clusters never
   # fall back to the fitting rows.
-  attr(fit, "markov_data") <- NULL
-  attr(fit, "markov_id_var") <- NULL
-  attr(fit$vglm_fit, "markov_data") <- NULL
-  attr(fit$vglm_fit, "markov_id_var") <- NULL
+  fit$data$fit <- NULL
+  fit$settings$id_var <- NULL
   expect_error(
     resolve_delta_cluster(fit),
-    "the model does not record its fitting data and patient-ID column",
+    "the model does not record its fitting data and participant-ID column",
     fixed = TRUE
   )
 })
@@ -314,11 +312,9 @@ test_that("patient clusters resolve explicitly or from stored fitting metadata",
 test_that("explicit coefficient covariance has precedence and strict validation", {
   skip_on_cran()
   fit <- local_delta_vglm_fit()
-  attr(fit, "markov_data") <- NULL
-  attr(fit, "markov_id_var") <- NULL
-  attr(fit$vglm_fit, "markov_data") <- NULL
-  attr(fit$vglm_fit, "markov_id_var") <- NULL
-  coefficient_names <- names(fit$coefficients)
+  fit$data$fit <- NULL
+  fit$settings$id_var <- NULL
+  coefficient_names <- names(stats::coef(fit))
   reversed_names <- rev(coefficient_names)
   covariance <- diag(seq_along(reversed_names))
   dimnames(covariance) <- list(reversed_names, reversed_names)
@@ -365,21 +361,21 @@ test_that("explicit coefficient covariance has precedence and strict validation"
 test_that("vglm covariance and score components preserve backend conventions", {
   skip_on_cran()
   fit <- local_delta_vglm_fit()
-  fitted_data <- attr(fit, "markov_data")
+  fitted_data <- fit$data$fit
   cluster_ids <- unique(as.character(fitted_data$id))
   expected_scores <- rowsum(
-    fit$scores,
+    fit$vcov$info$scores,
     factor(as.character(fitted_data$id), levels = cluster_ids),
     reorder = FALSE
   )
   rownames(expected_scores) <- cluster_ids
 
   # The robust fit that `mostm()` stores, and the raw `vglm` fit inside it with
-  # the patient clusters given explicitly. Both give the stored patient
-  # covariance and the same patient scores.
+  # the participant clusters given explicitly. Both give the stored participant
+  # covariance and the same participant scores.
   cases <- list(
     list(
-      label = "robcov_vglm fit from mostm()",
+      label = "mostm_vglm fit from mostm()",
       model = fit,
       cluster = NULL,
       vcov_tolerance = testthat_tolerance(),
@@ -387,7 +383,7 @@ test_that("vglm covariance and score components preserve backend conventions", {
     ),
     list(
       label = "raw vglm fit with explicit clusters",
-      model = fit$vglm_fit,
+      model = fit$fit,
       cluster = fitted_data$id,
       vcov_tolerance = 1e-10,
       bread_source = "vglm_observed_information"
@@ -401,7 +397,7 @@ test_that("vglm covariance and score components preserve backend conventions", {
     )
     expect_equal(
       covariance$vcov,
-      fit$var,
+      stats::vcov(fit),
       tolerance = case$vcov_tolerance,
       info = case$label
     )
@@ -410,11 +406,11 @@ test_that("vglm covariance and score components preserve backend conventions", {
     expect_equal(components$n, length(cluster_ids), info = case$label)
     expect_equal(
       components$Ainv,
-      length(cluster_ids) * fit$bread,
+      length(cluster_ids) * fit$vcov$info$bread,
       info = case$label
     )
     expect_false(
-      isTRUE(all.equal(components$Ainv, fit$var)),
+      isTRUE(all.equal(components$Ainv, stats::vcov(fit))),
       info = case$label
     )
     expect_equal(
@@ -423,7 +419,7 @@ test_that("vglm covariance and score components preserve backend conventions", {
       info = case$label
     )
     expect_equal(
-      components$metadata$n_patients,
+      components$metadata$n_participants,
       length(cluster_ids),
       info = case$label
     )
@@ -432,35 +428,35 @@ test_that("vglm covariance and score components preserve backend conventions", {
   # The stored fit keeps its backend settings in the metadata; the raw fit's
   # covariance is computed.
   stored <- get_delta_cluster_vcov(fit)
-  expect_equal(stored$metadata$type, fit$type)
-  expect_identical(stored$metadata$cadjust, fit$cadjust)
-  expect_equal(stored$metadata$adjustment_factor, fit$adjustment_factor)
+  expect_equal(stored$metadata$type, fit$vcov$info$type)
+  expect_identical(stored$metadata$cadjust, fit$vcov$info$cadjust)
+  expect_equal(stored$metadata$adjustment_factor, fit$vcov$info$adjustment_factor)
   stored_components <- get_delta_score_components(fit)
-  expect_equal(stored_components$metadata$backend_hc_type_ignored, fit$type)
+  expect_equal(stored_components$metadata$backend_hc_type_ignored, fit$vcov$info$type)
   expect_identical(
     stored_components$metadata$backend_cadjust_ignored,
-    fit$cadjust
+    fit$vcov$info$cadjust
   )
-  computed <- get_delta_cluster_vcov(fit$vglm_fit, cluster = fitted_data$id)
+  computed <- get_delta_cluster_vcov(fit$fit, cluster = fitted_data$id)
   expect_equal(computed$metadata$source, "computed_robcov_vglm")
 })
 
 test_that("orm covariance and score components use inverse total information", {
   fit <- local_delta_orm_fit()
-  fitted_data <- attr(fit, "markov_data")
+  fitted_data <- fit$data$fit
   covariance <- get_delta_cluster_vcov(fit)
 
-  expect_equal(covariance$vcov, fit$var)
+  expect_equal(covariance$vcov, stats::vcov(fit))
   expect_equal(covariance$metadata$type, "HC0")
   expect_true(covariance$metadata$cadjust)
   expect_equal(covariance$metadata$source, "stored_markov_robcov_orm")
 
   recomputed <- get_delta_cluster_vcov(fit, cluster = fitted_data$id)
-  expect_equal(recomputed$vcov, fit$var, tolerance = 1e-10)
+  expect_equal(recomputed$vcov, stats::vcov(fit), tolerance = 1e-10)
   expect_equal(recomputed$metadata$source, "computed_markov_robcov_orm")
 
   components <- get_delta_score_components(fit)
-  row_scores <- compute_scores_orm(fit)
+  row_scores <- compute_scores_orm(fit$fit)
   cluster_ids <- unique(as.character(fitted_data$id))
   expected_scores <- rowsum(
     row_scores,
@@ -468,7 +464,7 @@ test_that("orm covariance and score components use inverse total information", {
     reorder = FALSE
   )
   rownames(expected_scores) <- cluster_ids
-  expected_bread <- orm_model_bread(fit)$bread
+  expected_bread <- orm_model_bread(fit$fit)$bread
 
   expect_equal(components$ids, cluster_ids)
   expect_equal(components$scores, expected_scores)
@@ -481,11 +477,11 @@ test_that("orm covariance and score components use inverse total information", {
 
 test_that("orm delta covariance recomputes after stored covariance mutation", {
   fit <- local_delta_orm_fit()
-  fitted_data <- attr(fit, "markov_data")
+  fitted_data <- fit$data$fit
   stored <- get_delta_cluster_vcov(fit)
 
   mutated <- fit
-  mutated$var[1L, 1L] <- mutated$var[1L, 1L] + 1
+  mutated$vcov$robust[1L, 1L] <- mutated$vcov$robust[1L, 1L] + 1
   recomputed <- get_delta_cluster_vcov(mutated)
   explicit <- get_delta_cluster_vcov(fit, cluster = fitted_data$id)
 
@@ -495,11 +491,11 @@ test_that("orm delta covariance recomputes after stored covariance mutation", {
   expect_equal(explicit$vcov, stored$vcov, tolerance = 1e-12)
 })
 
-test_that("vglm patient-weight refits independently validate unconditional covariance", {
+test_that("vglm participant-weight refits independently validate unconditional covariance", {
   skip_on_cran()
   fit <- local_delta_vglm_fit()
-  fit_data <- attr(fit, "markov_data")
-  profile_data <- attr(fit, "markov_starting_profile_data")
+  fit_data <- fit$data$fit
+  profile_data <- fit$data$starting_profiles
   patient_ids <- as.character(profile_data$id)
 
   oracle <- delta_weighted_refit_oracle(
@@ -523,11 +519,11 @@ test_that("vglm patient-weight refits independently validate unconditional covar
   expect_patient_weight_refits_match(oracle, patient_ids)
 })
 
-test_that("orm patient-weight refits independently validate unconditional covariance", {
+test_that("orm participant-weight refits independently validate unconditional covariance", {
   skip_on_cran()
   fit <- local_delta_orm_fit()
-  fit_data <- attr(fit, "markov_data")
-  profile_data <- attr(fit, "markov_starting_profile_data")
+  fit_data <- fit$data$fit
+  profile_data <- fit$data$starting_profiles
   patient_ids <- as.character(profile_data$id)
 
   oracle <- delta_weighted_refit_oracle(
@@ -650,10 +646,10 @@ test_that("stacked influence matches fitted patients and retains the cross term"
   )
   expect_equal(
     result$metadata$finite_sample_method,
-    "patient_level_sample_covariance"
+    "participant_level_sample_covariance"
   )
   expect_equal(result$metadata$finite_sample_factor, 2)
-  expect_equal(result$metadata$n_patients, 2)
+  expect_equal(result$metadata$n_participants, 2)
   expect_equal(result$metadata$n_score_clusters, 2)
   expect_null(result$metadata$missing_score_profiles)
   expect_null(result$metadata$sensitivity_scale)
@@ -664,21 +660,21 @@ test_that("stacked influence matches fitted patients and retains the cross term"
   expect_gt(max(abs(result_covariance - additive_covariance)), 1e-8)
 })
 
-test_that("stacked influence rejects patients missing from profiles or scores", {
+test_that("stacked influence rejects participants missing from profiles or scores", {
   jacobian <- matrix(1, nrow = 1L, dimnames = list("cell", "beta"))
   Ainv <- matrix(1, dimnames = list("beta", "beta"))
   cases <- list(
     list(
-      label = "profile patient without likelihood scores",
+      label = "profile participant without likelihood scores",
       profile_ids = c("p1", "p2", "p3"),
       score_ids = c("p1", "p2"),
-      message = "Target-profile patients have no usable likelihood transition: p3"
+      message = "Target-profile participants have no usable likelihood transition: p3"
     ),
     list(
-      label = "scored patient absent from the profiles",
+      label = "scored participant absent from the profiles",
       profile_ids = c("p1", "p2"),
       score_ids = c("p1", "p3"),
-      message = "Likelihood-score patients are absent from the target profiles: p3"
+      message = "Likelihood-score participants are absent from the target profiles: p3"
     )
   )
   for (case in cases) {

@@ -25,7 +25,7 @@ describe("MVN Simulation-Based Inference for SOPs", {
         if (isS4(model)) stats::coef(model) else model$coefficients
       }
       data <- mvn_cluster_case()$data
-      m_vglm <- mvn_cluster_case()$model$vglm_fit
+      m_vglm <- mvn_cluster_case()$model$fit
       m_orm <- rms::orm(
         y ~ time_lin + time_nlin_1 + tx + yprev,
         data = data,
@@ -77,7 +77,7 @@ describe("MVN Simulation-Based Inference for SOPs", {
 
       for (case in cases) {
         original <- coefs_of(case$model)
-        modified <- set_coef(case$model, case$new)
+        modified <- mostr:::set_coef(case$model, case$new)
         expect_equal(coefs_of(modified), case$expected, info = case$label)
         # The model passed in keeps its coefficients.
         expect_equal(coefs_of(case$model), original, info = case$label)
@@ -86,19 +86,19 @@ describe("MVN Simulation-Based Inference for SOPs", {
       # Changed vglm coefficients change the predictions.
       pred_orig <- predict(m_vglm, newdata = data[1:5, ], type = "response")
       pred_mod <- predict(
-        set_coef(m_vglm, stats::coef(m_vglm) * 1.1),
+        mostr:::set_coef(m_vglm, stats::coef(m_vglm) * 1.1),
         newdata = data[1:5, ],
         type = "response"
       )
       expect_false(all(pred_orig == pred_mod))
 
       expect_error(
-        set_coef(list(), 1),
+        mostr:::set_coef(list(), 1),
         "Model does not have a 'coefficients' element",
         fixed = TRUE
       )
       expect_error(
-        set_coef(list(coefficients = c(a = 1, b = 2)), 1),
+        mostr:::set_coef(list(coefficients = c(a = 1, b = 2)), 1),
         "Length of new_coefs",
         fixed = TRUE
       )
@@ -108,7 +108,7 @@ describe("MVN Simulation-Based Inference for SOPs", {
   describe("get_vcov_robust()", {
     it("handles precomputed, fallback, formula, and unsupported cases", {
       robust <- structure(list(var = matrix(2, 1, 1)), class = "robcov_vglm")
-      expect_equal(get_vcov_robust(robust), matrix(2, 1, 1))
+      expect_equal(mostr:::get_vcov_robust(robust), matrix(2, 1, 1))
 
       precomputed <- structure(
         list(var = matrix(3, 1, 1), orig.var = matrix(1, 1, 1)),
@@ -119,17 +119,17 @@ describe("MVN Simulation-Based Inference for SOPs", {
           covariance_identity = matrix(3, 1, 1)
         )
       )
-      expect_equal(get_vcov_robust(precomputed), matrix(3, 1, 1))
+      expect_equal(mostr:::get_vcov_robust(precomputed), matrix(3, 1, 1))
 
       fit <- lm(mpg ~ wt, data = mtcars)
-      expect_equal(get_vcov_robust(fit), vcov(fit))
+      expect_equal(mostr:::get_vcov_robust(fit), vcov(fit))
       expect_error(
-        get_vcov_robust(fit, cluster = ~cyl),
+        mostr:::get_vcov_robust(fit, cluster = ~cyl),
         "Unsupported model class for robust vcov",
         fixed = TRUE
       )
       expect_error(
-        get_vcov_robust(
+        mostr:::get_vcov_robust(
           structure(list(call = list()), class = "orm"),
           cluster = ~ a + b
         ),
@@ -137,7 +137,7 @@ describe("MVN Simulation-Based Inference for SOPs", {
         fixed = TRUE
       )
       expect_error(
-        get_vcov_robust(
+        mostr:::get_vcov_robust(
           structure(list(call = list()), class = "orm"),
           cluster = ~id
         ),
@@ -152,28 +152,28 @@ describe("MVN Simulation-Based Inference for SOPs", {
       skip_if_not_installed("rms")
 
       data <- make_test_data(n_patients = 100, seed = 333, times = 1:15)
-      # The vglm fit inside the patient-clustered robcov_vglm object
-      m_vglm <- make_test_model(data)$vglm_fit
+      # The vglm fit inside the participant-clustered mostm_vglm object
+      m_vglm <- make_test_model(data)$fit
 
       # Get vcov without clustering
-      V <- get_vcov_robust(m_vglm, cluster = NULL)
+      V <- mostr:::get_vcov_robust(m_vglm, cluster = NULL)
 
       # Should NOT match standard vcov exactly (sandwich vs model-based)
       # They will differ if the model is not perfectly specified
       expect_false(isTRUE(all.equal(V, vcov(m_vglm), tolerance = 1e-8)))
 
       # Should match robcov_vglm output
-      V_rob <- robcov_vglm(m_vglm, cluster = NULL)$var
+      V_rob <- mostr:::robcov_vglm(m_vglm, cluster = NULL)$var
       expect_equal(V, V_rob)
 
-      V_working <- get_vcov_robust(
+      V_working <- mostr:::get_vcov_robust(
         m_vglm,
         cluster = NULL,
         bread = "vglm",
         type = "HC1",
         cadjust = TRUE
       )
-      expected_working <- robcov_vglm(
+      expected_working <- mostr:::robcov_vglm(
         m_vglm,
         cluster = NULL,
         bread = "vglm",
@@ -196,7 +196,7 @@ describe("MVN Simulation-Based Inference for SOPs", {
       )
 
       # Get vcov without clustering
-      V <- get_vcov_robust(m_orm, cluster = NULL)
+      V <- mostr:::get_vcov_robust(m_orm, cluster = NULL)
 
       m_robust <- rms::robcov(m_orm)
 
@@ -221,26 +221,26 @@ describe("MVN Simulation-Based Inference for SOPs", {
       cases <- list(
         list(
           label = "complete data",
-          model = mvn_cluster_case()$model$vglm_fit,
+          model = mvn_cluster_case()$model$fit,
           data = data
         ),
         # The rows with a missing outcome are dropped by the fit, so the
         # cluster ids must be aligned to the complete cases.
         list(
           label = "rows with a missing outcome",
-          model = make_test_model(data_with_extra)$vglm_fit,
+          model = make_test_model(data_with_extra)$fit,
           data = data_with_extra
         )
       )
 
       for (case in cases) {
-        V_formula <- get_vcov_robust(case$model, cluster = ~id, data = case$data)
-        expected <- robcov_vglm(case$model, cluster = data$id)$var
+        V_formula <- mostr:::get_vcov_robust(case$model, cluster = ~id, data = case$data)
+        expected <- mostr:::robcov_vglm(case$model, cluster = data$id)$var
         expect_equal(V_formula, expected, info = case$label)
         expect_false(
           isTRUE(all.equal(
             V_formula,
-            robcov_vglm(case$model, cluster = NULL)$var
+            mostr:::robcov_vglm(case$model, cluster = NULL)$var
           )),
           info = case$label
         )

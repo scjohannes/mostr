@@ -10,7 +10,7 @@ test_that("use_coefstart = TRUE still works for vglm fits", {
   )
 })
 
-test_that("use_coefstart = TRUE is refused by bootstrap_model_coefs() for orm fits", {
+test_that("use_coefstart = TRUE is refused by inferences() for orm fits", {
   case <- make_comparisons_case()
   orm_fit <- mostm(
     y ~ time + tx + marker + yprev,
@@ -19,8 +19,9 @@ test_that("use_coefstart = TRUE is refused by bootstrap_model_coefs() for orm fi
     id_var = "id",
     absorb = 3
   )
+  estimates <- avg_sops(orm_fit, times = 1:2)
   expect_error(
-    bootstrap_model_coefs(orm_fit, n_draws = 2, use_coefstart = TRUE),
+    inferences(estimates, method = "bootstrap", n_draws = 2, seed = 1, use_coefstart = TRUE),
     "`use_coefstart` can be `TRUE` only for models fitted with `engine = \"vglm\"`",
     fixed = TRUE
   )

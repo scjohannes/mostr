@@ -4,42 +4,42 @@
       sops(first, times = 1:4, p2_var = "ypprev")
     Condition
       Error in `sops()`:
-      ! `p2_var` is not an argument of this function: the fitted model records the `p2_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: p2_var
     Code
       avg_sops(first, times = 1:4, p_var = "yprev")
     Condition
       Error in `avg_sops()`:
-      ! `p_var` is not an argument of this function: the fitted model records the `p_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: p_var
     Code
       state_time(first, times = 1:4, time_var = "time")
     Condition
       Error in `state_time()`:
-      ! `time_var` is not an argument of this function: the fitted model records the `time_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: time_var
     Code
       comparisons(first, variables = "tx", times = 1:4, id_var = "id")
     Condition
       Error in `comparisons()`:
-      ! `id_var` is not an argument of this function: the fitted model records the `id_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: id_var
     Code
       avg_comparisons(first, variables = "tx", times = 1:4, y_levels = 1:4)
     Condition
       Error in `avg_comparisons()`:
-      ! `y_levels` is not an argument of this function: the fitted model records its states in fitted order. Leave it out.
+      ! Unused arguments: y_levels
     Code
       sops(first, times = 1:4, absorb = 4)
     Condition
       Error in `sops()`:
-      ! `absorb` is not an argument of this function: the fitted model records the absorbing states given to `mostm()`. Leave it out; to change them, give them to `mostm(absorb = )` and refit.
+      ! Unused arguments: absorb
     Code
       avg_sops(first, times = 1:4, gap_var = "gap")
     Condition
       Error in `avg_sops()`:
-      ! `gap_var` is not an argument of this function: the fitted model records the `gap_var` given to `mostm()`. Leave it out; to use another column, give it to `mostm()` and refit.
+      ! Unused arguments: gap_var
     Code
       avg_state_time(first, times = 1:4, time_covariates = data.frame(time = 1:4))
     Condition
       Error in `avg_state_time()`:
-      ! `time_covariates` was removed. Write time terms inline in the model formula given to `mostm()`, for example `rcs(time, 4)`, `log(time)` or `pol(time, 2)`; the prediction functions evaluate them at each requested time.
+      ! Unused arguments: time_covariates
 
 # diagnostic plots refuse a setting that contradicts the fit
 
@@ -80,7 +80,7 @@
       mostm(y ~ time + yprev, data = data, id_var = "id", p2_var = "missing")
     Condition
       Error in `mostm()`:
-      ! The column `missing` given as `p2_var` is not in `data`. Set `p2_var` to the column that holds each patient's state two visits back.
+      ! The column `missing` given as `p2_var` is not in `data`. Set `p2_var` to the column that holds each participant's state two visits back.
     Code
       mostm(y ~ time + yprev, data = data, id_var = "id", p_var = "yprev", p2_var = "yprev")
     Condition
@@ -116,7 +116,7 @@
       mostm(y ~ time + yprev, data = data, id_var = "id", absorb = c(2, 4))
     Condition
       Error in `mostm()`:
-      ! `absorb` names the state "2", but 207 of the fitted rows of `data` have it as the previous state (`yprev`). A patient in an absorbing state can't leave it, so these rows are not transitions the model can learn from. Remove them before fitting, for example with `data[!data$yprev %in% c("2", "4"), ]`; `prepare_markov_data(absorb = )` does this for the previous state.
+      ! `absorb` names the state "2", but 207 of the fitted rows of `data` have it as the previous state (`yprev`). A participant in an absorbing state can't leave it, so these rows are not transitions the model can learn from. Remove them before fitting, for example with `data[!data$yprev %in% c("2", "4"), ]`; `prepare_markov_data(absorb = )` does this for the previous state.
 
 ---
 
@@ -125,7 +125,7 @@
       absorb = c(2, 4))
     Condition
       Error in `mostm()`:
-      ! `absorb` names the state "2", but 87 of the fitted rows of `data` have it as the state two visits back (`ypprev`). A patient in an absorbing state can't leave it, so these rows are not transitions the model can learn from. Remove them before fitting, for example with `data[!data$ypprev %in% c("2", "4"), ]`; `prepare_markov_data(absorb = )` does this for the previous state.
+      ! `absorb` names the state "2", but 87 of the fitted rows of `data` have it as the state two visits back (`ypprev`). A participant in an absorbing state can't leave it, so these rows are not transitions the model can learn from. Remove them before fitting, for example with `data[!data$ypprev %in% c("2", "4"), ]`; `prepare_markov_data(absorb = )` does this for the previous state.
 
 # `mostm()` warns about a state seen only as an outcome that `absorb` leaves out
 
@@ -133,7 +133,7 @@
       fit <- mostm(y ~ time + yprev, data = data, id_var = "id")
     Condition
       Warning:
-      The state "4" occurs as an outcome but never as the previous state (`yprev`). It may be absorbing, such as death; if so, name it in `absorb`, for example `mostm(..., absorb = "4")`. Otherwise the model may predict transitions out of it, so that patients who reach it leave again.
+      The state "4" occurs as an outcome but never as the previous state (`yprev`). It may be absorbing, such as death; if so, name it in `absorb`, for example `mostm(..., absorb = "4")`. Otherwise the model may predict transitions out of it, so that participants who reach it leave again.
 
 # `mostm()` checks that `gap_var` is the time since the previous row
 
@@ -141,17 +141,17 @@
       fit_gap(days)
     Condition
       Error in `mostm()`:
-      ! The gap column `gap` must hold the time since the patient's previous row, in the units of `time`, because the prediction functions set it to the difference between consecutive requested times. It differs from that difference in 387 of the rows after a patient's first: for example, patient 1 at time 2 has gap 7, but the previous row is 1 earlier. Check that both columns use the same unit.
+      ! The gap column `gap` must hold the time since the participant's previous row, in the units of `time`, because the prediction functions set it to the difference between consecutive requested times. It differs from that difference in 387 of the rows after a participant's first: for example, participant 1 at time 2 has gap 7, but the previous row is 1 earlier. Check that both columns use the same unit.
     Code
       fit_gap(text)
     Condition
       Error in `mostm()`:
-      ! The gap column `gap` must be numeric: it holds the time since each patient's previous visit.
+      ! The gap column `gap` must be numeric: it holds the time since each participant's previous visit.
     Code
       mostm(formula, data = data, id_var = "id", absorb = 4, gap_var = "interval")
     Condition
       Error in `mostm()`:
-      ! The column `interval` given as `gap_var` is not in `data`. Set `gap_var` to the column that holds the time since each patient's previous visit.
+      ! The column `interval` given as `gap_var` is not in `data`. Set `gap_var` to the column that holds the time since each participant's previous visit.
     Code
       mostm(formula, data = data, id_var = "id", absorb = 4, gap_var = c("gap",
         "time"))

@@ -46,7 +46,7 @@ rms evaluates the latter again on the prediction rows, which gives a
 different basis, so \code{mostm()} refuses them. For \code{"blrm"}, both rules
 apply to the \code{ppo} formula as well.}
 
-\item{data}{A data frame with one row per patient and visit.}
+\item{data}{A data frame with one row per participant and visit.}
 
 \item{...}{Arguments for the engine, given by name. Each must be an
 argument of the chosen engine; an argument that belongs to a different
@@ -84,46 +84,46 @@ arguments that control this (\code{x} and \code{y} for rms and rmsb, \code{x.arg
 \item{engine}{The package that fits the model: \code{"orm"}, \code{"vglm"}, or
 \code{"blrm"}. See the description above.}
 
-\item{id_var}{Name of the column in \code{data} that identifies patients, for
-example \code{"id"}. It is required, because the rows of one patient belong
-together: \code{mostm()} uses it to store each patient's starting row for
+\item{id_var}{Name of the column in \code{data} that identifies participants, for
+example \code{"id"}. It is required, because the rows of one participant belong
+together: \code{mostm()} uses it to store each participant's starting row for
 automatic predictions, the \code{"orm"} and \code{"vglm"} engines use it for
 standard errors that allow for correlation between the transitions of one
-patient, and the bootstrap resamples or reweights whole patients by it.}
+participant, and the bootstrap resamples or reweights whole participants by it.}
 
 \item{time_var}{Name of the time column in \code{data}. It is used to find each
-patient's starting row, and \code{\link[=sops]{sops()}} and the other prediction functions
+participant's starting row, and \code{\link[=sops]{sops()}} and the other prediction functions
 set this column to each requested visit.}
 
-\item{p_var}{Name of the column in \code{data} that holds each patient's state at
+\item{p_var}{Name of the column in \code{data} that holds each participant's state at
 the previous visit, \code{"yprev"} by default. Like a supplied name, the
 default must be a column of \code{data}. The prediction functions replace
 it with each possible previous state as they move from visit to visit.}
 
 \item{p2_var}{For a second-order model, the name of the column that holds
-each patient's state two visits back, for example \code{"ypprev"}. \code{NULL} (the
+each participant's state two visits back, for example \code{"ypprev"}. \code{NULL} (the
 default) fits a first-order model, in which the next state depends only on
 the previous one. The prediction functions take it from the fit, as they
 do \code{id_var}, \code{time_var} and \code{p_var}, and then use second-order
 calculations. Without it, a column with the older state in the formula
-would be held at each patient's starting value.}
+would be held at each participant's starting value.}
 
-\item{absorb}{The absorbing states, such as death: states that a patient
+\item{absorb}{The absorbing states, such as death: states that a participant
 never leaves, given as state labels, for example \code{absorb = "8"} or
-\code{absorb = c("home", "dead")}. The prediction functions keep a patient who
+\code{absorb = c("home", "dead")}. The prediction functions keep a participant who
 reaches one of them there, and they never predict a transition out of
 it. \code{NULL} (the default) means that no state is absorbing. See
 "Absorbing states" below.}
 
 \item{gap_var}{Name of the column that holds the time since each
-patient's previous visit, if the model includes it, for example \code{"gap"}.
+participant's previous visit, if the model includes it, for example \code{"gap"}.
 The prediction functions set this column to the difference between
 consecutive requested times, so the visits in \code{times} may be spaced
 unevenly. Time must be numeric. See "Time since the previous visit"
 below.}
 
 \item{first_followup_time}{Time of the first visit after baseline. Each
-patient's row at this time is their starting row for automatic
+participant's row at this time is their starting row for automatic
 predictions. For numeric time, \code{NULL} (the default) uses 1, time may not
 be below 1, and a value you supply must be the earliest time in the data.
 Factor and character time need an explicit value, such as \code{"day 1"}.}
@@ -139,40 +139,46 @@ variance for a weighted fit.}
 \item{subset}{Optional selection of the rows of \code{data} to fit, as a logical
 expression evaluated in \code{data}, for example \code{time <= 28}.}
 
-\item{type}{Small-sample correction of the patient-clustered standard
+\item{type}{Small-sample correction of the participant-clustered standard
 errors of the \code{"orm"} and \code{"vglm"} engines. \code{"HC0"} (the default) applies
 none. \code{"HC1"} multiplies the variance by \eqn{(m - 1) / (m - p)}, where
 \eqn{m} is the number of fitted rows with positive weight and \eqn{p} is
 the number of model coefficients.}
 
-\item{cadjust}{Logical. Multiply the patient-clustered variance of the
+\item{cadjust}{Logical. Multiply the participant-clustered variance of the
 \code{"orm"} and \code{"vglm"} engines by \eqn{n / (n - 1)}, where \eqn{n} is the
-number of patients? \code{NULL} (the default) applies this correction. It is
+number of participants? \code{NULL} (the default) applies this correction. It is
 independent of \code{type}, so \code{type = "HC1"} with \code{cadjust = TRUE} applies
 both factors.}
 }
 \value{
-The fitted model, with the data needed by the state occupancy and
-inference functions attached. The returned object's \code{call} is the
-\code{mostm()} call. Its class depends on \code{engine}:
+An object of class \code{c("mostm_<engine>", "mostm")} (for example
+\code{c("mostm_orm", "mostm")}), with components:
 \itemize{
-\item \code{"orm"}: an \code{orm} object whose covariance matrix (\code{vcov(fit)}) holds
-the patient-clustered variance. For a fit with \code{penalty}, this is the
-sampling variance of the penalized estimates around the values they
-estimate; it does not include the bias that the penalty introduces by
-shrinking the coefficients.
-\item \code{"vglm"}: a \code{robcov_vglm} object that holds the patient-clustered
-variance and the fitted \code{vglm} object in \verb{$vglm_fit} (see
-\code{\link[=robcov_vglm]{robcov_vglm()}}).
-\item \code{"blrm"}: a \code{blrm} object with the posterior draws.
+\item \code{fit}: the underlying fitted engine object (\code{orm}, \code{vglm}, or \code{blrm}).
+\item \code{engine}: the engine name (\code{"orm"}, \code{"vglm"}, or \code{"blrm"}).
+\item \code{settings}: a \code{markov_settings} object holding column names, Markov
+order, state labels, absorbing states, and gap column.
+\item \code{call}: the matched \code{mostm()} call.
+\item \code{vcov}: a list with \code{robust} (the participant-clustered sandwich covariance
+matrix), \code{model} (the model-based covariance matrix), and \code{info}
+(sandwich metadata); all three are \code{NULL} for \code{"blrm"} fits. For a
+penalized \code{"orm"} fit, \code{robust} is the sampling variance of the
+penalized estimates around the values they estimate and does not include
+shrinkage bias.
+\item \code{data}: a list holding the fitted data, refit data, starting profiles,
+and refit metadata.
 }
+
+Standard methods \code{\link[stats:coef]{stats::coef()}}, \code{\link[stats:vcov]{stats::vcov()}}, \code{\link[=print]{print()}}, \code{\link[=summary]{summary()}},
+\code{\link[stats:logLik]{stats::logLik()}}, and \code{\link[stats:formula]{stats::formula()}} work directly on \code{mostm} objects.
 }
 \description{
 \code{mostm()} fits a model for the transitions between ordinal states, such as
-daily health states of hospitalized patients, and stores the data that
+daily health states of hospitalized participants, and stores the data that
 \code{\link[=sops]{sops()}}, \code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}, \code{\link[=inferences]{inferences()}},
 and the plotting functions need. Each row of \code{data} is one transition: the
-response is a patient's state at one visit, and the predictors usually
+response is a participant's state at one visit, and the predictors usually
 include the state at the previous visit (\code{yprev}), time, and treatment.
 }
 \details{
@@ -228,76 +234,76 @@ comes from rounding, not from crossed thresholds, and is set to zero.
 \subsection{Starting rows}{
 
 Functions such as \code{\link[=sops]{sops()}} and \code{\link[=avg_sops]{avg_sops()}} predict, by default, from each
-fitted patient's row at \code{first_followup_time}. \code{mostm()} keeps these rows
-before rows with a missing response are dropped, so a patient whose first
-outcome is missing still has a starting row, as long as the patient has at
-least one fitted transition. The starting row needs the patient ID, every
+fitted participant's row at \code{first_followup_time}. \code{mostm()} keeps these rows
+before rows with a missing response are dropped, so a participant whose first
+outcome is missing still has a starting row, as long as the participant has at
+least one fitted transition. The starting row needs the participant ID, every
 predictor of the model, the time, and the previous state; the response may
-be missing. A fitted patient without a complete starting row is an error
-when predictions are made: a later row is never used instead. Patients
+be missing. A fitted participant without a complete starting row is an error
+when predictions are made: a later row is never used instead. Participants
 without any fitted transition are not part of the fitted cohort.
 }
 
-\subsection{Patients left out of the fit}{
+\subsection{Participants left out of the fit}{
 
 The engine drops every row with a missing value in a model variable (the
-response, the previous state, or a predictor). A patient who loses only
-some rows stays in the fit. A patient who loses every row is not part of
+response, the previous state, or a predictor). A participant who loses only
+some rows stays in the fit. A participant who loses every row is not part of
 the fit, and \code{mostm()} warns and names them (a warning of class
-\code{mostr_warning_dropped_patients}, whose \code{ids} field holds all their IDs).
-These patients are left out of predictions from the stored starting rows
-and out of the patients that bootstrap and fractional weighted bootstrap
+\code{mostr_warning_dropped_participants}, whose \code{ids} field holds all their IDs).
+These participants are left out of predictions from the stored starting rows
+and out of the participants that bootstrap and fractional weighted bootstrap
 resample in \code{\link[=inferences]{inferences()}}, so every draw standardises over the same
-patients as the estimate. Patients whose rows are all excluded by \code{subset}
+participants as the estimate. Participants whose rows are all excluded by \code{subset}
 are not named: you left them out on purpose.
 }
 
 \subsection{Absorbing states}{
 
-A patient who reaches an absorbing state, such as death, stays there. The
+A participant who reaches an absorbing state, such as death, stays there. The
 data therefore contain transitions into it but none out of it, and the
 model can't say what happens after it. Name such states in \code{absorb}: the
 prediction functions then keep the probability of being in them, and
 predict transitions only from the other states. \code{mostm()} never works out
 the absorbing states from the data, because a state that is seen only as
-an outcome, at a patient's last visit, need not be absorbing.
+an outcome, at a participant's last visit, need not be absorbing.
 
 \code{mostm()} checks \code{absorb} against the fitted rows of \code{data}:
 \itemize{
 \item Each label must be a state of the response.
 \item No fitted row may have an absorbing state as its previous state
 (\code{p_var}) or, for a second-order model, as the state two visits back
-(\code{p2_var}): a patient in an absorbing state has no further transitions.
+(\code{p2_var}): a participant in an absorbing state has no further transitions.
 Remove such rows first; \code{\link[=prepare_markov_data]{prepare_markov_data()}} does this for the
 previous state.
 \item A state that occurs as an outcome but never as a previous state, and is
 not named in \code{absorb}, gives a warning: it may be absorbing. Without
 \code{absorb}, a model with a numeric previous state, such as
 \code{rms::rcs(yprev, 4)}, predicts transitions out of such a state from the
-other states' transitions, so dead patients can come back to life. With
+other states' transitions, so dead participants can come back to life. With
 a factor previous state, the prediction functions stop instead, because
 the model has no coefficient for that previous state.
 }
 
 Bootstrap refits keep the absorbing states of the fit. A resample in which
-no patient reaches one of them has no transitions into it, so its refit
+no participant reaches one of them has no transitions into it, so its refit
 leaves that state out, and the state's probability is 0 in that resample.
 }
 
 \subsection{Time since the previous visit}{
 
 When visits are spaced unevenly, the model can include the time since each
-patient's previous visit as a predictor, in a column named by \code{gap_var}.
+participant's previous visit as a predictor, in a column named by \code{gap_var}.
 The prediction functions then set that column for every transition: to the
 difference between the requested time and the one before it, and, for the
 first requested time, to that time itself, that is, the time since time 0.
 So with numeric time and \code{times = c(1, 2, 4, 7)}, the gaps are 1, 1, 2 and
-3. A patient's first visit after baseline in the fitted data should
+3. A participant's first visit after baseline in the fitted data should
 therefore have a gap equal to its time.
 
 \code{mostm()} checks that the gap column is numeric, that time is numeric, and
-that on every row after a patient's first the gap equals the time since
-the patient's previous row, so that both columns use the same unit. Factor
+that on every row after a participant's first the gap equals the time since
+the participant's previous row, so that both columns use the same unit. Factor
 or character time can't be used with \code{gap_var}, because visit labels don't
 say how much time passes between visits.
 }
@@ -317,14 +323,14 @@ bootstrap refits resample rows together with their weights.
 
 For the \code{"orm"} and \code{"vglm"} engines, the covariance matrix of the
 coefficients stored on the fit gives standard errors that remain valid when
-the transitions of one patient are correlated. It comes from a sandwich
-estimator that adds up the contributions of each patient, as identified by
+the transitions of one participant are correlated. It comes from a sandwich
+estimator that adds up the contributions of each participant, as identified by
 \code{id_var} (cluster-robust standard errors); \code{type} and \code{cadjust} set its
-small-sample corrections. These standard errors are used by
-\code{inferences(method = "delta")} with conditional variance and by
-\code{inferences(method = "mvn")}. Unconditional variance also accounts for which
-patients were sampled; see \code{\link[=inferences]{inferences()}}. For the \code{"blrm"} engine,
-uncertainty comes from the posterior draws.
+small-sample corrections. Use \code{vcov(fit)} (the default \code{type = "robust"})
+for this cluster-robust covariance, or \code{vcov(fit, type = "model")} for the
+model-based covariance. The cluster-robust covariance is used by
+\code{inferences(method = "mvn")}. For the \code{"blrm"} engine, uncertainty comes
+from the posterior draws.
 
 \code{mostm()} stops when this covariance cannot be computed, for example when
 the fitting algorithm has not converged or some coefficients grow without
@@ -335,17 +341,17 @@ state occupancy functions require as well.
 
 \subsection{Random effects}{
 
-A random effect is a shift on the log-odds scale that belongs to one patient
-and applies at all of that patient's visits. It describes patients who do
+A random effect is a shift on the log-odds scale that belongs to one participant
+and applies at all of that participant's visits. It describes participants who do
 better or worse throughout than their previous state and covariates predict.
 
 Only \code{engine = "blrm"} supports random effects. For a random intercept for
-each patient, add \code{cluster(id)} to the formula, where \code{id} is the column that
-identifies patients, and attach rms and rmsb with \code{library()} so that
+each participant, add \code{cluster(id)} to the formula, where \code{id} is the column that
+identifies participants, and attach rms and rmsb with \code{library()} so that
 \code{cluster()} can be found. Write the term without a package prefix:
 \code{\link[rmsb:blrm]{rmsb::blrm()}} would fit \code{rms::cluster(id)} as an ordinary predictor, a
 straight-line effect of the ID number, so \code{mostm()} stops with an error. To
-include each patient's estimated random effect in predictions, use
+include each participant's estimated random effect in predictions, use
 \code{include_re = TRUE} in \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}}; see
 \href{https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html}{the Bayesian article}.
 With \code{cluster()} on another variable, such as \code{cluster(site)}, each value of
@@ -354,11 +360,11 @@ prediction row the random effect of its value of that variable.
 
 With \code{engine = "orm"} or \code{"vglm"}, \code{cluster()} and \code{mix_re()} terms are
 errors, although \code{\link[rms:orm]{rms::orm()}} can fit them from rms version 8.2 on. State
-occupancy probabilities from such a fit would describe only a patient whose
-random effect is 0, which is not the average over patients. With these
-engines, the patient-clustered standard errors described under "Standard
+occupancy probabilities from such a fit would describe only a participant whose
+random effect is 0, which is not the average over participants. With these
+engines, the participant-clustered standard errors described under "Standard
 errors" already allow for correlation between the transitions of one
-patient. \code{mix_re()}, which lets the
+participant. \code{mix_re()}, which lets the
 size of the random effect differ between the first follow-up and later visits,
 is not available for any engine.
 }
@@ -366,10 +372,10 @@ is not available for any engine.
 \subsection{Refits}{
 
 Bootstrap inference (\code{inferences(method = "bootstrap")} and
-\code{method = "fwb"}) and \code{\link[=bootstrap_model_coefs]{bootstrap_model_coefs()}} refit the model to
-resampled patients by calling \code{mostm()} again with the same engine and
-arguments. The refits use the argument values from the original fit, so
-changing a variable after fitting does not change the refits.
+\code{method = "fwb"}) refits the model to resampled participants by calling \code{mostm()}
+again with the same engine and arguments. The refits use the argument values
+from the original fit, so changing a variable after fitting does not change
+the refits.
 
 The state occupancy, inference, and diagnostic functions accept only fits
 made by \code{mostm()}; a model fitted directly with \code{\link[rms:orm]{rms::orm()}},
@@ -377,17 +383,17 @@ made by \code{mostm()}; a model fitted directly with \code{\link[rms:orm]{rms::o
 }
 }
 \examples{
-# Daily states of 100 simulated patients over 10 days: 1 is the best state
+# Daily states of 100 simulated participants over 10 days: 1 is the best state
 # and 8 is death
 trajectories <- sim_markov(
   "actt2",
-  n_patients = 100,
+  n = 100,
   times = 1:10,
   seed = 1
 )
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 
-# State 8, death, is absorbing: patients who reach it stay there.
+# State 8, death, is absorbing: participants who reach it stay there.
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
   data = model_data,
@@ -404,7 +410,7 @@ fit_vglm <- mostm(
   engine = "vglm"
 )
 # Both engines reach the same maximum of the log-likelihood
-c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm$vglm_fit))
+c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm))
 
 # Probability of each state on day 10 with and without treatment. SOPs are
 # calculated one day at a time, so request every day up to day 10.
@@ -424,7 +430,7 @@ if (requireNamespace("rmsb", quietly = TRUE)) {
   # differ between thresholds, and `cppo` sets how: here it grows linearly
   # with the state number of the threshold. Stan's sampling takes about a
   # minute.
-  violet <- sim_markov("violet", n_patients = 60, times = 1:10, seed = 1)
+  violet <- sim_markov("violet", n = 60, times = 1:10, seed = 1)
   violet_data <- prepare_markov_data(violet, absorb = 4)
   fit_blrm <- mostm(
     ordered(y) ~ yprev + time + tx,

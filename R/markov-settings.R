@@ -13,7 +13,7 @@
 
 #' Settings of a fitted model or of one SOP call
 #'
-#' @param id_var,time_var,p_var,p2_var,gap_var Column names: patient ID, visit
+#' @param id_var,time_var,p_var,p2_var,gap_var Column names: participant ID, visit
 #'   time, previous state, state two visits back (`NULL` for first order), and
 #'   elapsed time since the previous visit.
 #' @param y_levels State labels in fitted order.
@@ -103,20 +103,22 @@ markov_set_settings <- function(model, settings) {
   if (!inherits(settings, "markov_settings")) {
     mostr_abort("Internal Markov model settings are invalid.")
   }
+  if (inherits(model, "mostm")) {
+    model$settings <- settings
+    return(model)
+  }
   attr(model, "markov_settings") <- settings
   model
 }
 
-# The settings recorded on a fit. Fits made by `mostm()` store them, and so do
-# the hand-made fits of the package tests (`with_fit_settings()` in
-# `tests/testthat/helper-mocks.R`). Other objects get settings built from the
-# patient ID they record and the default column names, with nothing fixed.
+# The settings recorded on a `mostm` fit (`model$settings`).
 markov_model_settings <- function(model) {
-  settings <- markov_model_metadata_attr(model, "markov_settings")
-  if (inherits(settings, "markov_settings")) {
-    return(settings)
+  if (inherits(model, "mostm") && inherits(model$settings, "markov_settings")) {
+    return(model$settings)
   }
-  markov_settings(id_var = markov_model_id_var(model))
+  mostr_abort(
+    "Expected a `mostm` object with stored Markov model settings."
+  )
 }
 
 # The settings of a SOP, comparison or time result.
@@ -163,10 +165,46 @@ resolve_markov_settings <- function(
       # A wrong number of states is refused here too: the plots that pass
       # `y_levels` would otherwise fail later with an unrelated R error.
       if (!identical(as_state_labels(value), as_state_labels(fit$y_levels))) {
-        stop_y_levels_contradict_fit(value, fit$y_levels)
+        mostr_abort(
+          "`y_levels` must be the fitted model's states in fitted order (",
+          paste(as_state_labels(fit$y_levels), collapse = ", "),
+          "), but it is ",
+          paste(as_state_labels(value), collapse = ", "),
+          ". Leave `y_levels` out to use the fitted states."
+        )
       }
     } else if (!identical(value, fit[[arg]])) {
-      stop_setting_contradicts_fit(arg, value, fit[[arg]])
+      fitted <- fit[[arg]]
+      advice <- if (identical(arg, "p2_var") && is.null(fitted)) {
+        paste0(
+          "The model was fitted as a first-order model. For a second-order model, ",
+          "refit it with `mostm(..., p2_var = ",
+          format_setting_value(value),
+          ")`."
+        )
+      } else {
+        paste0(
+          "Leave `",
+          arg,
+          "` out to use the fit's value, or refit the model with `mostm(..., ",
+          arg,
+          " = ",
+          format_setting_value(value),
+          ")`."
+        )
+      }
+      mostr_abort(
+        "`",
+        arg,
+        " = ",
+        format_setting_value(value),
+        "` does not match the fitted model: `mostm()` fitted it with `",
+        arg,
+        " = ",
+        format_setting_value(fitted),
+        "`. ",
+        advice
+      )
     }
   }
   # `p2_var = NULL` means "as fitted"; on an object without stored settings it
@@ -197,117 +235,19 @@ format_setting_value <- function(value) {
   paste0("\"", value, "\"")
 }
 
-stop_setting_contradicts_fit <- function(arg, value, fitted) {
-  advice <- if (identical(arg, "p2_var") && is.null(fitted)) {
-    paste0(
-      "The model was fitted as a first-order model. For a second-order model, ",
-      "refit it with `mostm(..., p2_var = ",
-      format_setting_value(value),
-      ")`."
-    )
-  } else {
-    paste0(
-      "Leave `",
-      arg,
-      "` out to use the fit's value, or refit the model with `mostm(..., ",
-      arg,
-      " = ",
-      format_setting_value(value),
-      ")`."
-    )
-  }
-  mostr_abort(
-    "`",
-    arg,
-    " = ",
-    format_setting_value(value),
-    "` does not match the fitted model: `mostm()` fitted it with `",
-    arg,
-    " = ",
-    format_setting_value(fitted),
-    "`. ",
-    advice
-  )
-}
-
-stop_y_levels_contradict_fit <- function(value, fitted) {
-  mostr_abort(
-    "`y_levels` must be the fitted model's states in fitted order (",
-    paste(as_state_labels(fitted), collapse = ", "),
-    "), but it is ",
-    paste(as_state_labels(value), collapse = ", "),
-    ". Leave `y_levels` out to use the fitted states."
-  )
-}
-
-# Every fit made by `mostm()` records its states; an object without them can't
-# label the state occupancy probabilities.
-stop_no_fitted_states <- function() {
-  mostr_abort(
-    "The fitted model does not record its states in fitted order. Refit it ",
-    "with `mostm()`."
-  )
-}
-
-# The arguments that the prediction functions (`sops()`, `avg_sops()`,
-# `state_time()`, `avg_state_time()`, `comparisons()`, `avg_comparisons()`,
-# `soprob_markov()`) no longer have, because the fit records them, and
-# `time_covariates`, which was removed.
-markov_removed_fit_arguments <- function() {
-  c(
-    "id_var",
-    "time_var",
-    "p_var",
-    "p2_var",
-    "y_levels",
-    "absorb",
-    "gap_var",
-    "time_covariates"
-  )
-}
-
-# Refuses a removed argument passed to a prediction function. Their `...`
-# would otherwise take it without effect: a call that passes `p2_var` for a
-# model fitted without it would silently predict with the first-order
-# recursion, and one that passes `absorb` would let patients leave a state
-# that the fit does not record as absorbing.
-stop_removed_fit_arguments <- function(...) {
-  supplied <- intersect(...names(), markov_removed_fit_arguments())
-  if (!length(supplied)) {
+# Refuses any unexpected arguments passed through `...` to public prediction
+# functions so misspelled or unsupported arguments fail explicitly rather than
+# being ignored or triggering an unintended fallback.
+check_unused_dots <- function(...) {
+  if (...length() == 0L) {
     return(invisible(NULL))
   }
-  arg <- supplied[[1L]]
-  if (identical(arg, "time_covariates")) {
-    mostr_abort(
-      "`time_covariates` was removed. Write time terms inline in the model ",
-      "formula given to `mostm()`, for example `rcs(time, 4)`, `log(time)` ",
-      "or `pol(time, 2)`; the prediction functions evaluate them at each ",
-      "requested time."
-    )
+  dot_names <- ...names()
+  named <- if (is.null(dot_names)) character() else dot_names[nzchar(dot_names)]
+  if (length(named) > 0L) {
+    mostr_abort("Unused arguments: ", paste(named, collapse = ", "))
   }
-  what <- switch(
-    arg,
-    y_levels = "the fitted model records its states in fitted order",
-    absorb = "the fitted model records the absorbing states given to `mostm()`",
-    paste0("the fitted model records the `", arg, "` given to `mostm()`")
-  )
-  advice <- switch(
-    arg,
-    y_levels = "Leave it out.",
-    absorb = paste0(
-      "Leave it out; to change them, give them to `mostm(absorb = )` and ",
-      "refit."
-    ),
-    "Leave it out; to use another column, give it to `mostm()` and refit."
-  )
-  mostr_abort(
-    "`",
-    arg,
-    "` is not an argument of this function: ",
-    what,
-    ". ",
-    advice
-  )
+  mostr_abort("Unused arguments supplied via `...`.")
 }
 
 # The previous-state columns that `mostm()` records: names of columns of
@@ -335,12 +275,22 @@ validate_mostm_previous_state_vars <- function(p_var, p2_var, data) {
       "\"`."
     )
   }
+  # The default is checked like a supplied name: the fit records it, and
+  # `absorb` is checked against this column.
+  if (!p_var %in% names(data)) {
+    mostr_abort(
+      "The column `p_var = \"",
+      p_var,
+      "\"` is not in `data`. Set `p_var` to the column that holds each ",
+      "participant's previous state (the default is \"yprev\")."
+    )
+  }
   if (!is.null(p2_var) && !p2_var %in% names(data)) {
     mostr_abort(
       "The column `",
       p2_var,
       "` given as `p2_var` is not in `data`. Set `p2_var` to the column ",
-      "that holds each patient's state two visits back."
+      "that holds each participant's state two visits back."
     )
   }
   invisible(NULL)
@@ -418,7 +368,7 @@ validate_mostm_absorb <- function(
       what,
       " (`",
       column,
-      "`). A patient in an absorbing state can't leave it, so these rows ",
+      "`). A participant in an absorbing state can't leave it, so these rows ",
       "are not transitions the model can learn from. Remove them before ",
       "fitting, for example with `data[!data$",
       column,
@@ -433,57 +383,45 @@ validate_mostm_absorb <- function(
   previous_states <- unique(as_state_labels(previous[!is.na(previous)]))
   outcome_only <- setdiff(outcome_states, c(previous_states, absorb_labels))
   if (length(outcome_only)) {
-    warn_outcome_only_states(outcome_only, p_var, absorb_labels)
+    # A state that occurs as an outcome but never as a previous state is often
+    # absorbing, such as death. If it is not named in `absorb`, a numeric
+    # previous state (for example `rcs(yprev, 4)`) extrapolates transitions out
+    # of it: in a simulated trial measured on 2026-11-12, dead participants moved
+    # back to state 7, and the day-14 probability of death was 0.012 instead of
+    # 0.057.
+    several <- length(outcome_only) > 1L
+    quoted <- paste0("\"", outcome_only, "\"")
+    suggestion <- deparse1(c(absorb_labels, outcome_only))
+    warning(warningCondition(
+      paste0(
+        if (several) "The states " else "The state ",
+        format_sop_visit_list(quoted),
+        if (several) " occur" else " occurs",
+        " as an outcome but never as the previous state (`",
+        p_var,
+        "`). ",
+        if (several) "They" else "It",
+        " may be absorbing, such as death; if so, name ",
+        if (several) "them" else "it",
+        " in `absorb`, for example `mostm(..., absorb = ",
+        suggestion,
+        ")`. Otherwise the model may predict transitions out of ",
+        if (several) "them" else "it",
+        ", so that participants who reach ",
+        if (several) "one" else "it",
+        " leave again."
+      ),
+      class = "mostr_warning_outcome_only_states",
+      call = NULL
+    ))
   }
   absorb
-}
-
-# A state that occurs as an outcome but never as a previous state is often
-# absorbing, such as death. If it is not named in `absorb`, a numeric previous
-# state (for example `rcs(yprev, 4)`) extrapolates transitions out of it: in a
-# simulated trial measured on 2026-11-12, dead patients moved back to state 7,
-# and the day-14 probability of death was 0.012 instead of 0.057.
-warn_outcome_only_states <- function(states, p_var, absorb_labels) {
-  several <- length(states) > 1L
-  quoted <- paste0("\"", states, "\"")
-  suggestion <- deparse1(c(absorb_labels, states))
-  warning(warningCondition(
-    paste0(
-      if (several) "The states " else "The state ",
-      format_sop_visit_list(quoted),
-      if (several) " occur" else " occurs",
-      " as an outcome but never as the previous state (`",
-      p_var,
-      "`). ",
-      if (several) "They" else "It",
-      " may be absorbing, such as death; if so, name ",
-      if (several) "them" else "it",
-      " in `absorb`, for example `mostm(..., absorb = ",
-      suggestion,
-      ")`. Otherwise the model may predict transitions out of ",
-      if (several) "them" else "it",
-      ", so that patients who reach ",
-      if (several) "one" else "it",
-      " leave again."
-    ),
-    class = "mostr_warning_outcome_only_states",
-    call = NULL
-  ))
-}
-
-# State labels sorted as numbers when they all are numbers, otherwise as text.
-state_column_labels_sorted <- function(labels) {
-  numbers <- suppressWarnings(as.numeric(labels))
-  if (!anyNA(numbers)) {
-    return(labels[order(numbers)])
-  }
-  sort(labels)
 }
 
 # The gap column given to `mostm()`. The prediction functions set it to the
 # difference between consecutive requested times (the first requested time
 # for the first transition), so the fitted gaps must be the time since each
-# patient's previous row, in the units of the time column. A gap in another
+# participant's previous row, in the units of the time column. A gap in another
 # unit, such as days with time in weeks, would be fitted without error and
 # then predicted on the wrong scale.
 validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
@@ -503,7 +441,7 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
       "The column `",
       gap_var,
       "` given as `gap_var` is not in `data`. Set `gap_var` to the column ",
-      "that holds the time since each patient's previous visit."
+      "that holds the time since each participant's previous visit."
     )
   }
   gap <- data[[gap_var]]
@@ -511,7 +449,7 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
     mostr_abort(
       "The gap column `",
       gap_var,
-      "` must be numeric: it holds the time since each patient's previous ",
+      "` must be numeric: it holds the time since each participant's previous ",
       "visit."
     )
   }
@@ -551,13 +489,13 @@ validate_mostm_gap_var <- function(gap_var, data, id_var, time_var) {
   mostr_abort(
     "The gap column `",
     gap_var,
-    "` must hold the time since the patient's previous row, in the units of ",
+    "` must hold the time since the participant's previous row, in the units of ",
     "`",
     time_var,
     "`, because the prediction functions set it to the difference between ",
     "consecutive requested times. It differs from that difference in ",
     length(bad),
-    " of the rows after a patient's first: for example, patient ",
+    " of the rows after a participant's first: for example, participant ",
     format(id[[first]]),
     " at ",
     time_var,

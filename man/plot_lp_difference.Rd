@@ -14,8 +14,7 @@ plot_lp_difference(
 )
 }
 \arguments{
-\item{model}{A fitted \code{orm}, \code{blrm}, \code{vglm}, or \code{robcov_vglm} Markov
-model.}
+\item{model}{A fitted Markov model returned by \code{\link[=mostm]{mostm()}}.}
 
 \item{newdata}{One-row data frame containing the covariate profile.}
 
@@ -41,7 +40,7 @@ predictor for it.}
 A ggplot object.
 }
 \description{
-\code{plot_lp_difference()} evaluates a fitted ordinal Markov model at one patient
+\code{plot_lp_difference()} evaluates a fitted ordinal Markov model at one participant
 profile and plots differences in the model linear predictor between
 counterfactual levels of one variable over time. The plot is conditional on
 the supplied profile and faceted by previous state.
@@ -49,7 +48,7 @@ the supplied profile and faceted by previous state.
 \details{
 \code{plot_lp_difference()} is model-based only. At minimum, supply \code{model}, a
 one-row \code{newdata}, \code{variables}, and \code{times}. \code{newdata} should contain the
-model covariates for the patient or scenario being plotted; \code{times} and
+model covariates for the participant or scenario being plotted; \code{times} and
 \code{previous_states} define the plotting grid.
 
 The time column, the previous-state column and the states are those of the
@@ -57,9 +56,9 @@ fitted model: the \code{time_var} and \code{p_var} given to \code{\link[=mostm]{
 of the response in fitted order.
 }
 \examples{
-# 200 simulated patients followed for 14 days; state 8, death, is
+# 200 simulated participants followed for 14 days; state 8, death, is
 # absorbing
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 
 # A model in which the treatment effect changes linearly with time

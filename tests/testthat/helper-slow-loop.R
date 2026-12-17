@@ -163,6 +163,9 @@ slow_second_order_sops <- function(
 
 # A row-at-a-time predictor from the fitting package's own predict().
 slow_predictor <- function(fit) {
+  if (inherits(fit, "mostm")) {
+    fit <- fit$fit
+  }
   if (inherits(fit, "robcov_vglm")) {
     fit <- fit$vglm_fit
   }

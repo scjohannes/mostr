@@ -171,7 +171,7 @@ baseline_rows_for_anchor <- function(x) {
 # The states of real-time summaries that start at `baseline_time`: the fitted
 # states and every starting state that is not one of them. A starting state
 # that never occurs as an outcome, such as an admission-only screening state,
-# is not a fitted state, yet its patients occupy it at `baseline_time`.
+# is not a fitted state, yet its participants occupy it at `baseline_time`.
 # Without it the anchor sums to less than one there, and normalising the
 # interpolated SOPs inflates every other state before the first visit
 # (issue #50). Such a state is placed by the levels of the starting-state
@@ -324,7 +324,7 @@ state_distribution_anchor <- function(
     }
 
     probs <- if (p_var %in% names(combo)) {
-      # A scenario that sets the starting state starts every patient there.
+      # A scenario that sets the starting state starts every participant there.
       as.numeric(states == as.character(combo[[p_var]][1L]))
     } else {
       state_idx <- match(as.character(baseline_i[[p_var]]), states)
@@ -917,7 +917,7 @@ interpolated_ci_from_draws <- function(
 #' Interpolate SOPs from Visit Time to Real Time
 #'
 #' Maps visit-scale SOP output from [sops()] or [avg_sops()] to a real elapsed
-#' time scale and linearly interpolates probabilities within patient, state,
+#' time scale and linearly interpolates probabilities within participant, state,
 #' draw, treatment, and strata groups.
 #'
 #' @param x A `markov_sops` or `markov_avg_sops` object.
@@ -950,20 +950,20 @@ interpolated_ci_from_draws <- function(
 #'    to visit `1:4`.
 #' 2. Fit the Markov model with the visit index as a factor.
 #' 3. Compute visit-scale SOPs with [sops()] or [avg_sops()].
-#' 4. Use `interpolate_sops()` or `time_in_state(..., time_map = ...)` for
-#'    real-day summaries.
+#' 4. Use `interpolate_sops()`, or [avg_state_time()] / [state_time()] with
+#'    `time_map`, for real-day summaries.
 #'
 #' With RCT standardization from [avg_sops()], the empirical baseline anchor is
 #' shared across treatment counterfactual groups. When `variables` in
 #' [avg_sops()] sets the previous-state variable (for example `yprev`), every
-#' patient starts in the set state, so the anchor for that scenario gives
+#' participant starts in the set state, so the anchor for that scenario gives
 #' probability 1 to that state and 0 to the others.
 #'
 #' A starting state that never occurs as an outcome, for example a screening
 #' state that exists only at admission, is not one of the model's states, so
 #' [sops()] and [avg_sops()] have no rows for it. With `baseline_time`,
 #' `interpolate_sops()` adds a row for such a state: at `baseline_time` its
-#' probability is the share of patients who start in it (for one profile, 1
+#' probability is the share of participants who start in it (for one profile, 1
 #' if the profile starts there and 0 otherwise), and at every mapped visit it
 #' is 0, because the model never predicts it after the first transition.
 #' Between `baseline_time` and the first visit its probability falls along a
@@ -979,7 +979,7 @@ interpolated_ci_from_draws <- function(
 #' `posterior_summary` in [sops()] or [avg_sops()]) of the interpolated draws,
 #' so at the observed visits it equals the estimate in `x`. Coefficient-only draws treat the empirical baseline anchor
 #' as fixed; empirical FWB and refit-bootstrap draws use the
-#' corresponding draw-specific patient weights or resampled cohort.
+#' corresponding draw-specific participant weights or resampled cohort.
 #' Call [inferences()] before `interpolate_sops()`, not after: inference is
 #' computed at the visits, so `inferences()` refuses interpolated SOPs.
 #' If interval columns are present but stored draws are unavailable,
@@ -990,12 +990,12 @@ interpolated_ci_from_draws <- function(
 #' support.
 #'
 #' @examples
-#' # 200 simulated patients assessed on days 3, 7, 14 and 28. States 1 and 2
+#' # 200 simulated participants assessed on days 3, 7, 14 and 28. States 1 and 2
 #' # are outside hospital, states 3 to 7 in hospital, and state 8 is death.
 #' visit_days <- c(3, 7, 14, 28)
 #' trajectories <- sim_markov(
 #'   "actt2",
-#'   n_patients = 200,
+#'   n = 200,
 #'   times = visit_days,
 #'   seed = 1
 #' )
@@ -1025,7 +1025,7 @@ interpolated_ci_from_draws <- function(
 #' )
 #'
 #' # SOPs on every day from 0 to 28, joining the visits by straight lines.
-#' # On day 0 every patient is in their starting state.
+#' # On day 0 every participant is in their starting state.
 #' daily_sops <- interpolate_sops(
 #'   visit_sops,
 #'   time_map = day_of_visit,

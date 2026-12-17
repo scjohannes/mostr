@@ -29,9 +29,8 @@ global_names <- function() {
   setdiff(ls(globalenv(), all.names = TRUE), ".Random.seed")
 }
 
-test_that("inferences() and bootstrap_model_coefs() have no update_datadist argument", {
+test_that("inferences() has no update_datadist argument", {
   expect_false("update_datadist" %in% names(formals(inferences)))
-  expect_false("update_datadist" %in% names(formals(bootstrap_model_coefs)))
 })
 
 test_that("bootstrap refits of an orm fit ignore and keep a user's datadist", {
@@ -49,14 +48,10 @@ test_that("bootstrap refits of an orm fit ignore and keep a user's datadist", {
       inferences(result, method = method, n_draws = 3, seed = 7)
     )
   }
-  coefs <- function() {
-    withr::with_seed(7, bootstrap_model_coefs(fit, n_draws = 3))
-  }
 
   # Reference results with no `datadist` set.
   withr::local_options(datadist = NULL)
   reference <- list(bootstrap = run("bootstrap"), fwb = run("fwb"))
-  reference_coefs <- coefs()
 
   local_user_datadist()
   names_before <- global_names()
@@ -70,8 +65,6 @@ test_that("bootstrap refits of an orm fit ignore and keep a user's datadist", {
     )
     expect_true(all(is.finite(with_user_datadist$std.error)), info = method)
   }
-  expect_equal(coefs(), reference_coefs)
-  expect_false(anyNA(reference_coefs))
 
   expect_identical(getOption("datadist"), "no_such_dd")
   expect_identical(get("dd", envir = globalenv()), "user's own object")

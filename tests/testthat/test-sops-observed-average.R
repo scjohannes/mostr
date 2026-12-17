@@ -46,13 +46,13 @@ test_that("observed averages retain conditional and unconditional covariance", {
   jacobian <- summed[as.character(seq_len(nrow(average))), , drop = FALSE] /
     length(unique(individual$rowid))
   expected <- jacobian %*% stats::vcov(case$model) %*% t(jacobian)
-  expect_equal(unname(stats::vcov(conditional)), unname(expected))
+  expect_equal(unname(mostr:::delta_vcov(conditional)), unname(expected))
   for (vcov in c("conditional", "unconditional")) {
     result <- inferences(average, method = "delta", vcov = vcov)
     expect_equal(result$estimate, average$estimate)
-    expect_equal(unname(diag(stats::vcov(result))), result$std.error^2)
+    expect_equal(unname(diag(mostr:::delta_vcov(result))), result$std.error^2)
     expect_equal(all(is.finite(result$std.error)), TRUE)
-    sums <- rowsum(stats::vcov(result), result$time)
+    sums <- rowsum(mostr:::delta_vcov(result), result$time)
     expect_equal(
       unname(sums),
       matrix(0, nrow(sums), ncol(sums)),

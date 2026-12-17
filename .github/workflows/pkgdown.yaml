@@ -32,11 +32,16 @@ jobs:
       - name: Preinstall rmsb build helper
         shell: Rscript {0}
         run: install.packages("rstantools")
+      # RcppEigen 0.5.0.1-1 (Eigen 5) breaks Linux source compilation of
+      # rmsb 2.0-0 against StanHeaders 2.39.2 (missing packetSegment on
+      # stan::math::Holder). Pin RcppEigen 0.3.4.0.2 on Linux until
+      # StanHeaders/rmsb binaries catch up.
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           extra-packages: |
             any::pkgdown
             any::rstantools
+            RcppEigen@0.3.4.0.2
             local::.
           needs: website
       # pkgdown publishes every top-level .md file and has no option to skip

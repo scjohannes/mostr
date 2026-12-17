@@ -60,8 +60,8 @@ delta_comparison_factor_case <- local({
         visits = visits,
         time_map = stats::setNames(c(3, 7, 14, 21), visits),
         target_times = 1:21,
-        y_levels = fit$yunique,
-        covariance = fit$var
+        y_levels = fit$fit$yunique,
+        covariance = stats::vcov(fit)
       )
     }
     value
@@ -440,7 +440,7 @@ test_that("unconditional comparisons retain transformed stacked influence", {
 
   expect_identical(analytical$representation, "influence")
   expect_equal(
-    unname(stats::vcov(inferred, rows = rows)),
+    unname(mostr:::delta_vcov(inferred, rows = rows)),
     unname(expected),
     tolerance = 1e-12
   )
@@ -602,10 +602,10 @@ test_that("large SOP comparison grids avoid the dense operator allocation", {
   )
   rows <- c(5L, 1L, 5L)
   expect_equal(
-    unname(stats::vcov(object, rows = rows)),
+    unname(mostr:::delta_vcov(object, rows = rows)),
     tcrossprod(jacobian[rows, ])
   )
-  condition <- tryCatch(stats::vcov(object), error = identity)
+  condition <- tryCatch(mostr:::delta_vcov(object), error = identity)
   expect_s3_class(condition, "mostr_delta_too_large")
   influence <- matrix(seq_len(5L * nrow(object)) / 100, nrow = 5)
   attr(object, "analytical") <- list(
@@ -614,9 +614,9 @@ test_that("large SOP comparison grids avoid the dense operator allocation", {
     row_key = as.character(seq_len(nrow(object)))
   )
   expect_equal(
-    unname(stats::vcov(object, rows = rows)),
+    unname(mostr:::delta_vcov(object, rows = rows)),
     stats::cov(influence[, rows]) / 5
   )
-  condition <- tryCatch(stats::vcov(object), error = identity)
+  condition <- tryCatch(mostr:::delta_vcov(object), error = identity)
   expect_s3_class(condition, "mostr_delta_too_large")
 })

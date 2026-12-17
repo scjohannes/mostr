@@ -4,17 +4,17 @@
 #'
 #' Estimates the average total time spent in each state over the requested
 #' follow-up period, including time accumulated across repeated visits to a
-#' state. With `variables = NULL`, averages over patients using their observed
+#' state. With `variables = NULL`, averages over participants using their observed
 #' starting states and covariates. Supply `variables` to calculate averages
 #' under specified counterfactual scenarios. [state_time()] gives each
-#' patient's time before averaging.
+#' participant's time before averaging.
 #'
 #' @inheritParams avg_sops
 #' @inheritParams avg_comparisons
 #' @param variables Optional covariates to set before averaging: a named list
 #'   of values, for example `list(tx = c(0, 1))` for average times under each
 #'   treatment, or bare names such as `"tx"`, whose values are chosen as in
-#'   [avg_sops()]. The default, `NULL`, uses each patient's observed
+#'   [avg_sops()]. The default, `NULL`, uses each participant's observed
 #'   covariates. The model's time column and its `gap_var` column cannot be
 #'   set: they are set at each visit from `times`, and `time_map` gives the
 #'   elapsed time of each visit.
@@ -22,7 +22,7 @@
 #'   default) averages over all profiles, and a character vector of column
 #'   names averages within the groups those columns define, using each
 #'   profile's observed values. A `by` column must have no missing values
-#'   among the averaged profiles; drop or impute those patients first, in
+#'   among the averaged profiles; drop or impute those participants first, in
 #'   `newdata` or in the data given to [mostm()]. As in [avg_sops()], `by`
 #'   cannot name a
 #'   variable that `variables` also sets; copy the column first, for example
@@ -46,9 +46,9 @@
 #'   elapsed time of each visit label, for example
 #'   `c("1" = 3, "2" = 7, "3" = 14)` for visits on days 3, 7, and 14. Supplying
 #'   it measures time on this elapsed-time scale instead of counting visits.
-#' @param baseline_time Elapsed time at which patients are in their starting
+#' @param baseline_time Elapsed time at which participants are in their starting
 #'   state, used only with `time_map`. The default `0` means that totals are
-#'   counted from time 0, when each patient is in their starting state. Set it
+#'   counted from time 0, when each participant is in their starting state. Set it
 #'   to `NULL` to count from the first mapped visit instead. Supplying a value
 #'   without `time_map` is an error.
 #' @param target_times Optional numeric vector of elapsed times, requiring
@@ -80,18 +80,18 @@
 #' With `time_map`, visits are placed on the elapsed-time scale. Occupancy
 #' probabilities are joined by straight lines between the mapped times, and
 #' the total is the area under that curve. By default the curve starts at
-#' `baseline_time`, where each patient is in their observed starting state, so
+#' `baseline_time`, where each participant is in their observed starting state, so
 #' the interval before the first visit is included. For example, with visits
 #' on days 3, 7, 14, and 28 and `baseline_time = 0`, totals cover days 0 to 28.
 #'
-#' Some patients may start in a state that never occurs as an outcome, for
+#' Some participants may start in a state that never occurs as an outcome, for
 #' example a screening state that exists only at admission. The model does not
 #' predict such a state, so it has no occupancy probabilities at the visits,
-#' but patients spend the time from `baseline_time` to the first visit
+#' but participants spend the time from `baseline_time` to the first visit
 #' partly in it. With `time_map` and `baseline_time`, such a state therefore
-#' gets its own total: its probability is the share of patients who start in
+#' gets its own total: its probability is the share of participants who start in
 #' it at `baseline_time` and 0 at every visit. For example, if a quarter of
-#' the patients start in it and the first visit is on day 3, its total is
+#' the participants start in it and the first visit is on day 3, its total is
 #' 0.25 times 3 / 2 = 0.375 days. `state_sets` may name it, and the totals of
 #' all states add up to the whole period. Without `time_map`, or with
 #' `baseline_time = NULL`, the totals cover the visits only and such a state
@@ -99,41 +99,30 @@
 #'
 #' The average gives every profile the same weight. Case weights given to
 #' [mostm()] with `weights` are used only to fit the model, not in this
-#' average, so the result is not the same as repeating each patient according
+#' average, so the result is not the same as repeating each participant according
 #' to their weight.
 #'
-#' `inferences(method = "delta")` provides analytical standard errors and
-#' confidence intervals of the form estimate plus or minus a normal quantile
-#' times the standard error. These intervals are not restricted to the
-#' possible range of time and can, for example, extend below zero. Its default
-#' `vcov = "unconditional"` accounts for coefficient estimation and for which
-#' patients were sampled, including their observed starting states. Use
-#' `vcov = "conditional"` to treat the patients' starting states and
-#' covariates as given and account only for coefficient estimation. Supplied
-#' `newdata`, and models fitted with case weights, require conditional
-#' variance. When `variables` sets the
-#' previous-state variable (a counterfactual starting state), the baseline
-#' starts in that state and only conditional variance is available
-#' (`method = "delta", vcov = "conditional"` or `method = "mvn"`). The
-#' analytical method supports first-order full proportional-odds frequentist
-#' models; analytical inference with `by` is not supported. See [inferences()]
-#' for additional model restrictions.
-#'
-#' Extract the analytical covariance matrix with `vcov(result)`. It contains a
-#' covariance for every pair of rows, including different state sets and
-#' counterfactual scenarios. Its diagonal entries are variances; their square
-#' roots are the reported standard errors.
-#'
-#' The simulation and resampling methods of [inferences()] differ in which
-#' sources of uncertainty they include:
-#' * `method = "mvn"` draws model coefficients from their estimated
-#'   multivariate normal distribution and keeps the patients, and therefore
-#'   the distribution of starting states, fixed. It is comparable to
-#'   conditional variance, so its intervals are typically narrower than the
-#'   default analytical intervals.
+#' For frequentist models, pass the result to [inferences()] for confidence
+#' intervals. Its methods differ in which sources of uncertainty they include:
+#' * `method = "mvn"` (the default) draws model coefficients from their
+#'   estimated multivariate normal distribution and keeps the participants, and
+#'   therefore their starting states and covariates, fixed (conditional
+#'   variance).
+#' * `method = "delta"` provides deterministic analytical standard errors and
+#'   symmetric normal (Wald) confidence intervals for first-order full
+#'   proportional-odds frequentist models (without `by`). Its default
+#'   `vcov = "unconditional"` accounts for both coefficient estimation and
+#'   participant sampling (including observed starting states);
+#'   `vcov = "conditional"` treats starting states and covariates as given.
+#'   Supplied `newdata`, case weights, and counterfactual starting states
+#'   require conditional variance.
 #' * `method = "bootstrap"` and `method = "fwb"` (fractional weighted
-#'   bootstrap) re-draw or re-weight patients, including their starting
-#'   states. They are comparable to unconditional variance.
+#'   bootstrap) refit the model on resampled or re-weighted participants,
+#'   accounting for both coefficient estimation and participant sampling
+#'   (unconditional variance) when `newdata` is omitted. When `variables`
+#'   sets the previous-state variable (a counterfactual starting state), only
+#'   conditional variance (`method = "delta", vcov = "conditional"` or
+#'   `method = "mvn"`) is supported.
 #'
 #' Each of these methods, and posterior summaries for `blrm` models, first
 #' converts every draw of occupancy probabilities into time totals and then
@@ -144,11 +133,11 @@
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
 #'
-#' @seealso [avg_sops()], [avg_comparisons()], [time_in_state()], [inferences()]
+#' @seealso [avg_sops()], [state_time()], [avg_comparisons()], [inferences()]
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -158,11 +147,16 @@
 #' )
 #'
 #' # Expected number of days in each state over days 1 to 14, averaged over
-#' # the fitted patients' own starting states and treatments, with confidence
-#' # intervals from the delta method
-#' inferences(avg_state_time(fit, times = 1:14), method = "delta")
+#' # the fitted participants' own starting states and treatments, with intervals
+#' # from 20 draws of the coefficients; use 1000 or more in an analysis
+#' inferences(
+#'   avg_state_time(fit, times = 1:14),
+#'   method = "mvn",
+#'   n_draws = 20,
+#'   seed = 1
+#' )
 #'
-#' # Days outside hospital and days in hospital, with all patients under
+#' # Days outside hospital and days in hospital, with all participants under
 #' # control and then all under treatment
 #' days_by_arm <- avg_state_time(
 #'   fit,
@@ -171,7 +165,7 @@
 #'   times = 1:14,
 #'   time_unit = "days"
 #' )
-#' inferences(days_by_arm, method = "delta")
+#' inferences(days_by_arm, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' @export
 avg_state_time <- function(
@@ -193,7 +187,7 @@ avg_state_time <- function(
   return_draws = FALSE,
   ...
 ) {
-  stop_removed_fit_arguments(...)
+  check_unused_dots(...)
   stop_include_re_without_blrm(model, include_re)
   validate_state_time_arguments(
     times,
@@ -274,7 +268,7 @@ avg_state_time <- function(
     seed = seed,
     posterior_summary = posterior_summary,
     conf_level = conf_level,
-    return_draws = inherits(model, "blrm"),
+    return_draws = is_blrm_model(model),
     extra_args = extra_args
   )
   state_sets <- normalize_comparison_state_sets(

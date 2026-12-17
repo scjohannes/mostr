@@ -48,12 +48,12 @@ test_that("errors from public calls name the exported function the user called",
   exports <- getNamespaceExports("mostr")
 
   condition <- tryCatch(
-    sim_markov(preset = "violet", n_patients = -1),
+    sim_markov(preset = "violet", n = -1),
     error = identity
   )
   expect_s3_class(condition, "mostr_error")
   expect_identical(error_call_name(condition), "sim_markov")
-  expect_snapshot(sim_markov(preset = "violet", n_patients = -1), error = TRUE)
+  expect_snapshot(sim_markov(preset = "violet", n = -1), error = TRUE)
 
   # Written in user code, the inner call is the one reported, even though
   # `inferences()` evaluates it.
@@ -81,4 +81,32 @@ test_that("R code raises errors with mostr_abort(), not stop()", {
     logical(1)
   )
   expect_identical(names(calls_stop)[calls_stop], character())
+})
+
+test_that("mostr_const(), mostr_option(), and mostr_state() report caller on unknown keys", {
+  call_bad_const <- function() mostr:::mostr_const("not_a_constant")
+  call_bad_option <- function() mostr:::mostr_option("not_an_option")
+  call_bad_state <- function() mostr:::mostr_state("not_a_state")
+  call_bad_with_state <- function() {
+    mostr:::with_mostr_state("not_a_state", TRUE, 1L)
+  }
+
+  cases <- list(
+    list(expr = quote(call_bad_const()), expected = "call_bad_const", pattern = "Unknown mostr constant key"),
+    list(expr = quote(call_bad_option()), expected = "call_bad_option", pattern = "Unknown mostr option key"),
+    list(expr = quote(call_bad_state()), expected = "call_bad_state", pattern = "Unknown mostr state key"),
+    list(expr = quote(call_bad_with_state()), expected = "call_bad_with_state", pattern = "Unknown mostr state key")
+  )
+
+  for (case in cases) {
+    condition <- tryCatch(eval(case$expr), error = identity)
+    expect_s3_class(condition, "mostr_error")
+    expect_match(conditionMessage(condition), case$pattern, fixed = TRUE)
+    expect_identical(error_call_name(condition), case$expected)
+  }
+
+  call_non_string_key <- function() mostr:::mostr_const(NA_character_)
+  condition <- tryCatch(call_non_string_key(), error = identity)
+  expect_s3_class(condition, "mostr_error")
+  expect_identical(error_call_name(condition), "call_non_string_key")
 })

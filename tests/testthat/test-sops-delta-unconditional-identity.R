@@ -33,16 +33,20 @@ identity_state_sets <- list(low = c("1", "2"), dead = "4")
 # Summed likelihood scores per patient (rows in starting-profile order) and the
 # bread B, so that the coefficient influence of patient i is n * B s_i.
 identity_coefficient_parts <- function(fit) {
-  if (inherits(fit, "robcov_vglm")) {
-    row_scores <- compute_scores_vglm(fit$vglm_fit)
-    bread <- compute_observed_bread_vglm(fit$vglm_fit)$bread
-  } else {
-    row_scores <- compute_scores_orm(fit)
-    bread <- orm_model_bread(fit)$bread
+  raw <- if (inherits(fit, "mostm")) fit$fit else fit
+  if (inherits(raw, "robcov_vglm")) {
+    raw <- raw$vglm_fit
   }
-  fitted_rows <- attr(fit, "markov_data")
+  if (inherits(raw, "vglm")) {
+    row_scores <- compute_scores_vglm(raw)
+    bread <- compute_observed_bread_vglm(raw)$bread
+  } else {
+    row_scores <- compute_scores_orm(raw)
+    bread <- orm_model_bread(raw)$bread
+  }
+  fitted_rows <- fit$data$fit
   stopifnot(nrow(fitted_rows) == nrow(row_scores))
-  ids <- as.character(attr(fit, "markov_starting_profile_data")$id)
+  ids <- as.character(fit$data$starting_profiles$id)
   scores <- rowsum(row_scores, as.character(fitted_rows$id), reorder = FALSE)
   scores <- scores[ids, , drop = FALSE]
   list(scores = scores, bread = bread[colnames(scores), colnames(scores)])
@@ -69,7 +73,7 @@ identity_sum <- function(conditional, values, coefficient) {
     coefficient$bread %*%
     t(jacobian[, colnames(coefficient$scores), drop = FALSE])
   cross <- stats::cov(values, influence)
-  unname(stats::vcov(conditional)) +
+  unname(mostr:::delta_vcov(conditional)) +
     stats::cov(values) / n +
     (cross + t(cross)) / n
 }
@@ -82,7 +86,7 @@ expect_unconditional_identity <- function(point, values, coefficient, label) {
 
   conditional <- inferences(point, method = "delta", vcov = "conditional")
   unconditional <- inferences(point, method = "delta", vcov = "unconditional")
-  actual <- unname(stats::vcov(unconditional))
+  actual <- unname(mostr:::delta_vcov(unconditional))
   expected <- identity_sum(conditional, values, coefficient)
   scale <- max(abs(actual))
   expect_lt(max(abs(actual - expected)) / scale, 1e-8, label = label)
@@ -90,7 +94,7 @@ expect_unconditional_identity <- function(point, values, coefficient, label) {
   # The cross term is far above rounding here (0.3% to 2.4% of the largest
   # entry), so leaving it out would fail.
   n <- nrow(values)
-  without_cross <- unname(stats::vcov(conditional)) + stats::cov(values) / n
+  without_cross <- unname(mostr:::delta_vcov(conditional)) + stats::cov(values) / n
   expect_gt(max(abs(actual - without_cross)) / scale, 1e-3, label = label)
 }
 
@@ -102,7 +106,7 @@ test_that("unconditional variance is conditional variance plus the patient terms
   for (cell in identity_cells()) {
     fit <- grid_fit(cell)
     label <- grid_label(cell)
-    profiles <- attr(fit, "markov_starting_profile_data")
+    profiles <- fit$data$starting_profiles
     ids <- as.character(profiles$id)
     coefficient <- identity_coefficient_parts(fit)
 

@@ -66,35 +66,31 @@ test_that("backend orm spline covariance labels preserve coefficient order", {
   expected <- diag(seq_len(q))
 
   unnamed_fit <- fit
-  unnamed_fit$var <- expected
-  unnamed_fit$orig.var <- expected
-  unnamed_metadata <- attr(unnamed_fit, "markov_robust_covariance")
-  unnamed_metadata$covariance_identity <- expected
-  attr(unnamed_fit, "markov_robust_covariance") <- unnamed_metadata
+  unnamed_fit$vcov$robust <- expected
+  unnamed_fit$vcov$model <- expected
+  unnamed_fit$vcov$info$covariance_identity <- expected
   unnamed <- get_delta_cluster_vcov(unnamed_fit)
   expect_identical(rownames(unnamed$vcov), coefficient_names)
   expect_identical(colnames(unnamed$vcov), coefficient_names)
   expect_identical(unname(diag(unnamed$vcov)), as.numeric(seq_len(q)))
 
   rms_names <- c(
-    coefficient_names[seq_len(fit$non.slopes)],
-    fit$Design$mmcolnames
+    coefficient_names[seq_len(fit$fit$non.slopes)],
+    fit$fit$Design$mmcolnames
   )
   aliased_fit <- fit
-  aliased_fit$var <- expected
-  aliased_fit$orig.var <- expected
-  dimnames(aliased_fit$var) <- list(rms_names, rms_names)
-  dimnames(aliased_fit$orig.var) <- list(rms_names, rms_names)
-  aliased_metadata <- attr(aliased_fit, "markov_robust_covariance")
-  aliased_metadata$covariance_identity <- aliased_fit$var
-  attr(aliased_fit, "markov_robust_covariance") <- aliased_metadata
+  aliased_fit$vcov$robust <- expected
+  aliased_fit$vcov$model <- expected
+  dimnames(aliased_fit$vcov$robust) <- list(rms_names, rms_names)
+  dimnames(aliased_fit$vcov$model) <- list(rms_names, rms_names)
+  aliased_fit$vcov$info$covariance_identity <- aliased_fit$vcov$robust
   aliased <- get_delta_cluster_vcov(aliased_fit)
   expect_identical(rownames(aliased$vcov), coefficient_names)
   expect_identical(colnames(aliased$vcov), coefficient_names)
   expect_identical(unname(diag(aliased$vcov)), as.numeric(seq_len(q)))
 
   condition <- tryCatch(
-    get_delta_cluster_vcov(fit, vcov = aliased_fit$var),
+    get_delta_cluster_vcov(fit, vcov = aliased_fit$vcov$robust),
     error = identity
   )
   expect_s3_class(condition, "error")

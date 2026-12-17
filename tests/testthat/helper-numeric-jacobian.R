@@ -42,8 +42,8 @@ central_difference_jacobian <- function(
 # differentiate, and the model's coefficients are nudged with `set_coef()`.
 numeric_jacobian <- function(model, estimates, step = .Machine$double.eps^(1 / 3)) {
   central_difference_jacobian(
-    function(coefficients) estimates(set_coef(model, coefficients)),
-    get_coef(model),
+    function(coefficients) estimates(mostr:::set_coef(model, coefficients)),
+    mostr:::get_coef(model),
     step = step
   )
 }

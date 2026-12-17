@@ -184,7 +184,7 @@ delta_resolve_rows <- function(current, rows = NULL) {
 }
 
 # Internal inspection helper: the unconditional Jacobian contains only the
-# coefficient derivative, not the complete patient influence representation.
+# coefficient derivative, not the complete participant influence representation.
 get_jacobian <- function(x, rows = NULL) {
   analytical <- delta_analytical(x)
   current <- delta_current_rows(x, analytical)
@@ -210,17 +210,17 @@ delta_vcov <- function(object, rows = NULL) {
 
   if (identical(analytical$representation, "influence")) {
     n <- nrow(analytical$influence)
-    # A sample covariance over patients needs at least two of them.
+    # A sample covariance over participants needs at least two of them.
     if (n < 2L) {
       mostr_abort(
-        "Unconditional analytical covariance requires at least two patients."
+        "Unconditional analytical covariance requires at least two participants."
       )
     }
     required <- (as.double(n) * m + as.double(m) * m) * 8
     delta_assert_bytes(required, "The requested analytical covariance block")
     influence <- analytical$influence[, index, drop = FALSE]
     # The estimator of delta_stacked_influence(): the sample covariance of the
-    # patients' influence values divided by n, so the diagonal reproduces the
+    # participants' influence values divided by n, so the diagonal reproduces the
     # stored standard errors.
     out <- stats::cov(influence) / n
   } else {
@@ -240,66 +240,29 @@ delta_vcov <- function(object, rows = NULL) {
   out
 }
 
-#' Analytical Covariance for SOPs, Average Times, and Comparisons
-#'
-#' Materializes a selected covariance block from the low-rank analytical state
-#' retained by `inferences(method = "delta")`.
-#' Returns the conditional or unconditional covariance selected by the `vcov`
-#' argument to [inferences()]; it does not change that choice. Conditional
-#' covariance accounts for coefficient estimation with prediction covariates
-#' treated as given. Unconditional covariance also accounts for sampling the
-#' patients used in the average. Bootstrap and MVN results are not supported.
-#' With `rows = NULL`, the full dense covariance matrix is requested and its
-#' storage grows quadratically with the number of result cells. Use `rows` to
-#' extract smaller blocks within the analytical memory limit. Standard errors
-#' are computed without materializing the full covariance matrix.
-#' You may filter or sort the result before calling `vcov()`: the matrix
-#' follows the rows of `object` as you pass it, so the square roots of its
-#' diagonal entries equal the `std.error` column.
-#'
-#' @param object A `markov_sops`, `markov_avg_sops`, `markov_state_time`,
-#'   `markov_avg_state_time`, `markov_comparisons`, or `markov_avg_comparisons`
-#'   object returned by `inferences(method = "delta")`, possibly with rows
-#'   filtered, sorted, or repeated.
-#' @param rows Optional selection of rows of `object` as passed: row numbers,
-#'   a logical vector with one value per row of `object`, or the row names of
-#'   a matrix returned by an earlier `vcov()` call. `NULL` returns every row.
-#'   Rows whose identifying columns (such as `time` or `state`) were changed
-#'   after `inferences()` raise an error; rerun `inferences()` instead.
-#' @param ... Reserved for the `stats::vcov()` generic.
-#'
-#' @return A symmetric covariance matrix for the selected result cells.
-#' @export
+# Internal covariance wrappers for analytical delta results.
+# Analytical delta inference is internal in v1.0; use `delta_vcov(object, rows)`
+# directly from internal callers and tests.
 vcov.markov_sops <- function(object, rows = NULL, ...) {
   delta_vcov(object, rows = rows)
 }
 
-#' @rdname vcov.markov_sops
-#' @export
 vcov.markov_avg_sops <- function(object, rows = NULL, ...) {
   delta_vcov(object, rows = rows)
 }
 
-#' @rdname vcov.markov_sops
-#' @export
 vcov.markov_comparisons <- function(object, rows = NULL, ...) {
   delta_vcov(object, rows = rows)
 }
 
-#' @rdname vcov.markov_sops
-#' @export
 vcov.markov_avg_comparisons <- function(object, rows = NULL, ...) {
   delta_vcov(object, rows = rows)
 }
 
-#' @rdname vcov.markov_sops
-#' @export
 vcov.markov_state_time <- function(object, rows = NULL, ...) {
   delta_vcov(object, rows = rows)
 }
 
-#' @rdname vcov.markov_sops
-#' @export
 vcov.markov_avg_state_time <- function(object, rows = NULL, ...) {
   delta_vcov(object, rows = rows)
 }

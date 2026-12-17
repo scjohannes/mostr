@@ -7,40 +7,7 @@
 # about 12,000. Real use was about 7x the checked arrays, so this is not a bound
 # on total memory.
 delta_max_bytes <- function() {
-  value <- getOption("mostr.delta_max_bytes", 256 * 1024^2)
-  if (
-    length(value) != 1L ||
-      !is.numeric(value) ||
-      is.na(value) ||
-      !is.finite(value) ||
-      value <= 0
-  ) {
-    mostr_abort(
-      "Option `mostr.delta_max_bytes` must be a positive finite number."
-    )
-  }
-  as.double(value)
-}
-
-stop_sop_delta_too_large <- function(required_bytes, max_bytes, purpose) {
-  message <- paste0(
-    purpose,
-    " requires ",
-    format(required_bytes, scientific = FALSE, trim = TRUE),
-    " bytes, above the analytical delta-method limit of ",
-    format(max_bytes, scientific = FALSE, trim = TRUE),
-    " bytes. Increase option `mostr.delta_max_bytes` only if the ",
-    "required allocation is acceptable."
-  )
-  mostr_abort(
-    message,
-    class = "mostr_delta_too_large",
-    data = list(
-      required_bytes = as.double(required_bytes),
-      max_bytes = as.double(max_bytes),
-      purpose = purpose
-    )
-  )
+  mostr_option("delta_max_bytes")
 }
 
 delta_assert_bytes <- function(
@@ -61,6 +28,12 @@ delta_assert_bytes <- function(
 }
 
 sop_delta_backend_model <- function(model) {
+  if (inherits(model, "mostm")) {
+    if (is.null(model$fit)) {
+      mostr_abort("A `mostm` model must retain its underlying engine fit.")
+    }
+    return(model$fit)
+  }
   if (inherits(model, "robcov_vglm")) {
     if (is.null(model$vglm_fit) || !inherits(model$vglm_fit, "vglm")) {
       mostr_abort(
@@ -203,14 +176,14 @@ get_effective_coef_map <- function(model) {
     )
   } else {
     mostr_abort(
-      "Analytical SOP inference supports only `vglm`, `robcov_vglm`, and `orm` models."
+      "Analytical SOP inference supports only frequentist `vglm` and `orm` models."
     )
   }
 
   gamma <- if (inherits(backend, "vglm")) {
     t(stats::coef(backend, matrix = TRUE))
   } else {
-    get_effective_coefs(backend, beta = coef)
+    model_gamma_matrix(backend, beta = coef)
   }
   mapped_gamma <- matrix(
     drop(map %*% coef),
@@ -247,7 +220,7 @@ sop_delta_condition <- function(message, class, ...) {
 }
 
 sop_delta_validate_plan <- function(plan, model, map, coef) {
-  if (!inherits(plan, "markov_sop_exec_plan") || !identical(plan$version, 1L)) {
+  if (!inherits(plan, "markov_sop_exec_plan")) {
     mostr_abort("Invalid or unsupported SOP execution plan.")
   }
   if (!identical(plan$recursion_order, 1L)) {

@@ -19,7 +19,7 @@ A data frame with columns:
 \item draw: Draw-specific estimate of the requested quantity
 \item estimate: The original point estimate from the model
 \item conf.low, conf.high, std.error: Summary statistics from the point estimate object
-\item fwb_weight: Optional draw-specific patient weight
+\item fwb_weight: Optional draw-specific participant weight
 for eligible stored-data \code{sops()} or \code{\link[=comparisons]{comparisons()}} draws
 \item Additional columns from the original object (covariates, etc.)
 }
@@ -37,11 +37,11 @@ It performs a join between the draws and the point estimate object to ensure
 that all metadata is preserved. To avoid conflict, the \code{estimate} column from
 the draws is renamed to \code{draw}.
 
-Draw-specific patient weights are included only when they are meaningful for
+Draw-specific participant weights are included only when they are meaningful for
 manual downstream averaging: \code{sops()} and \code{\link[=comparisons]{comparisons()}} output
 from FWB on the stored empirical prediction cohort. For
 \code{\link[=comparisons]{comparisons()}} draws, the weighted mean of a draw's comparisons,
-\eqn{\sum_i w_i x_i / \sum_i w_i} over patients \eqn{i} with weights
+\eqn{\sum_i w_i x_i / \sum_i w_i} over participants \eqn{i} with weights
 \eqn{w_i} and draw values \eqn{x_i}, reproduces the corresponding
 \code{\link[=avg_comparisons]{avg_comparisons()}} draw. They are not included for
 \code{avg_sops()} because its draws are already averaged, and
@@ -50,9 +50,9 @@ prediction profiles. The column name \code{fwb_weight} is reserved for these dra
 weights when they are attached.
 }
 \examples{
-# 200 simulated patients followed for 14 days; state 8, death, is
+# 200 simulated participants followed for 14 days; state 8, death, is
 # absorbing
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,

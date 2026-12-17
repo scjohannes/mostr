@@ -21,7 +21,7 @@ local_robcov_orm_case <- local({
 })
 
 orm_test_row_loglik <- function(model, row, coefficient) {
-  gamma <- get_effective_coefs(model, beta = coefficient)
+  gamma <- mostr:::model_gamma_matrix(model, beta = coefficient)
   design <- cbind("(Intercept)" = 1, as.matrix(model$x))
   design <- design[, colnames(gamma), drop = FALSE]
   eta <- design[row, , drop = FALSE] %*% t(gamma)
@@ -30,7 +30,7 @@ orm_test_row_loglik <- function(model, row, coefficient) {
     as_state_labels(model$y[row]),
     as_state_labels(model$yunique)
   )
-  weight <- orm_case_weights(model, nrow(model$x))[row]
+  weight <- validate_orm_case_weights(model, nrow(model$x))[row]
   weight * log(probabilities[1L, response_index])
 }
 
@@ -82,13 +82,13 @@ test_that("orm robust covariance is preserved when time units change", {
   units <- ifelse(names(stats::coef(minutes)) == "minutes", 1440, 1)
 
   expect_equal(
-    unname(minutes$orig.var * outer(units, units)),
-    unname(days$orig.var),
+    unname(stats::vcov(minutes, type = "model") * outer(units, units)),
+    unname(stats::vcov(days, type = "model")),
     tolerance = 1e-7
   )
   expect_equal(
-    unname(minutes$var * outer(units, units)),
-    unname(days$var),
+    unname(stats::vcov(minutes) * outer(units, units)),
+    unname(stats::vcov(days)),
     tolerance = 1e-7
   )
 })
@@ -143,7 +143,7 @@ test_that("orm small-sample and cluster corrections count only represented rows 
     label <- correction_case$label
     fit <- correction_case$fit
     cluster <- case$data$id
-    represented <- orm_case_weights(fit, nrow(fit$x)) > 0
+    represented <- validate_orm_case_weights(fit, nrow(fit$x)) > 0
     represented_clusters <- unique(cluster[represented])
     n_represented <- sum(represented)
     n_clusters <- length(represented_clusters)
@@ -217,17 +217,16 @@ test_that("the orm engine stores package robust covariance metadata by default",
     id_var = "id",
     absorb = 6
   )
-  metadata <- attr(fit, "markov_robust_covariance")
+  metadata <- fit$vcov$info
   n_clusters <- length(unique(case$data$id))
 
-  expect_s3_class(fit, "orm")
-  expect_equal(metadata$implementation, "mostr::robcov_orm")
-  expect_equal(metadata$backend, "orm")
+  expect_s3_class(fit, c("mostm_orm", "mostm"))
   expect_equal(metadata$type, "HC0")
   expect_true(metadata$cadjust)
   expect_equal(metadata$n_clusters, n_clusters)
   expect_equal(metadata$adjustment_factor, n_clusters / (n_clusters - 1))
-  expect_identical(metadata$covariance_identity, fit$var)
+  expect_false(is.null(fit$vcov$robust))
+  expect_false(is.null(fit$vcov$model))
 })
 
 test_that("weighted orm scores equal numerical weighted row likelihood derivatives", {
@@ -421,7 +420,7 @@ test_that("orm robust covariance explains failed fits", {
   failed <- structure(list(fail = TRUE), class = "orm")
   expect_error(robcov_orm(failed, 1:2), "could not fit the model", fixed = TRUE)
   expect_error(
-    get_vcov_robust(failed, cluster = 1:2),
+    mostr:::get_vcov_robust(failed, cluster = 1:2),
     "could not fit the model",
     fixed = TRUE
   )
@@ -454,7 +453,7 @@ test_that("orm robust covariance rejects fits that hold random effects", {
     fixed = TRUE
   )
   expect_error(
-    get_vcov_robust(random_intercept, cluster = case$data$id),
+    mostr:::get_vcov_robust(random_intercept, cluster = case$data$id),
     "random effects",
     fixed = TRUE
   )
@@ -577,9 +576,9 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     cadjust = FALSE
   )
 
-  expect_identical(get_vcov_robust(stored), stored$var)
+  expect_identical(mostr:::get_vcov_robust(stored), stored$var)
   expect_equal(
-    get_vcov_robust(stored, cluster = case$data$id),
+    mostr:::get_vcov_robust(stored, cluster = case$data$id),
     stored$var,
     tolerance = 1e-12
   )
@@ -591,7 +590,7 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     cadjust = FALSE
   )$var
   expect_equal(
-    get_vcov_robust(
+    mostr:::get_vcov_robust(
       stored,
       cluster = case$data$id,
       type = "HC0"
@@ -607,7 +606,7 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     cadjust = TRUE
   )$var
   expect_equal(
-    get_vcov_robust(
+    mostr:::get_vcov_robust(
       stored,
       cluster = case$data$id,
       cadjust = TRUE
@@ -615,4 +614,178 @@ test_that("get_vcov_robust inherits and explicitly overrides stored orm correcti
     expected_cadjust_override,
     tolerance = 1e-12
   )
+})
+
+test_that("robcov_orm matches rms::robcov for unclustered and clustered fits", {
+  skip_on_cran()
+  case <- local_robcov_orm_case()
+  fit <- case$fit
+  cluster <- case$data$id
+
+  # rms::robcov() uses HC0 without a finite-cluster G / (G - 1) factor.
+  unclustered_pkg <- robcov_orm(fit, type = "HC0", cadjust = FALSE)
+  unclustered_rms <- rms::robcov(fit)
+  expect_equal(
+    unname(unclustered_pkg$var),
+    unname(unclustered_rms$var),
+    tolerance = MOSTR_TOL_INTERNAL
+  )
+
+  clustered_pkg <- robcov_orm(
+    fit,
+    cluster = cluster,
+    type = "HC0",
+    cadjust = FALSE
+  )
+  clustered_rms <- rms::robcov(fit, cluster = cluster)
+  expect_equal(
+    unname(clustered_pkg$var),
+    unname(clustered_rms$var),
+    tolerance = MOSTR_TOL_INTERNAL
+  )
+})
+
+test_that("robcov_orm matches sandwich::vcovCL for binary and ordinal models", {
+  skip_on_cran()
+  skip_if_not_installed("rms")
+  skip_if_not_installed("MASS")
+  skip_if_not_installed("sandwich")
+
+  n_clusters <- 40L
+  cluster <- rep(seq_len(n_clusters), each = 6L)
+  sim <- withr::with_seed(4217, {
+    n <- length(cluster)
+    x1 <- stats::rnorm(n)
+    x2 <- stats::rnorm(n)
+    cluster_effect <- rep(stats::rnorm(n_clusters, sd = 0.5), each = 6L)
+    lp <- 0.6 * x1 - 0.4 * x2 + cluster_effect
+    y_bin <- stats::rbinom(n, 1L, stats::plogis(-0.3 + lp))
+    cuts <- c(-1, 0, 1)
+    probs <- cbind(
+      stats::plogis(cuts[1L] - lp),
+      stats::plogis(cuts[2L] - lp) - stats::plogis(cuts[1L] - lp),
+      stats::plogis(cuts[3L] - lp) - stats::plogis(cuts[2L] - lp),
+      1 - stats::plogis(cuts[3L] - lp)
+    )
+    y_ord <- ordered(apply(probs, 1L, function(p) {
+      sample.int(4L, 1L, prob = pmax(p, 1e-4))
+    }))
+    list(
+      binary = data.frame(y = y_bin, x1 = x1, x2 = x2),
+      ordinal = data.frame(y = y_ord, x1 = x1, x2 = x2)
+    )
+  })
+
+  cases <- list(
+    list(
+      label = "unclustered HC0",
+      cluster = NULL,
+      type = "HC0",
+      cadjust = FALSE
+    ),
+    list(
+      label = "unclustered HC1",
+      cluster = NULL,
+      type = "HC1",
+      cadjust = FALSE
+    ),
+    list(
+      label = "clustered HC0 unadjusted",
+      cluster = cluster,
+      type = "HC0",
+      cadjust = FALSE
+    ),
+    list(
+      label = "clustered HC0 cadjust",
+      cluster = cluster,
+      type = "HC0",
+      cadjust = TRUE
+    ),
+    list(
+      label = "clustered HC1 cadjust",
+      cluster = cluster,
+      type = "HC1",
+      cadjust = TRUE
+    )
+  )
+
+  # 1. Binary logistic: both glm() and orm() have analytic Hessians, so with a
+  # tight glm() convergence tolerance the two packages agree to ~1e-12 relative
+  # (shared 1e-9 tolerance with the matching vglm test).
+  orm_bin <- rms::orm(y ~ x1 + x2, data = sim$binary, x = TRUE, y = TRUE)
+  glm_bin <- stats::glm(
+    y ~ x1 + x2,
+    data = sim$binary,
+    family = stats::binomial(),
+    control = stats::glm.control(epsilon = 1e-14, maxit = 100L)
+  )
+  for (case in cases) {
+    orm_var <- robcov_orm(
+      orm_bin,
+      cluster = case$cluster,
+      type = case$type,
+      cadjust = case$cadjust
+    )$var
+    sw_var <- sandwich::vcovCL(
+      glm_bin,
+      cluster = case$cluster,
+      type = case$type,
+      cadjust = case$cadjust
+    )
+    expect_equal(
+      unname(orm_var),
+      unname(sw_var),
+      tolerance = 1e-9,
+      info = paste("binary", case$label)
+    )
+  }
+
+  # 2. Ordinal proportional odds: tighten polr()'s BFGS reltol and finite-
+  # difference Hessian step (`ndeps = 1e-6`), which reduces polr()'s own
+  # numerical noise from ~1e-5 to ~1e-8 relative (shared 1e-7 tolerance with
+  # the matching vglm test).
+  orm_ord <- rms::orm(y ~ x1 + x2, data = sim$ordinal, x = TRUE, y = TRUE)
+  polr_ord <- MASS::polr(
+    y ~ x1 + x2,
+    data = sim$ordinal,
+    Hess = TRUE,
+    control = list(reltol = 1e-15, ndeps = rep(1e-6, 5L), maxit = 1000L)
+  )
+
+  # MASS::polr() orders coefficients as [slopes, intercepts] and uses
+  # logit P(Y <= k) = zeta_k - x'beta, whereas rms::orm() orders
+  # [intercepts, slopes] with logit P(Y >= k + 1) = alpha_k + x'beta
+  # (alpha_k = -zeta_k, same slope sign).
+  align_polr_vcov <- function(vcov_mat, n_intercepts) {
+    p <- ncol(vcov_mat)
+    n_slopes <- p - n_intercepts
+    order_idx <- c((n_slopes + 1L):p, seq_len(n_slopes))
+    signs <- c(rep(-1, n_intercepts), rep(1, n_slopes))
+    aligned <- vcov_mat[order_idx, order_idx, drop = FALSE]
+    aligned * outer(signs, signs)
+  }
+
+  for (case in cases) {
+    orm_var <- robcov_orm(
+      orm_ord,
+      cluster = case$cluster,
+      type = case$type,
+      cadjust = case$cadjust
+    )$var
+    sw_var <- align_polr_vcov(
+      sandwich::vcovCL(
+        polr_ord,
+        cluster = case$cluster,
+        type = case$type,
+        cadjust = case$cadjust
+      ),
+      n_intercepts = orm_ord$non.slopes
+    )
+    expect_equal(
+      unname(orm_var),
+      unname(sw_var),
+      tolerance = 1e-7,
+      info = paste("ordinal", case$label)
+    )
+  }
 })

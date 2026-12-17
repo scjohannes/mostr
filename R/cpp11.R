@@ -35,3 +35,11 @@ cpp_blrm_probabilities <- function(base_eta, intercepts, threshold_eta, threshol
 cpp_markov_update_second_order_po <- function(previous, scalar_predictor, cutpoints, observations, states, older, current, absorb) {
   .Call(`_mostr_cpp_markov_update_second_order_po`, previous, scalar_predictor, cutpoints, observations, states, older, current, absorb)
 }
+
+cpp_logits_to_probs_draws <- function(logits, draws, observations, thresholds) {
+  .Call(`_mostr_cpp_logits_to_probs_draws`, logits, draws, observations, thresholds)
+}
+
+cpp_markov_update_second_order_draws <- function(previous, transition, draws, observations, states, older, current, absorb) {
+  .Call(`_mostr_cpp_markov_update_second_order_draws`, previous, transition, draws, observations, states, older, current, absorb)
+}

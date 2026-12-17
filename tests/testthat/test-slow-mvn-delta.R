@@ -60,8 +60,8 @@ test_that("MVN draws match conditional delta variance with a scaled covariance",
   for (set_up in set_ups) {
     fit <- grid_fit(set_up$cell)
     label <- paste(grid_label(set_up$cell), set_up$estimand)
-    profiles <- utils::head(attr(fit, "markov_starting_profile_data"), 40L)
-    covariance <- mvn_delta_eps * fit$var
+    profiles <- utils::head(fit$data$starting_profiles, 40L)
+    covariance <- mvn_delta_eps * stats::vcov(fit)
 
     if (set_up$estimand == "avg_sops") {
       point <- avg_sops(

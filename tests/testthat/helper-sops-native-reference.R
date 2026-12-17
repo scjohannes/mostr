@@ -106,6 +106,48 @@ reference_second_order_step <- function(joint, transition_for, absorb) {
   out
 }
 
+# Batched reverse cumulative logit to category probabilities across draws.
+# `logits` has dimensions [draws, observations, thresholds]. Matches the
+# posterior-draw contract: rows whose cut-points cross keep raw probabilities
+# (negative values included); valid rows clip rounding negatives and rescale to
+# unit mass.
+reference_logits_to_probs_draws <- function(logits) {
+  dims <- dim(logits)
+  draws <- dims[1L]
+  observations <- dims[2L]
+  thresholds <- dims[3L]
+  out <- array(0, dim = c(draws, observations, thresholds + 1L))
+  for (draw in seq_len(draws)) {
+    eta <- matrix(logits[draw, , ], nrow = observations, ncol = thresholds)
+    out[draw, , ] <- reference_posterior_probabilities(eta)
+  }
+  out
+}
+
+# One second-order step per draw on [draws, observations, older, current].
+# `transition_for_draw(draw, h, j)` returns the observations x K transition
+# matrix for `draw` and history (h, j).
+reference_second_order_draws_step <- function(
+  joint,
+  transition_for_draw,
+  absorb
+) {
+  dims <- dim(joint)
+  draws <- dims[1L]
+  n <- dims[2L]
+  K <- dims[3L]
+  out <- array(0, dim = dims)
+  for (draw in seq_len(draws)) {
+    slice <- array(joint[draw, , , ], dim = c(n, K, K))
+    out[draw, , , ] <- reference_second_order_step(
+      slice,
+      function(h, j) transition_for_draw(draw, h, j),
+      absorb
+    )
+  }
+  out
+}
+
 # Average draw-level SOP arrays [draw, observation, time, state] within groups.
 reference_group_means <- function(values, groups, group_count) {
   dims <- dim(values)
@@ -153,6 +195,9 @@ reference_random_stochastic <- function(rows, K) {
 # Effective coefficients Gamma (thresholds x design columns) read directly from
 # the backend, without the package's coefficient helpers.
 reference_backend_gamma <- function(model, col_names) {
+  if (inherits(model, "mostm")) {
+    model <- model$fit
+  }
   if (inherits(model, "robcov_vglm")) {
     model <- model$vglm_fit
   }

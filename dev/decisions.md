@@ -12,6 +12,98 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-12-16: Two-track C++ SOP recursion engines and opt-in pure-R universal fallback
+
+**Decided.** Replaced the legacy mixed compiled/R fallback SOP execution architecture with two dedicated C++ tracks and an explicit opt-in pure-R universal fallback:
+
+1. **Track 1 (Chunked Point & Bootstrap/FWB Refit Engine, `R/sops-execution-plan.R`).**
+   Retired `R/sops-fast-path.R` (`markov_msm_build()`, `markov_msm_run()`), legacy `plan$version = 1L`, and the fallback notification plumbing (`with_sop_fallback_notification_scope()`, `notify_sop_r_engine_fallback()`, and `mostr_state("sop_fallback_notification")`). Standardized the plan API on `build_sop_plan(..., require_budget = TRUE)`, `run_sop_plan_order1()`, and `run_sop_plan_order2()`, and added chunked/streamed C++ execution (`run_sop_streamed_order1()`, `run_sop_streamed_order2()`) when total prebuilt design bytes exceed `mostr.execution_plan_max_bytes`. Standard `orm` and `vglm` fits never auto-fallback to R; `build_sop_plan(..., require_budget = TRUE)` still enforces `mostr_execution_plan_too_large` for `cpp_run_sop_delta()`.
+2. **Track 2 (Unified Multi-Draw C++ Engine, `R/sops-draws-engine.R`, `src/sops.cpp`).**
+   Added `predict_markov_sops_draws()` unifying Bayesian `blrm` posterior draws (`sops_blrm()`, `avg_sops_blrm()`, `soprob_markov()`) and all three frequentist MVN callers (`inferences_simulation()`, `comparison_simulation_draws()`, `inferences_avg_comparisons_time_benefit_simulation()`). Draw chunks are sized by `mostr.posterior_working_bytes` (or explicit `draw_chunk_size`, eliminating internal `...` smuggling), use `cpp_blrm_probabilities()` (PO & `blrm` cPPO), `cpp_logits_to_probs_draws()` (general `vglm` PPO), `cpp_markov_update_draws()` + `cpp_reduce_sops_draws()` (Order 1), and `cpp_markov_update_second_order_draws()` (Order 2 for both `blrm` and MVN), parallelize across draw chunks in MVN when `workers > 1 && length(chunks) > 1`, and report crossed thresholds consistently via the chunked crossed-draw accumulator (`R/sops-crossed-thresholds.R`).
+3. **Universal Pure-R Fallback (`options(mostr.use_r_engine = TRUE)`, `R/sops-engine.R`).**
+   Retired mixed `soprob_markov_r_engine()` in favor of `soprob_markov_pure_r()` (plus `reduce_sops_draw_array_pure_r()`), which invokes zero C++ kernels and is triggered only by `options(mostr.use_r_engine = TRUE)` or custom `mostm` subclasses without compiled SOP support (`model_supports_compiled_sops(model) == FALSE`). Verified parity between compiled C++ (Track 1 compiled/streamed and Track 2 `blrm` + MVN) and pure-R to `1e-12` across the test grid.
+
+**Why.** Automatic fallback to R on large frequentist designs caused unexpected 3x–4x slowdowns and noisy messages; `blrm` second-order recursion ran a slow 4D R loop; and MVN simulation repeated single-draw R loops and data-frame key packing per draw. Unifying multi-draw workloads onto chunked C++ kernels eliminates per-draw R overhead, removes silent auto-fallbacks, and turns `options(mostr.use_r_engine = TRUE)` into a clean zero-C++ verification oracle.
+
+**Rejected:**
+- Keeping silent or message-notified automatic fallback to R when `execution_plan_max_bytes` is exceeded: replaced by chunked/streamed C++ Track 1.
+- Maintaining separate draw loops for `blrm`, `sops`/`avg_sops` MVN, individual comparison MVN, and time-benefit MVN: unified under `predict_markov_sops_draws()` with per-caller chunk reducers.
+- Smuggling internal draw-chunking arguments through `...`: replaced with explicit internal parameters alongside `check_unused_dots(...)` on all public prediction functions.
+
+## 2026-12-16: CRAN v1.0 architecture, export surface, and participant terminology
+
+**Decided.** Locked the CRAN v1.0 public API, model container, and package-wide
+terminology on `refactor/v1-architecture`:
+
+1. **Option A1 `mostm` S3 class.** `mostm()` returns a dedicated S3 object with
+   class `c("mostm_<engine>", "mostm")` and fixed slots `$fit` (raw underlying
+   engine fit), `$engine`, `$settings` (`markov_settings`), `$call`,
+   `$vcov = list(robust, model, info)` (all `NULL` for `"blrm"`), and `$data`
+   (`$fit`, `$refit`, `$starting_profiles`, `$starting_profile_metadata`,
+   `$refit_args`, `$prior_weight_column`). Seven unified S3 methods are exported: `coef.mostm()`,
+   `vcov.mostm(object, type = c("robust", "model"))`, `print.mostm()`,
+   `summary.mostm()`, `print.summary.mostm()`, `logLik.mostm()`, and
+   `formula.mostm()`.
+2. **Flat two-step `inferences()` API with `method = "mvn"` default and
+   `method = "delta"` kept public.** `inferences()` keeps a flat signature
+   supporting `method = c("mvn", "delta", "bootstrap", "fwb")`. `method = "mvn"`
+   is the default because it works across every frequentist model (including
+   partial proportional-odds and second-order fits), while `method = "delta"`
+   (with flat `vcov` and `cluster` arguments) stays publicly available for
+   deterministic analytical intervals on supported first-order full
+   proportional-odds models.
+3. **Trimmed CRAN v1.0 export surface.** Exported symbols are locked to 20
+   functions and 7 `mostm` S3 methods (plus 4 help topics: `mostr_options`,
+   `actt1_preset`, `actt2_preset`, `violet_preset`). Removed from the package:
+   `bootstrap_model_coefs()` and `get_effective_coefs()`. Moved internal
+   (unexported): `robcov_vglm()` (and its 4 S3 methods), `get_vcov_robust()`,
+   `set_coef()` (and its 6 S3 methods), `time_in_state()`, and all 6
+   `vcov.markov_*()` post-delta covariance accessors (internal `delta_vcov()`
+   remains for internal analytical checks).
+4. **`"participant"` terminology.** Renamed `"patient"`/`"patients"` to
+   `"participant"`/`"participants"` across R code, roxygen docs, errors,
+   warnings, metadata, vignette, README, and developer docs — including
+   `sim_markov(n = )`, `warn_dropped_participants()`, warning class
+   `mostr_warning_dropped_participants`, `"participant_cluster_robust"`, and
+   `cluster_level = "participant"` (preserving verbatim published article
+   titles such as the VIOLET NEJM citation).
+5. **`first_followup_time` and `subset` NA warning.** For numeric follow-up
+   times, `first_followup_time` defaults to `1` and must match the earliest
+   observed follow-up visit time (with `>= 1` follow-up indexing distinct from
+   baseline time 0). When a `subset` expression evaluates to `NA` on any row,
+   `mostm()` signals a classed warning (`mostr_warning_subset_na`) before
+   excluding those rows.
+6. **Global tolerance, constant, option, and state registry.** Numeric
+   tolerances (`crossed_threshold_tolerance = 1e-10` mirrored with
+   `kCrossedTolerance` in `src/sops.cpp`, `matrix_symmetry_tol = 1e-8`,
+   `cor_pd_rel_tol = 1e-10`, `vglm_jacobian_asym_tol = 1e-5`,
+   `replay_abs_tol = 1e-12`, `replay_rel_tol = 1e-10`,
+   `sim_prob_rounding_tol = 1e-12`), validated `mostr.*` options, and scoped
+   internal state are centralized in `R/mostr-constants.R` via `mostr_const()`,
+   `mostr_option()`, `mostr_state()`, and `with_mostr_state()`.
+
+**Why.** A single `mostm` container removes class-dependent return types
+(`orm` vs. `robcov_vglm` vs. `blrm`), gives every engine identical S3 methods
+including `vcov(fit, type = c("robust", "model"))`, and avoids leaking
+implementation-only helpers into the CRAN v1.0 namespace. `"participant"` is
+accurate across clinical and non-clinical longitudinal studies alike.
+Centralized tolerances and explicit warnings eliminate silent `NA` subset
+drops and scattered magic numbers.
+
+**Rejected:**
+- Returning raw engine fits with hidden attributes or exposing `robcov_vglm`
+  as a public class: inconsistent `coef()`/`vcov()`/`summary()` behavior across
+  engines and brittle attribute forwarding.
+- Hiding `method = "delta"` from the public `inferences()` API in v1.0:
+  rejected by the maintainer so users keep deterministic analytical intervals
+  alongside the `"mvn"` default.
+- Making `method = "delta"` the default of `inferences()`: its first-order
+  full-PO restriction causes errors on partial-PO and second-order models.
+- Exporting `time_in_state()`, `robcov_vglm()`, `get_vcov_robust()`,
+  `set_coef()`, `vcov.markov_*()`, `bootstrap_model_coefs()`, or
+  `get_effective_coefs()`: redundant with `state_time()`/`avg_state_time()`,
+  `vcov.mostm()`, and `inferences()`, or strictly internal plumbing.
+
 ## 2026-11-17: `sim_markov()` reads starting states by label and refuses missing covariates
 
 `sim_markov()` reads `baseline_data$yprev` by its labels, so a factor with

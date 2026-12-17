@@ -40,7 +40,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - single p
     id_var = "id",
     absorb = absorb,
     engine = "vglm"
-  ))$vglm_fit
+  ))
 
   # Test single patient (first patient)
   a <- Hmisc::soprobMarkovOrdm(
@@ -103,7 +103,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - single p
     id_var = "id",
     absorb = absorb,
     engine = "vglm"
-  ))$vglm_fit
+  ))
 
   # Test single patient (first patient)
   a <- Hmisc::soprobMarkovOrdm(
@@ -165,7 +165,7 @@ test_that("soprobMarkovOrdm and soprob_markov yield identical results - all pati
     id_var = "id",
     absorb = absorb,
     engine = "vglm"
-  ))$vglm_fit
+  ))
 
   # Test ALL patients
   # Get results from soprobMarkovOrdm (one patient at a time)
@@ -218,7 +218,7 @@ constrained_coefficients <- function(beta, C_list) {
   G
 }
 
-test_that("compiled plan matches markov_msm_build() and the R reference for PPO, with and without constraints", {
+test_that("compiled plan matches manual constrained Gamma and the R reference for PPO, with and without constraints", {
   skip_on_cran()
   follow_up <- 30
   times <- 1:follow_up
@@ -287,12 +287,12 @@ test_that("compiled plan matches markov_msm_build() and the R reference for PPO,
       absorb = absorb,
       constraints = case$constraints,
       engine = "vglm"
-    ))$vglm_fit
+    ))
 
     newdata <- data[data$time == 1, ] # Baseline rows
 
-    # Both paths run the same native recursion in markov_msm_run(); they differ
-    # only in how the design matrices and effective coefficients are built.
+    # Both paths run the same native recursion in run_sop_plan_order1(); they
+    # differ only in how the effective coefficients are built.
     # --- COMPILED PLAN (soprob_markov) ---
     res_plan <- soprob_markov(
       model = fit,
@@ -300,26 +300,8 @@ test_that("compiled plan matches markov_msm_build() and the R reference for PPO,
       times = times
     )
 
-    # --- MANUAL BUILD (markov_msm_build + markov_msm_run) ---
-    components <- markov_msm_build(
-      model = fit,
-      newdata = newdata,
-      times = times,
-      settings = markov_settings(y_levels = y_levels, absorb = absorb)
-    )
-    Gamma_hat <- constrained_coefficients(
-      get_coef(fit),
-      VGAM::constraints(fit)
-    )
-    res_manual <- markov_msm_run(
-      components = components,
-      Gamma = Gamma_hat,
-      times = times,
-      absorb = absorb
-    )
-
-    # --- R REFERENCE (pure-R recursion, coefficients read from VGAM) ---
-    plan <- compile_sop_execution_plan(
+    # --- MANUAL GAMMA (build_sop_plan + run_sop_plan_order1) ---
+    plan <- build_sop_plan(
       model = fit,
       newdata = newdata,
       times = times,
@@ -328,6 +310,16 @@ test_that("compiled plan matches markov_msm_build() and the R reference for PPO,
         absorb = absorb
       )
     )
+    Gamma_hat <- constrained_coefficients(
+      get_coef(fit),
+      VGAM::constraints(fit$fit)
+    )
+    res_manual <- run_sop_plan_order1(
+      plan = plan,
+      Gamma = Gamma_hat
+    )
+
+    # --- R REFERENCE (pure-R recursion, coefficients read from VGAM) ---
     res_reference <- reference_first_order_plan_sops(
       plan,
       reference_backend_gamma(fit, plan$components$col_names),
@@ -336,6 +328,7 @@ test_that("compiled plan matches markov_msm_build() and the R reference for PPO,
 
     # Fix dimnames for comparison
     dimnames(res_plan)[1:2] <- list(NULL)
+    dimnames(res_manual)[1:2] <- list(NULL)
 
     expect_equal(
       res_plan,

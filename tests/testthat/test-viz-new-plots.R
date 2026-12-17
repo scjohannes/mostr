@@ -78,9 +78,9 @@ test_that("plot_transitions orders time facets chronologically", {
 })
 
 test_that("model transition diagnostics evaluate full sparse numeric grids for both Markov orders", {
-  model <- structure(list(), class = "vglm", markov_id_var = "id")
+  base_model <- structure(list(), class = "vglm", markov_id_var = "id")
   # The visits are filled in from the fit's own visits, here daily ones.
-  attr(model, "markov_refit_data") <- data.frame(id = 1, time = 1:14)
+  attr(base_model, "markov_refit_data") <- data.frame(id = 1, time = 1:14)
   orders <- list(
     first = list(
       newdata = data.frame(id = 1, time = 0, yprev = factor(1, levels = 1:2)),
@@ -98,6 +98,12 @@ test_that("model transition diagnostics evaluate full sparse numeric grids for b
   )
 
   for (order in names(orders)) {
+    order_model <- with_fit_settings(
+      base_model,
+      id_var = "id",
+      y_levels = 1:2,
+      p2_var = orders[[order]]$p2_var
+    )
     predicted_times <- numeric()
     with_mocked_bindings(
       validate_markov_model = function(object) NULL,
@@ -109,7 +115,7 @@ test_that("model transition diagnostics evaluate full sparse numeric grids for b
       },
       {
         plot <- plot_transitions(
-          model,
+          order_model,
           newdata = orders[[order]]$newdata,
           times = c(1, 7, 14),
           y_levels = 1:2,
@@ -143,9 +149,14 @@ test_that("model diagnostics expand sparse factor visit grids", {
   )
 
   # Stored starting profiles start at the first follow-up visit.
-  model <- structure(
-    list(),
-    markov_starting_profile_metadata = list(first_followup_time = "visit1")
+  model <- with_fit_settings(
+    structure(
+      list(),
+      class = "vglm",
+      markov_id_var = "id",
+      markov_starting_profile_metadata = list(first_followup_time = "visit1")
+    ),
+    y_levels = 1:2
   )
 
   out <- complete_plot_recursion_times(
@@ -226,7 +237,11 @@ test_that("transition traces preserve first- and second-order SOP marginals", {
 })
 
 test_that("plot_transitions computes second-order treatment differences", {
-  model <- structure(list(), class = "vglm", markov_id_var = "id")
+  model <- with_fit_settings(
+    structure(list(), class = "vglm", markov_id_var = "id"),
+    p2_var = "ypprev",
+    y_levels = 1:2
+  )
   newdata <- data.frame(
     id = 1:2,
     time = 0,
@@ -272,14 +287,11 @@ test_that("plot_transitions computes second-order treatment differences", {
 })
 
 test_that("model-based plots take settings from the fit and refuse others", {
-  model <- markov_set_settings(
+  model <- with_fit_settings(
     structure(list(), class = "vglm", markov_id_var = "id"),
-    markov_settings(
-      id_var = "id",
-      p2_var = "ypprev",
-      y_levels = 1:2,
-      from_fit = markov_settings_fit_fields()
-    )
+    id_var = "id",
+    p2_var = "ypprev",
+    y_levels = 1:2
   )
   newdata <- data.frame(
     id = 1:2,
@@ -375,13 +387,16 @@ test_that("plot_transitions carries absorbing states absent from yprev levels", 
 })
 
 test_that("plot_transitions summarizes blrm transition draws without sampling", {
-  model <- structure(
-    list(
-      y_levels = 1:2,
-      draws = matrix(0, nrow = 3, ncol = 1)
+  model <- with_fit_settings(
+    structure(
+      list(
+        y_levels = 1:2,
+        draws = matrix(0, nrow = 3, ncol = 1)
+      ),
+      class = "blrm",
+      markov_id_var = "id"
     ),
-    class = "blrm",
-    markov_id_var = "id"
+    y_levels = 1:2
   )
   newdata <- data.frame(
     time = 0,
@@ -445,13 +460,16 @@ test_that("plot_transitions summarizes blrm transition draws without sampling", 
 })
 
 test_that("plot_transitions passes n_draws to blrm diagnostics", {
-  model <- structure(
-    list(
-      y_levels = 1:2,
-      draws = matrix(0, nrow = 3, ncol = 1)
+  model <- with_fit_settings(
+    structure(
+      list(
+        y_levels = 1:2,
+        draws = matrix(0, nrow = 3, ncol = 1)
+      ),
+      class = "blrm",
+      markov_id_var = "id"
     ),
-    class = "blrm",
-    markov_id_var = "id"
+    y_levels = 1:2
   )
   newdata <- data.frame(
     time = 0,
@@ -571,7 +589,10 @@ test_that("correlation diagnostics preserve negative correlations", {
 })
 
 test_that("plot_correlation uses first-order model-implied moments", {
-  model <- structure(list(), class = "vglm", markov_id_var = "id")
+  model <- with_fit_settings(
+    structure(list(), class = "vglm", markov_id_var = "id"),
+    y_levels = 1:2
+  )
   newdata <- data.frame(
     time = 0,
     yprev = factor(c(1, 2), levels = 1:2)
@@ -616,13 +637,16 @@ test_that("plot_correlation uses first-order model-implied moments", {
 })
 
 test_that("plot_correlation summarizes blrm correlations by draw", {
-  model <- structure(
-    list(
-      y_levels = 1:2,
-      draws = matrix(0, nrow = 2, ncol = 1)
+  model <- with_fit_settings(
+    structure(
+      list(
+        y_levels = 1:2,
+        draws = matrix(0, nrow = 2, ncol = 1)
+      ),
+      class = "blrm",
+      markov_id_var = "id"
     ),
-    class = "blrm",
-    markov_id_var = "id"
+    y_levels = 1:2
   )
   newdata <- data.frame(
     time = 0,
@@ -679,13 +703,16 @@ test_that("plot_correlation summarizes blrm correlations by draw", {
 })
 
 test_that("plot_correlation and plot_variogram pass n_draws to blrm diagnostics", {
-  model <- structure(
-    list(
-      y_levels = 1:2,
-      draws = matrix(0, nrow = 4, ncol = 1)
+  model <- with_fit_settings(
+    structure(
+      list(
+        y_levels = 1:2,
+        draws = matrix(0, nrow = 4, ncol = 1)
+      ),
+      class = "blrm",
+      markov_id_var = "id"
     ),
-    class = "blrm",
-    markov_id_var = "id"
+    y_levels = 1:2
   )
   newdata <- data.frame(
     time = 0,
@@ -758,7 +785,8 @@ test_that("plot_correlation and plot_variogram pass n_draws to blrm diagnostics"
 test_that("plot_lp_difference plots profile-based contrasts by previous state", {
   model <- with_fit_settings(
     structure(list(), class = "vglm", markov_id_var = "id"),
-    y_levels = 1:2
+    y_levels = 1:2,
+    fit_data = data.frame(yprev = factor(1:2, levels = 1:2))
   )
   profile <- data.frame(
     tx = 0,
@@ -794,11 +822,14 @@ test_that("plot_lp_difference plots profile-based contrasts by previous state", 
 })
 
 test_that("plot_lp_difference supports blrm posterior median linear predictors", {
-  model <- with_fit_settings(structure(
-    list(ylevels = 1:3),
-    class = "blrm",
-    markov_id_var = "id"
-  ))
+  model <- with_fit_settings(
+    structure(
+      list(ylevels = 1:3),
+      class = "blrm",
+      markov_id_var = "id"
+    ),
+    fit_data = data.frame(yprev = factor(1:2, levels = 1:3))
+  )
   profile <- data.frame(
     tx = 0,
     yprev = factor(1, levels = 1:3)
@@ -1041,7 +1072,10 @@ test_that("observed correlations keep integer state scores when a state is missi
 
 test_that("a missing facet_var value forms its own stratum in diagnostic plots", {
   skip_on_cran() # Slow; the other #52 tests run on CRAN.
-  model <- structure(list(), class = "vglm", markov_id_var = "id")
+  model <- with_fit_settings(
+    structure(list(), class = "vglm", markov_id_var = "id"),
+    y_levels = 1:2
+  )
   newdata <- data.frame(
     id = 1:5,
     time = 0,

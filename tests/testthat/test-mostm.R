@@ -21,15 +21,15 @@ test_that("mostm() records its call and engine, and bootstrap refits call it wit
   )
 
   # What each engine records on the fit itself.
-  expect_s3_class(fits$orm, "orm")
+  expect_s3_class(fits$orm, c("mostm_orm", "mostm"))
+  expect_s3_class(fits$orm$fit, "orm")
   expect_identical(fits$orm$call$engine, "orm")
-  expect_false(is.null(attr(fits$orm, "markov_robust_covariance")))
-  expect_s3_class(fits$vglm, "robcov_vglm")
-  expect_identical(mostr:::markov_model_engine(fits$vglm$vglm_fit), "vglm")
-  expect_identical(
-    methods::slot(fits$vglm$vglm_fit, "call")$engine,
-    "vglm"
-  )
+  expect_false(is.null(fits$orm$vcov$robust))
+  expect_false(is.null(fits$orm$vcov$info))
+  expect_s3_class(fits$vglm, c("mostm_vglm", "mostm"))
+  expect_s4_class(fits$vglm$fit, "vglm")
+  expect_identical(fits$vglm$engine, "vglm")
+  expect_identical(fits$vglm$call$engine, "vglm")
 
   for (engine in names(fits)) {
     fit <- fits[[engine]]
@@ -47,10 +47,10 @@ test_that("mostm() records its call and engine, and bootstrap refits call it wit
     expect_identical(refit_call[[1L]], quote(mostm), info = engine)
     expect_identical(refit_call$engine, engine, info = engine)
     expect_identical(refit_call$id_var, "id", info = engine)
-    # Refits need only the coefficients, so they skip the patient-clustered
+    # Refits need only the coefficients, so they skip the participant-clustered
     # covariance and the starting rows.
-    expect_null(attr(boot$model, "markov_robust_covariance"))
-    expect_null(attr(boot$model, "markov_starting_profile_data"))
+    expect_null(boot$model$vcov$robust)
+    expect_null(boot$model$data$starting_profiles)
     expect_identical(mostr:::markov_model_engine(boot$model), engine)
     expect_equal(
       stats::coef(boot$model),
@@ -59,15 +59,14 @@ test_that("mostm() records its call and engine, and bootstrap refits call it wit
       info = engine
     )
   }
-  expect_s4_class(
-    mostr:::bootstrap_analysis_wrapper(
-      boot_data = mostr:::markov_model_refit_data(fits$vglm),
-      model = fits$vglm,
-      factor_cols = character(0),
-      original_data = data
-    )$model,
-    "vglm"
-  )
+  boot_vglm <- mostr:::bootstrap_analysis_wrapper(
+    boot_data = mostr:::markov_model_refit_data(fits$vglm),
+    model = fits$vglm,
+    factor_cols = character(0),
+    original_data = data
+  )$model
+  expect_s3_class(boot_vglm, c("mostm_vglm", "mostm"))
+  expect_s4_class(boot_vglm$fit, "vglm")
 })
 
 test_that("the vglm engine fits the orm proportional odds model by default", {
@@ -100,7 +99,7 @@ test_that("the vglm engine fits the orm proportional odds model by default", {
 
   expect_equal(stats::coef(fit_default), stats::coef(fit_explicit))
   expect_equal(
-    as.numeric(stats::logLik(fit_default$vglm_fit)),
+    as.numeric(stats::logLik(fit_default)),
     as.numeric(stats::logLik(fit_orm)),
     tolerance = 1e-6
   )
@@ -221,8 +220,8 @@ test_that("mostm() accepts the engine arguments used in the articles and passes 
     trace = FALSE
   )
   expect_identical(mostr:::bootstrap_model_call(fit_vglm)$maxit, 30)
-  expect_equal(fit_vglm$vglm_fit@control$maxit, 30)
-  expect_identical(fit_vglm$vglm_fit@control$trace, FALSE)
+  expect_equal(fit_vglm$fit@control$maxit, 30)
+  expect_identical(fit_vglm$fit@control$trace, FALSE)
 
   # rmsb::blrm() has its own `backend`, which mostm() passes on.
   if (has_rmsb) {
@@ -297,9 +296,7 @@ test_that("fits without mostm() provenance must be refitted", {
     id_var = "id",
     absorb = 6
   )
-  old <- fit
-  attr(old, "markov_engine") <- NULL
-  attr(old, "markov_fit_wrapper") <- "orm_markov"
+  old <- fit$fit
 
   expect_snapshot(
     sops(old, times = 1:2),
@@ -332,7 +329,7 @@ test_that("orm and vglm fits do not load the blrm engine's packages", {
       }
       trajectories <- sim_markov(
         "actt2",
-        n_patients = 40,
+        n = 40,
         times = 1:6,
         seed = 1
       )
@@ -564,10 +561,10 @@ test_that("mostm() refuses factor() written inside the formula unless the engine
     id_var = "id",
     absorb = 6
   )
-  expect_s3_class(fit, "orm")
+  expect_s3_class(fit, "mostm_orm")
 
   # VGAM fits factor() written inside the formula: one coefficient for each
-  # later visit, and SOPs of the stored patients that add up to 1.
+  # later visit, and SOPs of the stored participants that add up to 1.
   fit <- mostm(
     ordered(y) ~ factor(time) + tx + yprev,
     data = data,
@@ -575,7 +572,7 @@ test_that("mostm() refuses factor() written inside the formula unless the engine
     absorb = 6,
     engine = "vglm"
   )
-  expect_s3_class(fit, "robcov_vglm")
+  expect_s3_class(fit, "mostm_vglm")
   expect_contains(names(stats::coef(fit)), paste0("factor(time)", 2:6))
   out <- sops(fit, times = 1:2)
   totals <- tapply(out$estimate, list(out$rowid, out$time), sum)
@@ -719,7 +716,7 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
     id_var = "id",
     absorb = 6
   )
-  expect_s3_class(fit, "orm")
+  expect_s3_class(fit, "mostm_orm")
 
   skip_if_not_installed("rmsb")
   # `standata = TRUE` prepares the data for Stan without sampling. `cluster()`
@@ -736,7 +733,7 @@ test_that("mostm() refuses random-effect terms that its engine cannot fit", {
     standata = TRUE
   )
   expect_identical(mostr:::markov_model_engine(fit), "blrm")
-  expect_equal(fit$Nc, length(unique(data$id)))
+  expect_equal(fit$fit$Nc, length(unique(data$id)))
 })
 
 test_that("mostm() refuses strat() terms for every engine", {
@@ -845,7 +842,7 @@ test_that("model-based functions reject orm fits that hold random effects", {
   # A fit saved before mostm() rejected these terms can still hold them.
   for (field in c("sigma", "sigma1", "sigma2", "gamma")) {
     with_random_effects <- fit
-    with_random_effects[[field]] <- 1
+    with_random_effects$fit[[field]] <- 1
     expect_error(
       mostr:::validate_markov_model(with_random_effects),
       "random effects",

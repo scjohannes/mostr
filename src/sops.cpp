@@ -1208,3 +1208,170 @@ bool delta_category_probabilities(
   crossed.mark(out);
   return out;
 }
+
+[[cpp11::register]] doubles cpp_logits_to_probs_draws(
+    doubles logits,
+    int draws,
+    int observations,
+    int thresholds) {
+  if (thresholds < 1) {
+    cpp11::stop("Draw logit array requires at least one threshold.");
+  }
+  const R_xlen_t logit_size = checked_product({draws, observations, thresholds});
+  if (logits.size() != logit_size) {
+    cpp11::stop("Draw logit dimensions do not match the probability plan.");
+  }
+  const int states = thresholds + 1;
+  writable::doubles out(checked_product({draws, observations, states}));
+  const R_xlen_t draw_obs = static_cast<R_xlen_t>(draws) * observations;
+  auto logit_index = [draws, draw_obs](
+      const int d, const int i, const int k) -> R_xlen_t {
+    return static_cast<R_xlen_t>(d) +
+      static_cast<R_xlen_t>(draws) * i +
+      draw_obs * k;
+  };
+  auto output_index = [draws, draw_obs](
+      const int d, const int i, const int state) -> R_xlen_t {
+    return static_cast<R_xlen_t>(d) +
+      static_cast<R_xlen_t>(draws) * i +
+      draw_obs * state;
+  };
+
+  std::vector<double> cumulative(static_cast<size_t>(thresholds));
+  std::vector<double> raw(static_cast<size_t>(states));
+  for (int i = 0; i < observations; ++i) {
+    for (int d = 0; d < draws; ++d) {
+      bool has_nonfinite = false;
+      for (int k = 0; k < thresholds; ++k) {
+        const double prob = stable_logistic(logits[logit_index(d, i, k)]);
+        if (!std::isfinite(prob)) {
+          has_nonfinite = true;
+        }
+        cumulative[static_cast<size_t>(k)] = prob;
+      }
+      if (has_nonfinite) {
+        cpp11::stop("Draw logit prediction produced non-finite probability mass.");
+      }
+      double total = 0.0;
+      bool crossed = false;
+      for (int state = 0; state < states; ++state) {
+        double probability;
+        if (state == 0) {
+          probability = 1.0 - cumulative[0];
+        } else if (state == states - 1) {
+          probability = cumulative[static_cast<size_t>(thresholds - 1)];
+        } else {
+          probability = cumulative[static_cast<size_t>(state - 1)] -
+            cumulative[static_cast<size_t>(state)];
+        }
+        if (probability < -kCrossedTolerance) {
+          crossed = true;
+        }
+        raw[static_cast<size_t>(state)] = probability;
+        probability = std::max(0.0, probability);
+        out[output_index(d, i, state)] = probability;
+        total += probability;
+      }
+      if (crossed) {
+        // Crossed cut-points (partial proportional odds): return the raw
+        // probabilities, negative values included, so that the R caller
+        // reports them (check_crossed_thresholds()).
+        for (int state = 0; state < states; ++state) {
+          out[output_index(d, i, state)] = raw[static_cast<size_t>(state)];
+        }
+        continue;
+      }
+      if (!std::isfinite(total) || total <= 0.0) {
+        cpp11::stop("Draw logit prediction produced invalid probability mass.");
+      }
+      for (int state = 0; state < states; ++state) {
+        out[output_index(d, i, state)] /= total;
+      }
+    }
+    if ((i & 255) == 0) {
+      cpp11::check_user_interrupt();
+    }
+  }
+  out.attr("dim") = writable::integers({draws, observations, states});
+  return out;
+}
+
+[[cpp11::register]] doubles cpp_markov_update_second_order_draws(
+    doubles previous,
+    doubles transition,
+    int draws,
+    int observations,
+    int states,
+    integers older,
+    integers current,
+    integers absorb) {
+  const int pairs = older.size();
+  if (current.size() != pairs) {
+    cpp11::stop("Second-order draw state-pair indices are not aligned.");
+  }
+  const R_xlen_t joint_size =
+    checked_product({draws, observations, states, states});
+  const R_xlen_t transition_size =
+    checked_product({draws, observations, pairs, states});
+  if (previous.size() != joint_size || transition.size() != transition_size) {
+    cpp11::stop("Second-order draw transition dimensions do not match the state plan.");
+  }
+  std::vector<bool> seen_absorb(static_cast<size_t>(states), false);
+  for (R_xlen_t pos = 0; pos < absorb.size(); ++pos) {
+    const int state = absorb[pos];
+    if (state == NA_INTEGER || state < 1 || state > states ||
+        seen_absorb[static_cast<size_t>(state - 1)]) {
+      cpp11::stop("Second-order draw absorbing state index is invalid or duplicate.");
+    }
+    seen_absorb[static_cast<size_t>(state - 1)] = true;
+  }
+  for (int pair = 0; pair < pairs; ++pair) {
+    const int h = older[pair];
+    const int j = current[pair];
+    if (h == NA_INTEGER || h < 1 || h > states ||
+        j == NA_INTEGER || j < 1 || j > states) {
+      cpp11::stop("Second-order draw state-pair index is out of range.");
+    }
+    if (seen_absorb[static_cast<size_t>(j - 1)]) {
+      cpp11::stop("Second-order draw transition pair cannot have an absorbing current state.");
+    }
+  }
+
+  writable::doubles out(joint_size);
+  std::fill(out.begin(), out.end(), 0.0);
+  const R_xlen_t draw_obs = static_cast<R_xlen_t>(draws) * observations;
+  const R_xlen_t draw_obs_states = draw_obs * states;
+  const R_xlen_t draw_obs_pairs = draw_obs * pairs;
+
+  for (int pair = 0; pair < pairs; ++pair) {
+    const int h = older[pair] - 1;
+    const int j = current[pair] - 1;
+    const R_xlen_t prev_offset = draw_obs * h + draw_obs_states * j;
+    const R_xlen_t trans_pair_offset = draw_obs * pair;
+    for (int target = 0; target < states; ++target) {
+      const R_xlen_t out_offset = draw_obs * j + draw_obs_states * target;
+      const R_xlen_t trans_offset =
+        trans_pair_offset + draw_obs_pairs * target;
+      for (R_xlen_t idx = 0; idx < draw_obs; ++idx) {
+        out[out_offset + idx] +=
+          previous[prev_offset + idx] * transition[trans_offset + idx];
+      }
+    }
+    if ((pair & 7) == 0) {
+      cpp11::check_user_interrupt();
+    }
+  }
+
+  for (R_xlen_t pos = 0; pos < absorb.size(); ++pos) {
+    const int j = absorb[pos] - 1;
+    const R_xlen_t out_offset = draw_obs * j + draw_obs_states * j;
+    for (int h = 0; h < states; ++h) {
+      const R_xlen_t prev_offset = draw_obs * h + draw_obs_states * j;
+      for (R_xlen_t idx = 0; idx < draw_obs; ++idx) {
+        out[out_offset + idx] += previous[prev_offset + idx];
+      }
+    }
+  }
+  out.attr("dim") = writable::integers({draws, observations, states, states});
+  return out;
+}

@@ -98,33 +98,33 @@ test_that("get_vcov_robust() honours its arguments on vglm fits from mostm()", {
   raw <- sop_delta_backend_model(fit)
   ids <- markov_model_data(fit)$id
 
-  expect_identical(get_vcov_robust(fit), fit$var)
+  expect_identical(mostr:::get_vcov_robust(fit), stats::vcov(fit))
   # Without `cluster`, a correction override treats the fitting rows as
   # independent, as for orm fits.
   expect_equal(
-    get_vcov_robust(fit, type = "HC1"),
-    robcov_vglm(raw, cluster = NULL, type = "HC1")$var
+    mostr:::get_vcov_robust(fit, type = "HC1"),
+    mostr:::robcov_vglm(raw, cluster = NULL, type = "HC1")$var
   )
   expect_equal(
-    get_vcov_robust(fit, cluster = ~id, type = "HC1"),
-    robcov_vglm(raw, cluster = ids, type = "HC1")$var
+    mostr:::get_vcov_robust(fit, cluster = ~id, type = "HC1"),
+    mostr:::robcov_vglm(raw, cluster = ids, type = "HC1")$var
   )
   expect_equal(
-    get_vcov_robust(fit, cluster = ~id, cadjust = FALSE),
-    robcov_vglm(raw, cluster = ids, cadjust = FALSE)$var
+    mostr:::get_vcov_robust(fit, cluster = ~id, cadjust = FALSE),
+    mostr:::robcov_vglm(raw, cluster = ids, cadjust = FALSE)$var
   )
   expect_equal(
-    get_vcov_robust(fit, cluster = ~id, bread = "vglm"),
-    robcov_vglm(raw, cluster = ids, bread = "vglm")$var
+    mostr:::get_vcov_robust(fit, cluster = ~id, bread = "vglm"),
+    mostr:::robcov_vglm(raw, cluster = ids, bread = "vglm")$var
   )
   rows <- seq_along(ids)
   expect_equal(
-    get_vcov_robust(fit, cluster = rows),
-    robcov_vglm(raw, cluster = rows)$var
+    mostr:::get_vcov_robust(fit, cluster = rows),
+    mostr:::robcov_vglm(raw, cluster = rows)$var
   )
   expect_false(isTRUE(all.equal(
-    get_vcov_robust(fit, cluster = ~id, type = "HC1"),
-    fit$var
+    mostr:::get_vcov_robust(fit, cluster = ~id, type = "HC1"),
+    stats::vcov(fit)
   )))
 })
 
@@ -138,13 +138,13 @@ test_that("a pre-NA cluster vector aligns with orm fits that used na.delete", {
     id_var = "id",
     absorb = 6
   )
-  expect_s3_class(fit$na.action, "delete")
-  expect_lt(nrow(fit$x), nrow(data))
+  expect_s3_class(fit$fit$na.action, "delete")
+  expect_lt(nrow(fit$fit$x), nrow(data))
 
-  expect_equal(robcov_orm(fit, cluster = data$id)$var, fit$var)
+  expect_equal(mostr:::robcov_orm(fit$fit, cluster = data$id)$var, stats::vcov(fit))
   expect_equal(
-    get_vcov_robust(fit, cluster = data$id),
-    get_vcov_robust(fit, cluster = ~id)
+    mostr:::get_vcov_robust(fit, cluster = data$id),
+    mostr:::get_vcov_robust(fit, cluster = ~id)
   )
   base <- avg_sops(fit, times = 1:4)
   expect_equal(
@@ -168,7 +168,7 @@ test_that("a pre-NA cluster vector aligns with vglm fits that used na.delete", {
   raw <- sop_delta_backend_model(fit)
   expect_lt(stats::nobs(raw, type = "lm"), nrow(data))
 
-  expect_equal(robcov_vglm(raw, cluster = data$id)$var, fit$var)
+  expect_equal(mostr:::robcov_vglm(raw, cluster = data$id)$var, stats::vcov(fit))
   base <- avg_sops(fit, times = 1:4)
   expect_equal(
     inferences(base, method = "delta", cluster = data$id)$std.error,

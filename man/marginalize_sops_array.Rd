@@ -2,7 +2,7 @@
 % Please edit documentation in R/sops-result-helpers.R
 \name{marginalize_sops_array}
 \alias{marginalize_sops_array}
-\title{Marginalize SOPs Array Over Patients}
+\title{Marginalize SOPs Array Over Participants}
 \usage{
 marginalize_sops_array(
   sops_array,
@@ -30,9 +30,9 @@ marginalize_sops_array(
 
 \item{n_cf}{Number of counterfactual scenarios.}
 
-\item{n_each}{Number of patients per scenario.}
+\item{n_each}{Number of participants per scenario.}
 
-\item{weights}{Optional patient-level weights for one set of patients.}
+\item{weights}{Optional participant-level weights for one set of participants.}
 
 \item{by}{Optional character vector of variables to aggregate by.}
 

@@ -118,7 +118,7 @@ test_that("plot_time stacks every state into bars spanning follow-up", {
       segments = cohort$estimate,
       x_label = "Average time in state",
       y_label = NULL,
-      groups = "All patients",
+      groups = "All participants",
       states = c("1", "2", "3")
     )
   )

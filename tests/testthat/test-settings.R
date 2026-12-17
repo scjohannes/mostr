@@ -142,11 +142,7 @@ test_that("the prediction functions refuse the settings that the fit records", {
   removed <- list(time_covariates = data.frame(time = 1:4))
   for (name in names(calls)) {
     for (arg in c(names(fitted), names(removed))) {
-      message <- if (arg %in% names(removed)) {
-        paste0("`", arg, "` was removed")
-      } else {
-        paste0("`", arg, "` is not an argument of this function")
-      }
+      message <- paste0("Unused arguments: ", arg)
       expect_error(
         do.call(
           calls[[name]]$fun,
@@ -163,6 +159,26 @@ test_that("the prediction functions refuse the settings that the fit records", {
       )
     }
   }
+  expect_error(
+    sops(first, times = 1:4, nonexistent = 1),
+    "Unused arguments: nonexistent",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
+  expect_error(
+    soprob_markov(
+      first,
+      newdata = profiles,
+      times = 1:4,
+      include_re = FALSE,
+      n_draws = 100L,
+      seed = NULL,
+      123
+    ),
+    "Unused arguments supplied via `...`.",
+    fixed = TRUE,
+    class = "mostr_error"
+  )
   # The plots have no `...`, so R itself refuses the arguments they lost.
   for (arg in c("absorb", "gap_var", "time_covariates")) {
     value <- c(fitted, removed)[arg]
@@ -219,7 +235,7 @@ test_that("`mostm()` records the settings and checks the previous-state columns"
 
   vglm_fit <- grid_fit(grid_cell("vglm", order = 2L))
   expect_identical(markov_model_settings(vglm_fit)$p2_var, "ypprev")
-  expect_identical(markov_model_settings(vglm_fit$vglm_fit)$p2_var, "ypprev")
+  expect_identical(vglm_fit$settings$p2_var, "ypprev")
 
   data <- grid_data()
   expect_snapshot(error = TRUE, {

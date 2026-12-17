@@ -152,7 +152,7 @@ test_that("avg_state_time() totals equal time_in_state() of the matching avg_sop
       } else {
         result
       }
-      expected <- time_in_state(avg, state_sets = targets[[name]])
+      expected <- mostr:::time_in_state(avg, state_sets = targets[[name]])
       joined <- merge(actual, expected, by = row$keys)
       label <- paste(row$label, name, sep = ": ")
       expect_identical(nrow(joined), nrow(actual), info = label)
@@ -183,7 +183,7 @@ test_that("avg_state_time integrates irregular factor visits with optional basel
       target_times = target,
       time_unit = "days"
     )
-    expected <- time_in_state(
+    expected <- mostr:::time_in_state(
       avg,
       state_sets = 1:2,
       time_map = time_map,
@@ -208,7 +208,7 @@ test_that("avg_state_time integrates irregular factor visits with optional basel
   )
   expect_equal(
     no_baseline$estimate,
-    time_in_state(
+    mostr:::time_in_state(
       avg,
       1:2,
       time_map = time_map,
@@ -306,7 +306,7 @@ test_that("all draw engines reduce matched SOP draws before calculating interval
       n_draws = 6,
       seed = 9322
     )
-    expected <- time_in_state(inferred, state_sets = 1:2)
+    expected <- mostr:::time_in_state(inferred, state_sets = 1:2)
     joined <- merge(result[result$state_set == "alive", ], expected, by = "tx")
     expect_equal(joined$estimate, joined$total_time, info = method)
     expect_equal(joined$std.error.x, joined$std.error.y, info = method)
@@ -549,7 +549,7 @@ test_that("time_in_state() keeps blrm point totals without draws, with NA limits
 
     warnings <- character()
     totals <- withCallingHandlers(
-      time_in_state(without_draws, state_sets = 1),
+      mostr:::time_in_state(without_draws, state_sets = 1),
       warning = function(w) {
         warnings <<- c(warnings, conditionMessage(w))
         invokeRestart("muffleWarning")
@@ -559,7 +559,7 @@ test_that("time_in_state() keeps blrm point totals without draws, with NA limits
       any(grepl("return_draws = TRUE", warnings, fixed = TRUE)),
       info = fn
     )
-    expected <- time_in_state(with_draws, state_sets = 1)
+    expected <- mostr:::time_in_state(with_draws, state_sets = 1)
     expect_equal(totals$total_time, expected$total_time, info = fn)
     # The same columns as with draws, so that code reading them works either
     # way.

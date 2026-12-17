@@ -2,7 +2,7 @@
 
 # Averages whose scenarios set the previous-state variable, or for
 # second-order models the state two visits back (`p2_var`), start every
-# patient in the set history. Their baseline anchor is then a fixed point
+# participant in the set history. Their baseline anchor is then a fixed point
 # mass, and only conditional variance (coefficient uncertainty) is defined for
 # them.
 sets_starting_state <- function(object) {
@@ -19,23 +19,8 @@ sets_starting_state <- function(object) {
   any(state_vars %in% names(attr(object, "avg_args")$variables %||% list()))
 }
 
-# Delta inference refuses second-order models, so for them only MVN draws
-# are offered.
-stop_starting_state_conditional_only <- function(object) {
-  advice <- if (is.null(markov_result_settings(object)$p2_var)) {
-    'use `method = "delta", vcov = "conditional"` or `method = "mvn"`.'
-  } else {
-    'use `method = "mvn"`.'
-  }
-  mostr_abort(
-    "Setting the starting state with `variables` supports only conditional ",
-    "variance: ",
-    advice
-  )
-}
-
 # Results with one row per prediction profile support only conditional
-# variance: there is no average over sampled patients. Returns the subject
+# variance: there is no average over sampled participants. Returns the subject
 # of the error that says so, naming the functions that make such results.
 delta_individual_subject <- function(object) {
   if (inherits(object, "markov_comparisons")) {
@@ -52,13 +37,6 @@ delta_individual_subject <- function(object) {
     return("`sops()` delta inference")
   }
   NULL
-}
-
-stop_individual_conditional_only <- function(object) {
-  mostr_abort(
-    delta_individual_subject(object),
-    ' supports only `vcov = "conditional"` or a coefficient covariance matrix.'
-  )
 }
 
 delta_resolve_vcov <- function(object, vcov) {
@@ -120,7 +98,7 @@ delta_validate_target <- function(object, target) {
       isTRUE(attr(object, "newdata_supplied"))
   ) {
     mostr_abort(
-      "`vcov = \"unconditional\"` requires the stored fitted-patient ",
+      "`vcov = \"unconditional\"` requires the stored fitted-participant ",
       "cohort. For user-supplied `newdata`, use `vcov = \"conditional\"`."
     )
   }
@@ -139,27 +117,28 @@ delta_validate_sop_scope <- function(object, model, by) {
       "supported."
     )
   }
-  model_plan <- if (inherits(model, "robcov_vglm")) model$vglm_fit else model
-  if (!inherits(model_plan, c("orm", "vglm")) || inherits(model_plan, "blrm")) {
+  fit <- sop_delta_backend_model(model)
+  if (!inherits(fit, c("orm", "vglm")) || inherits(fit, "blrm")) {
     mostr_abort(
-      "Analytical delta inference currently supports frequentist `orm`, ",
-      "`vglm`, and `robcov_vglm` models."
+      "Analytical delta inference currently supports frequentist `orm` ",
+      "and `vglm` models."
     )
   }
-  invisible(model_plan)
+  invisible(model)
 }
 
 delta_compile_plan <- function(object, model_plan, newdata, times) {
-  plan <- compile_sop_execution_plan(
+  plan <- build_sop_plan(
     model = model_plan,
     newdata = newdata,
     times = times,
     # Only first-order models reach analytical inference
     # (`delta_validate_sop_scope()`).
-    settings = markov_result_settings(object)
+    settings = markov_result_settings(object),
+    require_budget = TRUE
   )
 
-  Gamma <- get_effective_coefs(model_plan)
+  Gamma <- model_gamma_matrix(model_plan)
   po <- markov_po_structure(
     Gamma,
     plan$components$col_names,
@@ -257,7 +236,8 @@ delta_match_cells <- function(object, calculated, key_cols) {
 estimates_differ <- function(calculated, stored) {
   any(
     abs(calculated - stored) >
-      1e-12 + 1e-10 * pmax(abs(calculated), abs(stored))
+      mostr_const("replay_abs_tol") +
+        mostr_const("replay_rel_tol") * pmax(abs(calculated), abs(stored))
   )
 }
 
@@ -327,7 +307,7 @@ delta_profile_ids <- function(baseline_data, id_var) {
   if (anyNA(ids) || anyDuplicated(ids)) {
     mostr_abort(
       "Unconditional delta inference requires exactly one non-missing ",
-      "starting profile per fitted patient."
+      "starting profile per fitted participant."
     )
   }
   ids

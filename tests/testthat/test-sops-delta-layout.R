@@ -3,7 +3,7 @@ test_that("analytical averaging checks scenario and starting-profile order", {
   skip_if_not_installed("VGAM")
   skip_if_not_installed("rms")
   data <- make_test_data(n_patients = 48, times = 1:6, seed = 2711)
-  model <- make_test_model(data)$vglm_fit
+  model <- make_test_model(data)
   baseline <- data[!duplicated(data$id), , drop = FALSE][1:8, , drop = FALSE]
   baseline$metadata <- I(cbind(first = 1:8, second = 8:1))
   variables <- list(tx = c(0, 1))
@@ -90,7 +90,7 @@ test_that("vcov() of delta results whose profiles have a matrix column has one r
     sops(model, newdata = profiles, times = 1:3),
     method = "delta"
   )
-  covariance <- vcov(individual)
+  covariance <- mostr:::delta_vcov(individual)
   expect_identical(dim(covariance), c(nrow(individual), nrow(individual)))
   expect_equal(sqrt(diag(covariance)), individual$std.error, ignore_attr = TRUE)
   expect_false(anyDuplicated(rownames(covariance)) > 0)
@@ -99,7 +99,7 @@ test_that("vcov() of delta results whose profiles have a matrix column has one r
     comparisons(model, newdata = profiles, variables = "tx", times = 1:3),
     method = "delta"
   )
-  covariance <- vcov(contrast)
+  covariance <- mostr:::delta_vcov(contrast)
   expect_identical(dim(covariance), c(nrow(contrast), nrow(contrast)))
   expect_equal(sqrt(diag(covariance)), contrast$std.error, ignore_attr = TRUE)
 })

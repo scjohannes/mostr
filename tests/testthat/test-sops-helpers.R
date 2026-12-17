@@ -125,30 +125,32 @@ test_that("sops() infers y_levels from supported model containers", {
 
       orm_model <- list(yunique = c("1", "2"))
       class(orm_model) <- "orm"
-      # `mostm()` fits record their patient column.
-      attr(vglm_model, "markov_id_var") <- "id"
-      attr(robust_model, "markov_id_var") <- "id"
-      attr(orm_model, "markov_id_var") <- "id"
+      vglm_model <- with_fit_settings(vglm_model, id_var = "id", y_levels = c("1", "2"))
+      robust_model <- with_fit_settings(robust_model, id_var = "id", y_levels = c("1", "2"))
+      orm_model <- with_fit_settings(orm_model, id_var = "id", y_levels = c("1", "2"))
 
       expect_equal(nrow(sops(vglm_model, newdata = newdata, times = 1)), 2)
       expect_equal(nrow(sops(robust_model, newdata = newdata, times = 1)), 2)
       expect_equal(nrow(sops(orm_model, newdata = newdata, times = 1)), 2)
 
-      vglm_model@extra <- list(colnames.y = NULL)
+      vglm_model$fit@extra <- list(colnames.y = NULL)
+      vglm_model <- with_fit_settings(vglm_model, id_var = "id", y_levels = NULL)
       expect_error(
         sops(vglm_model, newdata = newdata, times = 1),
         "does not record its states",
         fixed = TRUE
       )
 
-      robust_model$extra <- list(colnames.y = NULL)
+      robust_model$fit$extra <- list(colnames.y = NULL)
+      robust_model <- with_fit_settings(robust_model, id_var = "id", y_levels = NULL)
       expect_error(
         sops(robust_model, newdata = newdata, times = 1),
         "does not record its states",
         fixed = TRUE
       )
 
-      orm_model$yunique <- NULL
+      orm_model$fit$yunique <- NULL
+      orm_model <- with_fit_settings(orm_model, id_var = "id", y_levels = NULL)
       expect_error(
         sops(orm_model, newdata = newdata, times = 1),
         "does not record its states",
@@ -157,7 +159,10 @@ test_that("sops() infers y_levels from supported model containers", {
 
       expect_error(
         sops(
-          structure(list(), class = "other", markov_id_var = "id"),
+          with_fit_settings(
+            structure(list(), class = "other", markov_id_var = "id"),
+            y_levels = NULL
+          ),
           newdata = newdata,
           times = 1
         ),
@@ -357,36 +362,42 @@ test_that("get_draws() preserves covariates for individual SOP draws", {
   expect_equal(sample_row$age, orig_row$age)
 })
 
-test_that("markov_msm_run() propagates probabilities without absorbing states", {
-  components <- list(
-    X_init = matrix(0, nrow = 2, ncol = 1, dimnames = list(NULL, "x")),
-    # One stacked design per later visit: the rows of both patients for
-    # previous state 1, then for previous state 2.
-    X_transition = list(
-      NULL,
-      matrix(0, nrow = 4, ncol = 1, dimnames = list(NULL, "x"))
+test_that("run_sop_plan_order1() propagates probabilities without absorbing states", {
+  plan <- structure(
+    list(
+      model_class = "orm",
+      link = "logit",
+      recursion_order = 1L,
+      times = 1:2,
+      y_levels = c("1", "2"),
+      absorb = character(),
+      components = list(
+        X_init = matrix(0, nrow = 2, ncol = 1, dimnames = list(NULL, "x")),
+        # One stacked design per later visit: the rows of both patients for
+        # previous state 1, then for previous state 2.
+        X_transition = list(
+          NULL,
+          matrix(0, nrow = 4, ncol = 1, dimnames = list(NULL, "x"))
+        ),
+        n_pat = 2L,
+        n_states = 2L,
+        M = 1L,
+        y_levels = c("1", "2"),
+        col_names = "x",
+        transition_layout = "stacked",
+        transition_origins = 1:2
+      )
     ),
-    n_pat = 2L,
-    n_states = 2L,
-    M = 1L,
-    y_levels = 1:2,
-    col_names = "x",
-    transition_layout = "stacked",
-    transition_origins = 1:2
+    class = "markov_sop_exec_plan"
   )
   gamma <- matrix(0, nrow = 1, ncol = 1)
   colnames(gamma) <- "x"
 
-  out <- mostr:::markov_msm_run(
-    components = components,
-    Gamma = gamma,
-    times = 1:2,
-    absorb = NULL
-  )
+  out <- mostr:::run_sop_plan_order1(plan = plan, Gamma = gamma)
 
   expect_equal(dim(out), c(2L, 2L, 2L))
-  expect_equal(out[, 1, 1], c(0.5, 0.5))
-  expect_equal(out[, 2, 1], c(0.5, 0.5))
+  expect_equal(unname(out[, 1, 1]), c(0.5, 0.5))
+  expect_equal(unname(out[, 2, 1]), c(0.5, 0.5))
 })
 
 test_that("time_in_state() sums occupancy over time for arrays and refuses a plain data frame", {
@@ -454,11 +465,11 @@ test_that("time_in_state() sums occupancy over time for arrays and refuses a pla
       args$state_sets <- case$state_sets
     }
     if (is.null(case$error)) {
-      out <- do.call(time_in_state, args)
+      out <- do.call(mostr:::time_in_state, args)
       expect_equal(case$value(out), case$expected, info = case$label)
     } else {
       expect_error(
-        do.call(time_in_state, args),
+        do.call(mostr:::time_in_state, args),
         case$error,
         fixed = TRUE,
         info = case$label
@@ -473,12 +484,13 @@ test_that("low-level SOP helpers validate model families and state metadata", {
 
   expect_error(
     mostr:::validate_markov_model(lm(mpg ~ wt, data = mtcars)),
-    NA
+    "Expected a `mostm` object",
+    fixed = TRUE
   )
 
-  model <- methods::new("vglm")
-  attr(model, "markov_engine") <- "vglm"
-  model@family <- methods::new("vglmff", vfamily = "binomialff")
+  raw_model <- methods::new("vglm")
+  raw_model@family <- methods::new("vglmff", vfamily = "binomialff")
+  model <- with_fit_settings(raw_model, id_var = "id", y_levels = 1:2)
   expect_error(
     mostr:::validate_markov_model(model),
     "only the cumulative family",
@@ -486,19 +498,19 @@ test_that("low-level SOP helpers validate model families and state metadata", {
   )
 
   # The reverse coding is read from the fitted family's `infos()` report.
-  model@family <- methods::new(
+  model$fit@family <- methods::new(
     "vglmff",
     vfamily = "cumulative",
     infos = function(...) list()
   )
-  model@misc$link <- "logitlink"
+  model$fit@misc$link <- "logitlink"
   expect_error(
     mostr:::validate_markov_model(model),
     "Cannot determine 'reverse'",
     fixed = TRUE
   )
 
-  model@family <- methods::new(
+  model$fit@family <- methods::new(
     "vglmff",
     vfamily = "cumulative",
     infos = function(...) list(reverse = FALSE)

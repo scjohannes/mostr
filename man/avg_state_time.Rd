@@ -25,15 +25,18 @@ avg_state_time(
 )
 }
 \arguments{
-\item{model}{A fitted model object (e.g., \code{vglm}, \code{orm}, or \code{blrm}). For
-\code{vglm} models, the family must be cumulative-logit with \code{reverse = TRUE}.
-For \code{orm} models, the family must be logistic.}
+\item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
+\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
+family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
+are the defaults).}
 
 \item{newdata}{Optional data frame of standardization profiles. When
 supplied, every row supplies a separate starting state and set of
 covariates. The internal \code{rowid} column is regenerated. If \code{NULL}, uses
 data stored by \code{\link[=mostm]{mostm()}} and requires exactly one complete designated
-starting profile per fitted patient. Every column the model uses needs a
+starting profile per fitted participant. Every column the model uses needs a
 value in every row, except the time and \code{gap_var} columns, which are set
 at each visit, and columns that \code{variables} sets; other columns may have
 missing values.
@@ -45,7 +48,7 @@ among the fitted levels.}
 \item{variables}{Optional covariates to set before averaging: a named list
 of values, for example \code{list(tx = c(0, 1))} for average times under each
 treatment, or bare names such as \code{"tx"}, whose values are chosen as in
-\code{\link[=avg_sops]{avg_sops()}}. The default, \code{NULL}, uses each patient's observed
+\code{\link[=avg_sops]{avg_sops()}}. The default, \code{NULL}, uses each participant's observed
 covariates. The model's time column and its \code{gap_var} column cannot be
 set: they are set at each visit from \code{times}, and \code{time_map} gives the
 elapsed time of each visit.}
@@ -61,7 +64,7 @@ state that never occurs as an outcome; see Details.}
 default) averages over all profiles, and a character vector of column
 names averages within the groups those columns define, using each
 profile's observed values. A \code{by} column must have no missing values
-among the averaged profiles; drop or impute those patients first, in
+among the averaged profiles; drop or impute those participants first, in
 \code{newdata} or in the data given to \code{\link[=mostm]{mostm()}}. As in \code{\link[=avg_sops]{avg_sops()}}, \code{by}
 cannot name a
 variable that \code{variables} also sets; copy the column first, for example
@@ -82,9 +85,9 @@ elapsed time of each visit label, for example
 \code{c("1" = 3, "2" = 7, "3" = 14)} for visits on days 3, 7, and 14. Supplying
 it measures time on this elapsed-time scale instead of counting visits.}
 
-\item{baseline_time}{Elapsed time at which patients are in their starting
+\item{baseline_time}{Elapsed time at which participants are in their starting
 state, used only with \code{time_map}. The default \code{0} means that totals are
-counted from time 0, when each patient is in their starting state. Set it
+counted from time 0, when each participant is in their starting state. Set it
 to \code{NULL} to count from the first mapped visit instead. Supplying a value
 without \code{time_map} is an error.}
 
@@ -100,12 +103,11 @@ example, \code{target_times = 7:28} to total only days 7 to 28.}
 \item{time_unit}{Optional label stored in output.}
 
 \item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
-the estimated random effects in posterior predictions. Only \code{blrm} fits
-have random effects, so \code{TRUE} gives an error for other fits. \code{newdata}
+the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
-usually the patient ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
+usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
 estimated random effect of its value of that variable, so with
-\code{cluster(id)} each patient gets their own, and with \code{cluster(site)} each
+\code{cluster(id)} each participant gets their own, and with \code{cluster(site)} each
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
@@ -137,10 +139,10 @@ frequentist models, add these columns with \code{\link[=inferences]{inferences()
 \description{
 Estimates the average total time spent in each state over the requested
 follow-up period, including time accumulated across repeated visits to a
-state. With \code{variables = NULL}, averages over patients using their observed
+state. With \code{variables = NULL}, averages over participants using their observed
 starting states and covariates. Supply \code{variables} to calculate averages
 under specified counterfactual scenarios. \code{\link[=state_time]{state_time()}} gives each
-patient's time before averaging.
+participant's time before averaging.
 }
 \details{
 Without \code{time_map}, each requested visit counts as one unit of time: the
@@ -151,18 +153,18 @@ total is the expected number of days spent in the state.
 With \code{time_map}, visits are placed on the elapsed-time scale. Occupancy
 probabilities are joined by straight lines between the mapped times, and
 the total is the area under that curve. By default the curve starts at
-\code{baseline_time}, where each patient is in their observed starting state, so
+\code{baseline_time}, where each participant is in their observed starting state, so
 the interval before the first visit is included. For example, with visits
 on days 3, 7, 14, and 28 and \code{baseline_time = 0}, totals cover days 0 to 28.
 
-Some patients may start in a state that never occurs as an outcome, for
+Some participants may start in a state that never occurs as an outcome, for
 example a screening state that exists only at admission. The model does not
 predict such a state, so it has no occupancy probabilities at the visits,
-but patients spend the time from \code{baseline_time} to the first visit
+but participants spend the time from \code{baseline_time} to the first visit
 partly in it. With \code{time_map} and \code{baseline_time}, such a state therefore
-gets its own total: its probability is the share of patients who start in
+gets its own total: its probability is the share of participants who start in
 it at \code{baseline_time} and 0 at every visit. For example, if a quarter of
-the patients start in it and the first visit is on day 3, its total is
+the participants start in it and the first visit is on day 3, its total is
 0.25 times 3 / 2 = 0.375 days. \code{state_sets} may name it, and the totals of
 all states add up to the whole period. Without \code{time_map}, or with
 \code{baseline_time = NULL}, the totals cover the visits only and such a state
@@ -170,42 +172,31 @@ is not part of the results.
 
 The average gives every profile the same weight. Case weights given to
 \code{\link[=mostm]{mostm()}} with \code{weights} are used only to fit the model, not in this
-average, so the result is not the same as repeating each patient according
+average, so the result is not the same as repeating each participant according
 to their weight.
 
-\code{inferences(method = "delta")} provides analytical standard errors and
-confidence intervals of the form estimate plus or minus a normal quantile
-times the standard error. These intervals are not restricted to the
-possible range of time and can, for example, extend below zero. Its default
-\code{vcov = "unconditional"} accounts for coefficient estimation and for which
-patients were sampled, including their observed starting states. Use
-\code{vcov = "conditional"} to treat the patients' starting states and
-covariates as given and account only for coefficient estimation. Supplied
-\code{newdata}, and models fitted with case weights, require conditional
-variance. When \code{variables} sets the
-previous-state variable (a counterfactual starting state), the baseline
-starts in that state and only conditional variance is available
-(\verb{method = "delta", vcov = "conditional"} or \code{method = "mvn"}). The
-analytical method supports first-order full proportional-odds frequentist
-models; analytical inference with \code{by} is not supported. See \code{\link[=inferences]{inferences()}}
-for additional model restrictions.
-
-Extract the analytical covariance matrix with \code{vcov(result)}. It contains a
-covariance for every pair of rows, including different state sets and
-counterfactual scenarios. Its diagonal entries are variances; their square
-roots are the reported standard errors.
-
-The simulation and resampling methods of \code{\link[=inferences]{inferences()}} differ in which
-sources of uncertainty they include:
+For frequentist models, pass the result to \code{\link[=inferences]{inferences()}} for confidence
+intervals. Its methods differ in which sources of uncertainty they include:
 \itemize{
-\item \code{method = "mvn"} draws model coefficients from their estimated
-multivariate normal distribution and keeps the patients, and therefore
-the distribution of starting states, fixed. It is comparable to
-conditional variance, so its intervals are typically narrower than the
-default analytical intervals.
+\item \code{method = "mvn"} (the default) draws model coefficients from their
+estimated multivariate normal distribution and keeps the participants, and
+therefore their starting states and covariates, fixed (conditional
+variance).
+\item \code{method = "delta"} provides deterministic analytical standard errors and
+symmetric normal (Wald) confidence intervals for first-order full
+proportional-odds frequentist models (without \code{by}). Its default
+\code{vcov = "unconditional"} accounts for both coefficient estimation and
+participant sampling (including observed starting states);
+\code{vcov = "conditional"} treats starting states and covariates as given.
+Supplied \code{newdata}, case weights, and counterfactual starting states
+require conditional variance.
 \item \code{method = "bootstrap"} and \code{method = "fwb"} (fractional weighted
-bootstrap) re-draw or re-weight patients, including their starting
-states. They are comparable to unconditional variance.
+bootstrap) refit the model on resampled or re-weighted participants,
+accounting for both coefficient estimation and participant sampling
+(unconditional variance) when \code{newdata} is omitted. When \code{variables}
+sets the previous-state variable (a counterfactual starting state), only
+conditional variance (\verb{method = "delta", vcov = "conditional"} or
+\code{method = "mvn"}) is supported.
 }
 
 Each of these methods, and posterior summaries for \code{blrm} models, first
@@ -235,7 +226,7 @@ first requested time itself, the time since time 0. With
 spaced unevenly. When \code{newdata} starts at a later visit, the first gap is
 still the first requested time, not the time since that visit.
 
-When \code{newdata} is omitted, each patient starts from their state before the
+When \code{newdata} is omitted, each participant starts from their state before the
 first follow-up visit (\code{first_followup_time} of \code{\link[=mostm]{mostm()}}), so
 \code{times} must begin at that visit. Each row of a supplied \code{newdata} starts
 from its previous state at the first requested visit, which may be a later
@@ -251,7 +242,7 @@ visits may be spaced unevenly.
 
 \section{Settings taken from the fit}{
 
-The patient ID column, the time column, the previous-state column, the
+The participant ID column, the time column, the previous-state column, the
 column with the state two visits back, the column with the time since the
 previous visit, the states and the absorbing states are those of the
 fitted model: the \code{id_var}, \code{time_var}, \code{p_var}, \code{p2_var}, \code{gap_var} and
@@ -261,17 +252,17 @@ second-order recursion. The \code{state} column of the result holds the fitted
 state labels. To predict with other columns or other absorbing states,
 refit the model with \code{\link[=mostm]{mostm()}}.
 
-A patient who is in an absorbing state stays there, so every profile must
+A participant who is in an absorbing state stays there, so every profile must
 start outside the absorbing states: a profile whose previous state (the
 \code{p_var} column) is absorbing, or, for a second-order model, whose state two
-visits back (the \code{p2_var} column) is, gives an error. Remove those patients
+visits back (the \code{p2_var} column) is, gives an error. Remove those participants
 from \code{newdata} first.
 }
 
 \examples{
-# 200 simulated patients followed for 14 days. States 1 and 2 are outside
+# 200 simulated participants followed for 14 days. States 1 and 2 are outside
 # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 model_data <- prepare_markov_data(trajectories, absorb = 8)
 fit <- mostm(
   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -281,11 +272,16 @@ fit <- mostm(
 )
 
 # Expected number of days in each state over days 1 to 14, averaged over
-# the fitted patients' own starting states and treatments, with confidence
-# intervals from the delta method
-inferences(avg_state_time(fit, times = 1:14), method = "delta")
+# the fitted participants' own starting states and treatments, with intervals
+# from 20 draws of the coefficients; use 1000 or more in an analysis
+inferences(
+  avg_state_time(fit, times = 1:14),
+  method = "mvn",
+  n_draws = 20,
+  seed = 1
+)
 
-# Days outside hospital and days in hospital, with all patients under
+# Days outside hospital and days in hospital, with all participants under
 # control and then all under treatment
 days_by_arm <- avg_state_time(
   fit,
@@ -294,9 +290,9 @@ days_by_arm <- avg_state_time(
   times = 1:14,
   time_unit = "days"
 )
-inferences(days_by_arm, method = "delta")
+inferences(days_by_arm, method = "mvn", n_draws = 20, seed = 1)
 
 }
 \seealso{
-\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}, \code{\link[=time_in_state]{time_in_state()}}, \code{\link[=inferences]{inferences()}}
+\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=state_time]{state_time()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}, \code{\link[=inferences]{inferences()}}
 }

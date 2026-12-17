@@ -23,7 +23,7 @@ stan_named_blrm <- function(cluster, cluster_name = "id", n_draws = 3L) {
   )
   colnames(gamma) <- paste0("gamma[", seq_along(cluster_levels), "]")
   model <- fake_blrm(draws, gamma_draws = gamma)
-  model$clusterInfo <- list(name = cluster_name, cluster = cluster)
+  model$fit$clusterInfo <- list(name = cluster_name, cluster = cluster)
   model
 }
 
@@ -94,7 +94,7 @@ test_that("draws named by cluster value are still matched by name", {
   # Columns in an order that is neither numeric nor that of the factor levels
   by_name <- own_draws(rev(ids), 1:3)
   colnames(by_name) <- rev(ids)
-  model$gamma_draws <- by_name
+  model$fit$gamma_draws <- by_name
   newdata <- data.frame(id = ids, stringsAsFactors = FALSE)
 
   u <- mostr:::blrm_random_effect_matrix(model, newdata, "id", 1:3)
@@ -108,7 +108,7 @@ test_that("sops(include_re = TRUE) uses each patient's own random intercept", {
   stan_named <- stan_named_blrm(rep(ids, each = 2))
   # The same draws with every column named by its patient
   named_by_id <- stan_named
-  colnames(named_by_id$gamma_draws) <- levels(as.factor(ids))
+  colnames(named_by_id$fit$gamma_draws) <- levels(as.factor(ids))
   newdata <- data.frame(
     id = ids,
     tx = rep(c(0, 1), 5),
@@ -193,7 +193,7 @@ test_that("sops() and avg_sops() use the intercept of each row's cluster(site) v
       function(d) {
         u <- as.numeric(site) + d / 100
         p <- stats::plogis(
-          model$draws[d, c("y>=2", "y>=3")] + tx * model$draws[d, "tx"] + u
+          model$fit$draws[d, c("y>=2", "y>=3")] + tx * model$fit$draws[d, "tx"] + u
         )
         c(1 - p[1], p[1] - p[2], p[2])[state]
       },
@@ -261,7 +261,7 @@ test_that("draws that do not map onto the fitted clusters are an error", {
 
   # One column fewer than fitted clusters
   fewer <- model
-  fewer$gamma_draws <- model$gamma_draws[, 1:2, drop = FALSE]
+  fewer$fit$gamma_draws <- model$fit$gamma_draws[, 1:2, drop = FALSE]
   expect_error(
     mostr:::blrm_random_effect_matrix(fewer, newdata, "id", 1:3),
     "cannot be matched to clusters",
@@ -275,7 +275,7 @@ test_that("draws that do not map onto the fitted clusters are an error", {
 
   # The right number of columns, but not Stan's numbers 1 to 3
   shifted <- model
-  colnames(shifted$gamma_draws) <- paste0("gamma[", 2:4, "]")
+  colnames(shifted$fit$gamma_draws) <- paste0("gamma[", 2:4, "]")
   expect_error(
     mostr:::blrm_random_effect_matrix(shifted, newdata, "id", 1:3),
     "cannot be matched to clusters",
@@ -284,7 +284,7 @@ test_that("draws that do not map onto the fitted clusters are an error", {
 
   # Columns without names: one per cluster is needed to put them in order
   unnamed <- model
-  unnamed$gamma_draws <- unname(model$gamma_draws)[, 1:2, drop = FALSE]
+  unnamed$fit$gamma_draws <- unname(model$fit$gamma_draws)[, 1:2, drop = FALSE]
   expect_error(
     mostr:::blrm_random_effect_matrix(unnamed, newdata, "id", 1:3),
     "cannot be matched to clusters",
@@ -295,7 +295,7 @@ test_that("draws that do not map onto the fitted clusters are an error", {
 test_that("Stan's draw columns are renamed by their number, not their position", {
   ids <- as.character(1:10)
   model <- stan_named_blrm(rep(ids, each = 2))
-  model$gamma_draws <- model$gamma_draws[, 10:1]
+  model$fit$gamma_draws <- model$fit$gamma_draws[, 10:1]
 
   named <- mostr:::get_blrm_gamma_draws(model, 1:3)
 
@@ -310,7 +310,7 @@ test_that("Stan's draw columns are renamed by their number, not their position",
 test_that("draw columns without names are in the order of the factor levels", {
   ids <- as.character(1:10)
   model <- stan_named_blrm(rep(ids, each = 2))
-  model$gamma_draws <- unname(model$gamma_draws)
+  model$fit$gamma_draws <- unname(model$fit$gamma_draws)
   newdata <- data.frame(id = c("10", "2"), stringsAsFactors = FALSE)
 
   u <- mostr:::blrm_random_effect_matrix(model, newdata, "id", 1:3)
@@ -320,7 +320,7 @@ test_that("draw columns without names are in the order of the factor levels", {
 
 test_that("a fit that does not record the cluster variable is looked up by `id_var`", {
   model <- stan_named_blrm(rep(2:4, each = 2))
-  model$clusterInfo$name <- NULL
+  model$fit$clusterInfo$name <- NULL
 
   u <- mostr:::blrm_random_effect_matrix(model, data.frame(id = 4:3), "id", 1:3)
 
@@ -337,7 +337,7 @@ test_that("a missing cluster(site) value matters only with include_re = TRUE", {
   model <- stan_named_blrm(c("2", "-1", "0.5", "2"), cluster_name = "site")
   # The formula as rmsb stores it, without the `cluster()` term. mostr reads
   # the model's columns from it and checks them for missing values.
-  model$sformula <- y ~ tx
+  model$fit$sformula <- y ~ tx
   newdata <- data.frame(
     id = 1:2,
     site = c("2", NA),
@@ -370,7 +370,7 @@ test_that("a factor cluster variable with unused last levels keeps its numbering
   # that occurs, so the unused last level 9 has no draws.
   cluster <- factor(c(6, 5, 6, 5), levels = c(5, 6, 9))
   model <- stan_named_blrm(cluster)
-  model$gamma_draws <- model$gamma_draws[, 1:2]
+  model$fit$gamma_draws <- model$fit$gamma_draws[, 1:2]
 
   u <- mostr:::blrm_random_effect_matrix(model, data.frame(id = 6:5), "id", 1:3)
 

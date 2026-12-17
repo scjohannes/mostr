@@ -221,7 +221,7 @@ test_that("set_coef() updates nested robcov_vglm fits", {
   fit <- VGAM::vglm(y ~ x, family = VGAM::binomialff, data = data)
 
   expect_error(
-    set_coef(fit, 1),
+    mostr:::set_coef(fit, 1),
     "Length of new_coefs",
     fixed = TRUE
   )
@@ -231,25 +231,25 @@ test_that("set_coef() updates nested robcov_vglm fits", {
     list(coefficients = stats::coef(fit), vglm_fit = fit),
     class = "robcov_vglm"
   )
-  robust2 <- set_coef(robust, new_coefs)
+  robust2 <- mostr:::set_coef(robust, new_coefs)
 
   expect_equal(robust2$coefficients, new_coefs)
   expect_equal(stats::coef(robust2$vglm_fit), new_coefs)
 })
 
-test_that("get_effective_coefs() reports unsupported and mismatched coefficients", {
+test_that("model_gamma_matrix() reports unsupported and mismatched coefficients", {
   skip_if_not_installed("VGAM")
 
   expect_error(
-    get_effective_coefs(list()),
-    "only supports vglm and orm",
+    mostr:::model_gamma_matrix(list()),
+    "only supports `mostm` (orm/vglm), `vglm`, and `orm` objects",
     fixed = TRUE
   )
 
   data <- data.frame(y = c(0, 1, 0, 1, 0, 1), x = c(0, 0, 1, 1, 2, 2))
   fit <- VGAM::vglm(y ~ x, family = VGAM::binomialff, data = data)
   expect_warning(
-    gamma <- mostr:::get_effective_coefs_vglm(
+    gamma <- mostr:::model_gamma_matrix(
       fit,
       beta = c(stats::coef(fit), extra = 1)
     ),
@@ -263,18 +263,18 @@ test_that("get_effective_coefs() reports unsupported and mismatched coefficients
     class = "orm"
   )
   expect_error(
-    mostr:::get_effective_coefs_orm(orm),
+    mostr:::model_gamma_matrix(orm),
     "Cannot determine",
     fixed = TRUE
   )
   orm$non.slopes <- 2
   expect_error(
-    mostr:::get_effective_coefs_orm(orm, beta = 1),
+    mostr:::model_gamma_matrix(orm, beta = 1),
     "shorter than",
     fixed = TRUE
   )
   expect_error(
-    mostr:::get_effective_coefs_orm(orm, beta = c(1, 2, 3)),
+    mostr:::model_gamma_matrix(orm, beta = c(1, 2, 3)),
     "Length of beta",
     fixed = TRUE
   )
@@ -315,12 +315,12 @@ test_that("orm prediction helpers validate metadata and categorical levels", {
   skip_if_not_installed("rms")
 
   expect_error(
-    mostr:::orm_model_matrix(list(), data.frame(x = 1)),
-    "requires an orm model",
+    mostr:::model_design_matrix(list(), data.frame(x = 1)),
+    "does not support objects of class",
     fixed = TRUE
   )
   expect_error(
-    mostr:::orm_model_matrix(
+    mostr:::model_design_matrix(
       structure(list(Design = NULL, sformula = NULL), class = "orm"),
       data.frame(x = 1)
     ),
@@ -333,7 +333,7 @@ test_that("orm prediction helpers validate metadata and categorical levels", {
     z = factor(c("a", "b", "a", "b", "a", "b"))
   )
   fit <- rms::orm(y ~ z, data = data, x = TRUE, y = TRUE)
-  X <- mostr:::orm_model_matrix(
+  X <- mostr:::model_design_matrix(
     fit,
     data.frame(y = ordered(c(1, 1), levels = 1:3), z = c("a", "b")),
     include_intercept = TRUE
@@ -342,7 +342,7 @@ test_that("orm prediction helpers validate metadata and categorical levels", {
   expect_equal(nrow(X), 2)
   expect_true("(Intercept)" %in% colnames(X))
   expect_error(
-    mostr:::orm_model_matrix(
+    mostr:::model_design_matrix(
       fit,
       data.frame(y = ordered(1, levels = 1:3), z = "c")
     ),
@@ -353,7 +353,7 @@ test_that("orm prediction helpers validate metadata and categorical levels", {
   bad_fit <- fit
   bad_fit$Design$colnames <- c(bad_fit$Design$colnames, "extra")
   expect_error(
-    mostr:::orm_model_matrix(
+    mostr:::model_design_matrix(
       bad_fit,
       data.frame(y = ordered(1, levels = 1:3), z = "a")
     ),
@@ -362,7 +362,7 @@ test_that("orm prediction helpers validate metadata and categorical levels", {
   )
 
   expect_equal(
-    mostr:::normalize_orm_prediction_data(
+    mostr:::coerce_orm_factors(
       fit,
       data.frame(y = ordered(1, levels = 1:3))
     ),
@@ -383,7 +383,7 @@ test_that("orm prediction helpers validate metadata and categorical levels", {
     ),
     class = "orm"
   )
-  X_strat <- mostr:::orm_model_matrix(
+  X_strat <- mostr:::model_design_matrix(
     strat_fit,
     data.frame(x = 1:2, z = factor(c("a", "b")))
   )
@@ -476,7 +476,7 @@ test_that("robcov_vglm and score extraction cover malformed internals", {
     compute_scores_vglm = function(fit) matrix(0, nrow = n + 1, ncol = p),
     {
       expect_error(
-        robcov_vglm(fit),
+        mostr:::robcov_vglm(fit),
         "score rows",
         fixed = TRUE
       )
@@ -486,7 +486,7 @@ test_that("robcov_vglm and score extraction cover malformed internals", {
     compute_scores_vglm = function(fit) matrix(0, nrow = n, ncol = p + 1),
     {
       expect_error(
-        robcov_vglm(fit),
+        mostr:::robcov_vglm(fit),
         "score columns",
         fixed = TRUE
       )
@@ -506,7 +506,7 @@ test_that("print.robcov_vglm reports clustered fits", {
     class = "robcov_vglm"
   )
 
-  expect_output(print(obj), "Number of clusters")
+  expect_output(mostr:::print.robcov_vglm(obj), "Number of clusters")
 })
 
 test_that("get_vcov_robust aligns a cluster formula with the rows an orm fit used", {
@@ -533,7 +533,7 @@ test_that("get_vcov_robust aligns a cluster formula with the rows an orm fit use
   )
 })
 
-test_that("markov_msm_build validates model classes and design alignment", {
+test_that("build_sop_plan validates model classes and design alignment", {
   coefs_named <- function(columns) {
     function(model, beta = NULL) {
       matrix(0, nrow = 1, ncol = length(columns), dimnames = list(NULL, columns))
@@ -556,25 +556,28 @@ test_that("markov_msm_build validates model classes and design alignment", {
   cases <- list(
     list(
       label = "an unsupported model class",
-      mocks = list(get_effective_coefs = coefs_named("(Intercept)")),
+      mocks = list(model_gamma_matrix = coefs_named("(Intercept)")),
       args = list(
         structure(list(), class = "not_supported"),
         data.frame(yprev = 1),
-        settings = markov_settings(y_levels = 1:6)
+        times = 1,
+        settings = markov_settings(y_levels = 1:6),
+        rows_prepared = TRUE
       ),
       error = "supports only vglm and orm"
     ),
     list(
       label = "an orm design that loses a column at a later visit",
       mocks = list(
-        get_effective_coefs = coefs_named(c("(Intercept)", "x")),
-        orm_model_matrix = shrinking_design()
+        model_gamma_matrix = coefs_named(c("(Intercept)", "x")),
+        model_design_matrix = shrinking_design()
       ),
       args = list(
         structure(list(), class = "orm"),
         data.frame(id = 1, time = 2, yprev = 1),
         times = c(2, 3),
-        settings = markov_settings(y_levels = 1:2)
+        settings = markov_settings(y_levels = 1:2),
+        rows_prepared = TRUE
       ),
       error = "Design matrix columns missing"
     )
@@ -584,7 +587,7 @@ test_that("markov_msm_build validates model classes and design alignment", {
     if (length(case$mocks) > 0L) {
       do.call(local_mocked_bindings, case$mocks)
     }
-    do.call(mostr:::markov_msm_build, case$args)
+    do.call(mostr:::build_sop_plan, case$args)
   }
   for (case in cases) {
     expect_error(build(case), case$error, fixed = TRUE, info = case$label)

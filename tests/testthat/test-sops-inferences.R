@@ -734,16 +734,16 @@ describe("avg_sops() and inferences() pipeline", {
         absorb = 6,
         engine = "vglm"
       )
-    )$vglm_fit
+    )
 
     ordinary_fitted <- stats::predict(ordinary_fit, type = "response")
     markov_fitted <- mostr:::predict_vglm_response_markov(
-      markov_fit,
+      markov_fit$fit,
       data
     )
 
-    expect_s4_class(markov_fit, "vglm")
-    expect_true(isTRUE(attr(markov_fit, "markov_vglm")))
+    expect_s4_class(markov_fit$fit, "vglm")
+    expect_true(isTRUE(attr(markov_fit$fit, "markov_vglm")))
     expect_equal(
       unname(markov_fitted),
       unname(ordinary_fitted),
@@ -810,8 +810,8 @@ describe("avg_sops() and inferences() pipeline", {
         constraints = explicit_constraints,
         engine = "vglm"
       )
-    )$vglm_fit
-    explicit_fit@call$constraints <- explicit_constraints
+    )
+    explicit_fit$fit@call$constraints <- explicit_constraints
 
     inline_form <- ordered(y) ~ rms::rcs(time, 4) + tx + age + yprev
     inline_po <- suppressWarnings(
@@ -823,7 +823,7 @@ describe("avg_sops() and inferences() pipeline", {
         absorb = 6,
         engine = "vglm"
       )
-    )$vglm_fit
+    )$fit
 
     # Column-level constraints on the inline spline: a partial proportional
     # odds effect for its linear column only.
@@ -854,12 +854,12 @@ describe("avg_sops() and inferences() pipeline", {
         constraints = inline_constraints,
         engine = "vglm"
       )
-    )$vglm_fit
-    inline_fit@call$constraints <- inline_constraints
+    )
+    inline_fit$fit@call$constraints <- inline_constraints
 
-    explicit_fitted <- stats::predict(explicit_fit, type = "response")
+    explicit_fitted <- stats::predict(explicit_fit$fit, type = "response")
     inline_fitted <- mostr:::predict_vglm_response_markov(
-      inline_fit,
+      inline_fit$fit,
       data
     )
     expect_equal(dim(inline_fitted), dim(explicit_fitted))
@@ -892,26 +892,24 @@ describe("avg_sops() and inferences() pipeline", {
       1e-10
     )
 
-    # The patient-clustered robust covariance does not depend on how the
+    # The participant-clustered robust covariance does not depend on how the
     # spline basis was written, so MVN inference on the inline fit uses the
     # same covariance as the fit to the precomputed columns.
-    inline_robust <- mostr::robcov_vglm(inline_fit, cluster = data$id)
-    explicit_robust <- mostr::robcov_vglm(explicit_fit, cluster = data$id)
-    expect_equal(inline_robust$bread_type, "observed")
-    expect_true(all(is.finite(inline_robust$se)))
+    expect_equal(inline_fit$vcov$info$bread_type, "observed")
+    expect_true(all(is.finite(sqrt(diag(stats::vcov(inline_fit))))))
     expect_equal(
-      unname(stats::coef(inline_robust)),
-      unname(stats::coef(explicit_robust)),
+      unname(stats::coef(inline_fit)),
+      unname(stats::coef(explicit_fit)),
       tolerance = 1e-8
     )
     expect_equal(
-      unname(stats::vcov(inline_robust)),
-      unname(stats::vcov(explicit_robust)),
+      unname(stats::vcov(inline_fit)),
+      unname(stats::vcov(explicit_fit)),
       tolerance = 1e-8
     )
 
     inline_inferred <- mostr::avg_sops(
-      inline_robust,
+      inline_fit,
       newdata = baseline,
       variables = "tx",
       times = 1:12

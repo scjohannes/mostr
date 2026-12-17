@@ -8,15 +8,18 @@
 \alias{mostr.delta_max_bytes}
 \alias{mostr.posterior_working_bytes}
 \alias{mostr.max_sops_draw_cells}
+\alias{mostr.blrm_chunk_size}
+\alias{mostr.blrm_avg_chunk_size}
+\alias{mostr.use_r_engine}
 \title{Options that limit memory use}
 \description{
 mostr splits large calculations into pieces so that memory stays bounded.
 These options set the size of the pieces and the limits at which mostr
 changes method or stops. The defaults suit most analyses; change them only
-when a calculation is too slow or runs out of memory. The first two options
-change only how the work is split, never the results. The others stop a
-calculation, or move it to a slower method, when it would need more memory
-than the limit.
+when a calculation is too slow or runs out of memory. The options in the
+first section change only how the work is split, never the results. The
+others stop a calculation, or move it to a slower method, when it would need
+more memory than the limit.
 }
 \details{
 Set an option with \code{\link[=options]{options()}} before the call and restore it afterwards,
@@ -28,7 +31,7 @@ as in the example. Sizes in bytes are easiest to write as multiples of
 \describe{
 \item{\code{mostr.max_batched_design_rows}}{Default \code{5e4} rows. For each visit,
 the state occupancy probabilities need one design row for every profile
-and every state a patient can be in before the visit. Up to this many
+and every state a participant can be in before the visit. Up to this many
 rows per visit, mostr builds them in one batch; above it, one previous
 state at a time, which is faster and needs less memory for large
 problems. The results are identical either way.}
@@ -37,6 +40,17 @@ The working memory per piece in the R engine's second-order recursion,
 which works through the pairs of states at the last two visits a few at
 a time. Peak memory is about six times this value. Larger values give
 no measurable speed-up. The results are identical for any value.}
+\item{\code{mostr.blrm_chunk_size}}{Default \code{NULL} (automatic). For
+\code{rmsb::blrm()} fits, the number of posterior draws processed together in
+\code{\link[=sops]{sops()}} and other individual-profile calculations. When \code{NULL}, the
+group size is chosen from \code{mostr.posterior_working_bytes}. Setting a
+positive whole number overrides that size without changing the results.}
+\item{\code{mostr.blrm_avg_chunk_size}}{Default \code{NULL} (automatic). For
+\code{rmsb::blrm()} fits, the number of posterior draws processed together in
+\code{\link[=avg_sops]{avg_sops()}} and other averaged calculations. When \code{NULL}, the group
+size is chosen from \code{mostr.posterior_working_bytes} (or defaults to \code{50}
+in diagnostic calculations). Setting a positive whole number overrides
+that size without changing the results.}
 }
 }
 
@@ -52,12 +66,11 @@ inference stops with an error.}
 \item{\code{mostr.delta_max_bytes}}{Default \code{256 * 1024^2} (256 MiB). The
 largest single block of memory that delta-method inference
 (\code{\link[=inferences]{inferences()}} with \code{method = "delta"}) may request: the derivatives
-of each estimate with respect to each model coefficient, their
-workspaces, and covariance blocks requested with \code{\link[stats:vcov]{stats::vcov()}}. A
-calculation that would need more stops with an error that gives the
-size it needs. Requesting fewer rows, for example fewer \code{times}, or
-averaging with \code{\link[=avg_sops]{avg_sops()}} instead of keeping one row per profile,
-reduces this memory.}
+of each estimate with respect to each model coefficient and their
+workspaces. A calculation that would need more stops with an error that
+gives the size it needs. Requesting fewer rows, for example fewer
+\code{times}, or averaging with \code{\link[=avg_sops]{avg_sops()}} instead of keeping one row per
+profile, reduces this memory.}
 \item{\code{mostr.posterior_working_bytes}}{Default \code{256 * 1024^2} (256 MiB).
 For \code{rmsb::blrm()} fits, posterior draws are processed in groups whose
 working memory stays below this value. Smaller values use less memory
@@ -67,6 +80,12 @@ With \code{rmsb::blrm()} fits, \code{\link[=sops]{sops()}} and \code{\link[=comp
 per posterior draw, profile, visit and state. A call that would keep
 more stops with an error. Use fewer \code{n_draws}, or average with
 \code{\link[=avg_sops]{avg_sops()}} or \code{\link[=avg_comparisons]{avg_comparisons()}}, before raising it.}
+\item{\code{mostr.use_r_engine}}{Default \code{FALSE}. By default, \code{orm}, \code{vglm},
+and \code{blrm} models compute state occupancy probabilities with the
+compiled C++ engine. Setting \code{options(mostr.use_r_engine = TRUE)} forces
+the step-by-step pure-R engine instead, which produces the same
+probabilities more slowly and is intended for direct C++-versus-R
+verification checks.}
 }
 
 These limits count the largest numeric arrays only. The fitted model, the
@@ -77,9 +96,9 @@ size fits comfortably in the available memory.
 }
 
 \examples{
-# Allow delta-method inference to use up to 512 MiB, then restore the
+# Allow posterior draw batching to use up to 512 MiB, then restore the
 # previous setting.
-old_options <- options(mostr.delta_max_bytes = 512 * 1024^2)
+old_options <- options(mostr.posterior_working_bytes = 512 * 1024^2)
 options(old_options)
 }
 \seealso{

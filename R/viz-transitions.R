@@ -5,7 +5,7 @@
 #' `plot_transitions()` creates heatmaps of population transition proportions
 #' from observed trajectory data or from transition probabilities implied by a
 #' fitted Markov model. Model-based plots are population averaged over the
-#' supplied or stored patient profiles. When `comparison = "difference"`,
+#' supplied or stored participant profiles. When `comparison = "difference"`,
 #' counterfactual transition summaries are computed for the levels in
 #' `variables`, and the heatmap shows the difference in transition proportions
 #' relative to the first level.
@@ -22,7 +22,7 @@
 #'
 #' @section Visits of a model-based plot:
 #' For a fitted model, the plot computes the probabilities one visit at a
-#' time from each patient's starting state, as [sops()] does. So it needs
+#' time from each participant's starting state, as [sops()] does. So it needs
 #' every visit from the start to the last value of `times`. Visits that
 #' `times` leaves out are filled in from the visits in the data the model
 #' was fitted to, and only the requested times are shown. With daily visits,
@@ -34,7 +34,7 @@
 #' When `newdata` is omitted, the stored starting profiles start at the
 #' first follow-up visit (`first_followup_time` of [mostm()]). A supplied
 #' `newdata` starts at the first requested time, so its rows must hold each
-#' patient's state before that visit. Some requests are refused:
+#' participant's state before that visit. Some requests are refused:
 #'
 #' * A time between two fitted visits, such as 3.5 with daily visits. It
 #'   would add a transition that the model was not fitted for.
@@ -59,7 +59,7 @@
 #'   column or its `gap_var` column (the time since the previous visit): the
 #'   plot sets both at each visit from `times`, so a value given here would
 #'   have no effect. Choose the visits with `times` instead. The previous-state
-#'   column is allowed; its values set the state each patient starts from.
+#'   column is allowed; its values set the state each participant starts from.
 #' @param times Optional current-time values to plot. Required for model-based
 #'   plots, where visits that `times` leaves out are filled in from the
 #'   fit's visits; see "Visits of a model-based plot".
@@ -84,8 +84,8 @@
 #'   recursion, and one fitted without it with a first-order recursion. A
 #'   different name is an error, so to plot a second-order model, give
 #'   `p2_var` to [mostm()]. Not used for trajectory data.
-#' @param id_var Name of the patient ID column, used to take one starting row
-#'   per patient from the data stored on a fitted model. `NULL` (the default)
+#' @param id_var Name of the participant ID column, used to take one starting row
+#'   per participant from the data stored on a fitted model. `NULL` (the default)
 #'   uses the `id_var` given to [mostm()]; a different name is an error. Not
 #'   used for trajectory data.
 #' @param facet_var Optional observed grouping variable. The plot always facets
@@ -103,9 +103,9 @@
 #' @return A ggplot object.
 #'
 #' @examples
-#' # 200 simulated patients followed for 14 days. States 1 and 2 are outside
+#' # 200 simulated participants followed for 14 days. States 1 and 2 are outside
 #' # hospital, states 3 to 7 in hospital, and state 8, death, is absorbing.
-#' trajectories <- sim_markov("actt2", n_patients = 200, times = 1:14, seed = 1)
+#' trajectories <- sim_markov("actt2", n = 200, times = 1:14, seed = 1)
 #' model_data <- prepare_markov_data(trajectories, absorb = 8)
 #' fit <- mostm(
 #'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
@@ -114,12 +114,12 @@
 #'   absorb = "8"
 #' )
 #'
-#' # Observed share of patients moving from each state to each state, on the
+#' # Observed share of participants moving from each state to each state, on the
 #' # first three days
 #' plot_transitions(model_data[model_data$time <= 3, ])
 #'
 #' # Treatment minus control in the transition probabilities from the model
-#' # on days 1 to 3, averaged over the fitted patients
+#' # on days 1 to 3, averaged over the fitted participants
 #' plot_transitions(
 #'   fit,
 #'   times = 1:3,

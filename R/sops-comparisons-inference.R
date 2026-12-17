@@ -154,49 +154,40 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
     vcov = vcov
   )
 
-  analysis_fn <- function(i) {
-    model_i <- set_coef(model, beta_draws[i, ])
-    sops_array <- tryCatch(
-      predict_markov_sops(
-        model = model_i,
-        newdata = setup$newdata_pred,
-        times = setup$times,
-        settings = setup$settings
-      ),
-      error = function(e) {
-        rethrow_crossed_thresholds(e)
-        warning("soprob_markov failed in draw ", i, ": ", e$message)
-        NULL
-      }
-    )
-    if (is.null(sops_array)) {
-      return(NULL)
+  chunk_reducer <- function(arr, ids, pos) {
+    n_c <- dim(arr)[1L]
+    pieces <- vector("list", n_c)
+    for (b in seq_len(n_c)) {
+      draw_b <- reduce_time_benefit_array_for_setup(
+        sops_array = slice_draw_3d(arr, b),
+        setup = setup,
+        comparison = args$comparison,
+        weights = NULL,
+        time_unit = args$time_unit,
+        time_map = args$time_map,
+        baseline_time = args$baseline_time,
+        target_times = args$target_times
+      )
+      draw_b$draw_id <- ids[b]
+      pieces[[b]] <- draw_b
     }
-    draw_i <- reduce_time_benefit_array_for_setup(
-      sops_array = sops_array,
-      setup = setup,
-      comparison = args$comparison,
-      weights = NULL,
-      time_unit = args$time_unit,
-      time_map = args$time_map,
-      baseline_time = args$baseline_time,
-      target_times = args$target_times
-    )
-    draw_i$draw_id <- i
-    draw_i
+    bind_rows_fill(pieces)
   }
 
-  draw_results <- apply_sop_simulation_draws(
-    n_draws = nrow(beta_draws),
-    analysis_fn = analysis_fn,
-    workers = workers
+  draw_res <- predict_markov_sops_draws(
+    model = model,
+    newdata = setup$newdata_pred,
+    times = setup$times,
+    settings = setup$settings,
+    beta_draws = beta_draws,
+    workers = workers,
+    chunk_reducer = chunk_reducer
   )
 
-  draw_results <- Filter(Negate(is.null), draw_results)
-  if (length(draw_results) == 0L) {
+  if (draw_res$n_successful == 0L) {
     mostr_abort("All simulation draws failed.")
   }
-  draws_df <- bind_rows_fill(draw_results)
+  draws_df <- bind_rows_fill(draw_res$chunks)
   finalize_avg_comparison_draw_inference(
     object = object,
     draws_df = draws_df,
@@ -205,7 +196,7 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
     return_draws = return_draws,
     metadata = list(
       n_draws = n_draws,
-      n_successful = length(draw_results),
+      n_successful = draw_res$n_successful,
       conf_level = conf_level,
       conf_type = conf_type,
       method = "mvn",
@@ -214,7 +205,7 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
   )
 }
 
-# `method` is "bootstrap", which resamples patients, or "fwb", which reweights
+# `method` is "bootstrap", which resamples participants, or "fwb", which reweights
 # them.
 inferences_avg_comparisons_time_benefit_bootstrap <- function(
   object,
@@ -238,7 +229,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
     setup$settings$id_var,
     setup$settings$time_var
   )
-  # Without `newdata`, each draw starts every patient at this visit, as the
+  # Without `newdata`, each draw starts every participant at this visit, as the
   # point estimate does.
   first_followup_time <-
     markov_model_starting_profile_metadata(model)$first_followup_time
@@ -275,7 +266,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       baseline_data <- setup$baseline_data
       baseline_weights <- NULL
     } else if (method == "bootstrap") {
-      # Each patient starts at `first_followup_time`, as in the point
+      # Each participant starts at `first_followup_time`, as in the point
       # estimate.
       baseline_data <- markov_bootstrap_starting_rows(
         boot_result$data,
@@ -283,7 +274,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
         time_var = setup$settings$time_var,
         first_followup_time = first_followup_time
       )
-      baseline_data <- ensure_markov_rowid(baseline_data)
+      baseline_data <- assign_markov_rowid(baseline_data)
       newdata_cf <- create_counterfactual_data(
         baseline_data,
         setup$grid,
@@ -297,7 +288,7 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
         time_var = setup$settings$time_var,
         first_followup_time = first_followup_time
       )
-      baseline_data <- ensure_markov_rowid(baseline_data)
+      baseline_data <- assign_markov_rowid(baseline_data)
       newdata_cf <- create_counterfactual_data(
         baseline_data,
         setup$grid,

@@ -53,7 +53,7 @@ ABSORB <- "8"
 
 raw_data <- sim_markov(
   "actt2",
-  n_patients = N_PATIENTS,
+  n = N_PATIENTS,
   times = 1:FOLLOW_UP,
   treatment_effect = log(0.8),
   seed = SEED

@@ -44,7 +44,7 @@ interpolated estimates against the same null value.
 }
 \description{
 Maps visit-scale SOP output from \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}} to a real elapsed
-time scale and linearly interpolates probabilities within patient, state,
+time scale and linearly interpolates probabilities within participant, state,
 draw, treatment, and strata groups.
 }
 \details{
@@ -54,21 +54,21 @@ The recommended workflow for irregular assessment schedules is:
 to visit \code{1:4}.
 \item Fit the Markov model with the visit index as a factor.
 \item Compute visit-scale SOPs with \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}}.
-\item Use \code{interpolate_sops()} or \code{time_in_state(..., time_map = ...)} for
-real-day summaries.
+\item Use \code{interpolate_sops()}, or \code{\link[=avg_state_time]{avg_state_time()}} / \code{\link[=state_time]{state_time()}} with
+\code{time_map}, for real-day summaries.
 }
 
 With RCT standardization from \code{\link[=avg_sops]{avg_sops()}}, the empirical baseline anchor is
 shared across treatment counterfactual groups. When \code{variables} in
 \code{\link[=avg_sops]{avg_sops()}} sets the previous-state variable (for example \code{yprev}), every
-patient starts in the set state, so the anchor for that scenario gives
+participant starts in the set state, so the anchor for that scenario gives
 probability 1 to that state and 0 to the others.
 
 A starting state that never occurs as an outcome, for example a screening
 state that exists only at admission, is not one of the model's states, so
 \code{\link[=sops]{sops()}} and \code{\link[=avg_sops]{avg_sops()}} have no rows for it. With \code{baseline_time},
 \code{interpolate_sops()} adds a row for such a state: at \code{baseline_time} its
-probability is the share of patients who start in it (for one profile, 1
+probability is the share of participants who start in it (for one profile, 1
 if the profile starts there and 0 otherwise), and at every mapped visit it
 is 0, because the model never predicts it after the first transition.
 Between \code{baseline_time} and the first visit its probability falls along a
@@ -84,7 +84,7 @@ recomputed too, as the posterior mean or median (as chosen by
 \code{posterior_summary} in \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}}) of the interpolated draws,
 so at the observed visits it equals the estimate in \code{x}. Coefficient-only draws treat the empirical baseline anchor
 as fixed; empirical FWB and refit-bootstrap draws use the
-corresponding draw-specific patient weights or resampled cohort.
+corresponding draw-specific participant weights or resampled cohort.
 Call \code{\link[=inferences]{inferences()}} before \code{interpolate_sops()}, not after: inference is
 computed at the visits, so \code{inferences()} refuses interpolated SOPs.
 If interval columns are present but stored draws are unavailable,
@@ -95,12 +95,12 @@ support. Targets before its first or after its last available value return
 support.
 }
 \examples{
-# 200 simulated patients assessed on days 3, 7, 14 and 28. States 1 and 2
+# 200 simulated participants assessed on days 3, 7, 14 and 28. States 1 and 2
 # are outside hospital, states 3 to 7 in hospital, and state 8 is death.
 visit_days <- c(3, 7, 14, 28)
 trajectories <- sim_markov(
   "actt2",
-  n_patients = 200,
+  n = 200,
   times = visit_days,
   seed = 1
 )
@@ -130,7 +130,7 @@ visit_sops <- inferences(
 )
 
 # SOPs on every day from 0 to 28, joining the visits by straight lines.
-# On day 0 every patient is in their starting state.
+# On day 0 every participant is in their starting state.
 daily_sops <- interpolate_sops(
   visit_sops,
   time_map = day_of_visit,

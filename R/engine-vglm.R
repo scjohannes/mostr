@@ -1,3 +1,5 @@
+# VGLM (VGAM::vglm / robcov_vglm) engine implementation.
+
 # Fit the vglm engine of mostm(). The model is built as in VGAM::vglm(), with
 # two differences. A `constraints` list may name single columns of an inline
 # registered rms basis term such as `rcs(time, 4)` or `lsp(time, 5)`
@@ -115,9 +117,6 @@ mostm_fit_vglm <- function(
   split_assign <- split_rms_basis_assign(x, mt)
   constraints_name_basis_columns <- is.list(constraints) &&
     any(names(constraints) %in% split_assign$basis_columns)
-  # With the split assignment a `parallel` formula naming a whole basis term
-  # matches no column; mostm() refuses that combination once the family is
-  # resolved below (see stop_parallel_formula_on_split_basis()).
   attr(x, "assign") <- if (constraints_name_basis_columns) {
     split_assign$assign
   } else {
@@ -143,11 +142,31 @@ mostm_fit_vglm <- function(
   if (!inherits(family, "vglmff")) {
     mostr_abort("'family = ", family, "' is not a VGAM family function")
   }
-  # VGAM's cm.VGAM() would match such a formula's basis term against the
+  # VGAM's cm.VGAM() would match a `parallel` formula's basis term against the
   # per-column names, find nothing, and silently replace or keep the user's
   # column matrices against the formula's intent (#42).
   if (constraints_name_basis_columns) {
-    stop_parallel_formula_on_split_basis(family, split_assign$basis_terms)
+    named <- intersect(
+      vglm_family_parallel_term_labels(family),
+      split_assign$basis_terms
+    )
+    if (length(named)) {
+      terms_text <- paste0("`", named, "`", collapse = ", ")
+      mostr_abort(
+        "`constraints` names single columns of the basis ",
+        if (length(named) == 1L) "term " else "terms ",
+        terms_text,
+        ", and the family's `parallel` formula also names ",
+        if (length(named) == 1L) "this term" else "these terms",
+        ". A `parallel` formula treats a basis term as a whole, so it cannot be ",
+        "combined with constraint matrices for its single columns. Give every ",
+        "column of ",
+        terms_text,
+        " its constraint matrix in `constraints`, and use `parallel = FALSE` or a ",
+        "`parallel` formula that does not name ",
+        if (length(named) == 1L) "the term." else "these terms."
+      )
+    }
   }
 
   control <- eval_vcontrol(control, family, function.name, ...)
@@ -272,38 +291,90 @@ mostm_fit_vglm <- function(
   list(fit = answer, fit_data = fit_data)
 }
 
-add_rms_formula_helpers <- function(formula) {
-  if (!inherits(formula, "formula")) {
-    return(formula)
-  }
+engine_robcov_vglm <- function(fit, cluster, type, cadjust) {
+  rob <- robcov_vglm(
+    fit,
+    cluster = cluster,
+    type = type,
+    cadjust = cadjust
+  )
+  list(
+    robust = rob$var,
+    model = rob$original_vcov,
+    info = list(
+      type = rob$type,
+      cadjust = rob$cadjust,
+      adjustment_factor = rob$adjustment_factor,
+      bread = rob$bread,
+      bread_type = rob$bread_type,
+      scores = rob$scores,
+      influence_beta_obs = rob$influence_beta_obs,
+      meat = rob$meat,
+      cluster = rob$cluster,
+      n = rob$n,
+      n_clusters = rob$n_clusters,
+      bread_diagnostics = rob$bread_diagnostics,
+      convergence = rob$convergence
+    )
+  )
+}
 
-  formula_env <- environment(formula)
-  if (is.null(formula_env)) {
-    formula_env <- parent.frame()
-  }
+validate_markov_model_vglm <- function(model) {
+  fam <- model@family
 
-  helper_env <- new.env(parent = formula_env)
-
-  for (handler in rms_basis_registry()) {
-    helper <- handler$helper
-    if (!exists(helper, envir = formula_env, inherits = TRUE)) {
-      assign(
-        helper,
-        utils::getFromNamespace(helper, "rms"),
-        envir = helper_env
-      )
-    }
-  }
-  if (!exists("%ia%", envir = formula_env, inherits = TRUE)) {
-    assign(
-      "%ia%",
-      utils::getFromNamespace("%ia%", "rms"),
-      envir = helper_env
+  if (!grepl("cumulative", fam@vfamily[1], ignore.case = TRUE)) {
+    mostr_abort(
+      "For vglm models, only the cumulative family is supported.\n",
+      "Current family: ",
+      fam@vfamily[1],
+      "\n",
+      "Please refit your model with: family = cumulative(reverse = TRUE, ...)"
     )
   }
 
-  environment(formula) <- helper_env
-  formula
+  link <- unique(as.character(model@misc$link))
+  if (length(link) != 1L || !identical(tolower(link), "logitlink")) {
+    stop_unsupported_markov_link(link)
+  }
+
+  # Read the reverse coding from the fitted family object. Its `infos`
+  # function reports the value used at fit time, however the family was
+  # supplied (inline call, local variable, or family object).
+  reverse_param <- vglm_family_reverse(fam)
+
+  # Reject fits whose reverse coding cannot be verified.
+  if (is.null(reverse_param)) {
+    mostr_abort(
+      "Cannot determine 'reverse' parameter from the fitted vglm family.\n",
+      "For safety, please refit with: family = cumulative(reverse = TRUE, ...)"
+    )
+  }
+
+  if (!isTRUE(reverse_param)) {
+    mostr_abort(
+      "For vglm models, the cumulative family must use reverse = TRUE.\n",
+      "Current setting: reverse = ",
+      reverse_param,
+      "\n",
+      "Please refit your model with: family = cumulative(reverse = TRUE, ...)"
+    )
+  }
+
+  invisible(NULL)
+}
+
+# Return the `reverse` setting of a fitted VGAM family, or NULL when the
+# family does not report it as one non-missing logical value.
+vglm_family_reverse <- function(family) {
+  infos <- tryCatch(methods::slot(family, "infos"), error = function(e) NULL)
+  if (!is.function(infos)) {
+    return(NULL)
+  }
+  reverse <- tryCatch(infos()$reverse, error = function(e) NULL)
+  if (!is.logical(reverse) || length(reverse) != 1L || is.na(reverse)) {
+    return(NULL)
+  }
+  reverse
 }
 
 # Returns two VGAM assignments of the columns of `x`: `term_assign`, one entry
@@ -363,28 +434,6 @@ vglm_family_parallel_term_labels <- function(family) {
   unique(walk(methods::slot(family, "constraints")))
 }
 
-stop_parallel_formula_on_split_basis <- function(family, basis_terms) {
-  named <- intersect(vglm_family_parallel_term_labels(family), basis_terms)
-  if (!length(named)) {
-    return(invisible())
-  }
-  terms_text <- paste0("`", named, "`", collapse = ", ")
-  mostr_abort(
-    "`constraints` names single columns of the basis ",
-    if (length(named) == 1L) "term " else "terms ",
-    terms_text,
-    ", and the family's `parallel` formula also names ",
-    if (length(named) == 1L) "this term" else "these terms",
-    ". A `parallel` formula treats a basis term as a whole, so it cannot be ",
-    "combined with constraint matrices for its single columns. Give every ",
-    "column of ",
-    terms_text,
-    " its constraint matrix in `constraints`, and use `parallel = FALSE` or a ",
-    "`parallel` formula that does not name ",
-    if (length(named) == 1L) "the term." else "these terms."
-  )
-}
-
 make_vgam_vcontrol_eval <- function() {
   expr <- utils::getFromNamespace("vcontrol.expression", "VGAM")
   eval(
@@ -397,4 +446,214 @@ make_vgam_vcontrol_eval <- function() {
     ),
     envir = asNamespace("VGAM")
   )
+}
+
+# VGAM adds the control settings of categorical families, such as
+# VGAM::cumulative(), to those of VGAM::vglm.control().
+vglm_categorical_control <- function() {
+  tryCatch(
+    utils::getFromNamespace("vglm.VGAMcategorical.control", "VGAM"),
+    error = function(e) function() NULL
+  )
+}
+
+# The prediction rows with each predictor that the vglm fit used as a factor
+# turned into a factor with the fitted levels. stats::model.frame() with
+# `xlev` leaves a numeric column numeric, so numbers such as
+# `variables = list(txf = c(0, 1))` or the previous states of
+# plot_transitions() made model.matrix() stop with "contrasts apply only to
+# factors" (issue #44), while the orm engine accepts them. The fitted levels
+# come from `model@xlevels`, which names the variables of the model frame:
+# a term such as factor(tx) is listed as "factor(tx)", which no prediction
+# column is named, so its column `tx` stays as given and is converted by the
+# formula.
+coerce_vglm_factors <- function(model, newdata) {
+  if (inherits(model, "mostm_vglm")) {
+    model <- model$fit
+  }
+  fitted_levels <- tryCatch(model@xlevels, error = function(e) NULL)
+  factors_with_fitted_levels(newdata, fitted_levels, "vglm")
+}
+
+# The vglm design matrix of `newdata`, one row per row of `newdata`.
+# stats::model.matrix() given a data frame builds its model frame with the
+# default `na.action`, stats::na.omit(), which drops rows with a missing value
+# without a word; the recursion then matched the remaining rows' probabilities
+# to the wrong profiles. The frame is built with stats::na.pass() instead, and
+# a missing value in the design is refused. The public routes refuse missing
+# predictor values earlier, naming the column (`stop_missing_predictors()`);
+# this keeps any other route from returning shifted probabilities.
+model_design_matrix.vglm <- function(
+  model,
+  newdata,
+  terms = stats::delete.response(stats::terms(model)),
+  ...
+) {
+  newdata <- coerce_vglm_factors(model, newdata)
+  frame <- stats::model.frame(
+    terms,
+    newdata,
+    na.action = stats::na.pass,
+    xlev = model@xlevels
+  )
+  X <- stats::model.matrix(
+    terms,
+    frame,
+    contrasts.arg = if (length(model@contrasts)) model@contrasts else NULL
+  )
+  if (anyNA(X)) {
+    columns <- colnames(X)[colSums(is.na(X)) > 0]
+    mostr_abort(
+      "The vglm design matrix has missing values in ",
+      sum(rowSums(is.na(X)) > 0),
+      " of the ",
+      nrow(X),
+      " prediction rows, in columns ",
+      paste0("`", columns, "`", collapse = ", "),
+      ". Supply prediction rows with a value of every column the model uses."
+    )
+  }
+  X
+}
+
+model_design_matrix.robcov_vglm <- function(model, newdata, ...) {
+  if (is.null(model$vglm_fit)) {
+    mostr_abort(
+      "robcov_vglm object does not contain the original vglm fit. ",
+      "Please re-run robcov_vglm() with the latest version of the package."
+    )
+  }
+  model_design_matrix(model$vglm_fit, newdata, ...)
+}
+
+model_gamma_matrix.vglm <- function(model, beta = NULL) {
+  if (is.null(beta)) {
+    beta <- stats::coef(model)
+  }
+
+  C_list <- VGAM::constraints(model)
+
+  M <- nrow(C_list[[1]])
+  P <- length(C_list)
+  term_names <- names(C_list)
+
+  Gamma <- matrix(0, nrow = M, ncol = P)
+  colnames(Gamma) <- term_names
+  rownames(Gamma) <- paste0("eta", 1:M)
+
+  # vglm stores coefficients in the order of the terms in constraints()
+  current_idx <- 1
+
+  for (j in seq_along(C_list)) {
+    term <- term_names[j]
+    C_j <- C_list[[j]] # Matrix [M x k]
+    k <- ncol(C_j)
+    beta_chunk <- beta[current_idx:(current_idx + k - 1)]
+
+    # Effective coefficients of this term, C_j %*% beta_j: a vector of length M
+    gamma_j <- C_j %*% beta_chunk
+    Gamma[, term] <- as.vector(gamma_j)
+
+    current_idx <- current_idx + k
+  }
+
+  if (current_idx - 1 != length(beta)) {
+    warning(
+      "Mismatch in coefficient consumption. ",
+      "Expected ",
+      length(beta),
+      ", consumed ",
+      current_idx - 1
+    )
+  }
+
+  Gamma
+}
+
+model_gamma_matrix.robcov_vglm <- function(model, beta = NULL) {
+  model_gamma_matrix(model$vglm_fit, beta = beta)
+}
+
+model_predict_response.vglm <- function(model, newdata, ...) {
+  predict_vglm_response_markov(model, newdata)
+}
+
+model_predict_response.robcov_vglm <- function(model, newdata, ...) {
+  if (is.null(model$vglm_fit)) {
+    mostr_abort(
+      "robcov_vglm object does not contain the original vglm fit. ",
+      "Please re-run robcov_vglm() with the latest version of the package."
+    )
+  }
+  predict_vglm_response_markov(model$vglm_fit, newdata)
+}
+
+predict_vglm_response_markov <- function(object, newdata) {
+  if (inherits(object, "mostm_vglm")) {
+    object <- object$fit
+  }
+  X <- model_design_matrix(object, newdata)
+  attr(X, "assign") <- object@assign
+
+  lm2vlm <- utils::getFromNamespace("lm2vlm.model.matrix", "VGAM")
+  X_vlm <- lm2vlm(
+    X,
+    Hlist = object@constraints,
+    M = object@misc$M,
+    xij = object@control$xij,
+    Xm2 = NULL
+  )
+
+  eta <- matrix(
+    X_vlm %*% VGAM::coefvlm(object),
+    nrow = nrow(X),
+    ncol = object@misc$M,
+    byrow = TRUE
+  )
+
+  object@family@linkinv(eta = eta, extra = object@extra)
+}
+
+model_factor_levels.vglm <- function(model, varname) {
+  xlevels <- tryCatch(model@xlevels, error = function(e) NULL)
+  if (!is.null(xlevels[[varname]])) {
+    return(as.character(xlevels[[varname]]))
+  }
+  NULL
+}
+
+model_factor_levels.robcov_vglm <- function(model, varname) {
+  if (!is.null(model$vglm_fit)) {
+    return(model_factor_levels(model$vglm_fit, varname))
+  }
+  xlevels <- model$xlevels
+  if (!is.null(xlevels[[varname]])) {
+    return(as.character(xlevels[[varname]]))
+  }
+  NULL
+}
+
+model_ylevels.vglm <- function(model) {
+  tryCatch(model@extra$colnames.y, error = function(e) NULL)
+}
+
+model_ylevels.robcov_vglm <- function(model) {
+  model$extra$colnames.y %||%
+    tryCatch(model$vglm_fit@extra$colnames.y, error = function(e) NULL)
+}
+
+model_threshold_count.vglm <- function(model) {
+  M <- tryCatch(model@misc$M, error = function(e) NULL)
+  if (!is.null(M) && length(M) == 1L) {
+    return(as.integer(M))
+  }
+  tryCatch(as.integer(VGAM::npred(model)), error = function(e) NULL)
+}
+
+model_threshold_count.robcov_vglm <- function(model) {
+  if (!is.null(model$vglm_fit)) {
+    return(model_threshold_count(model$vglm_fit))
+  }
+  M <- model$misc$M
+  if (!is.null(M) && length(M) == 1L) as.integer(M) else NULL
 }

@@ -44,7 +44,10 @@ make_mock_avg_sops <- function(by = NULL, tx_levels = c(0, 1, 2)) {
 }
 
 test_that("avg_comparisons() forms differences, ratios and by strata from averaged SOPs", {
-  model <- structure(list(), class = "mock_model", markov_id_var = "id")
+  model <- with_fit_settings(
+    structure(list(family = "logistic"), class = "orm", markov_id_var = "id"),
+    y_levels = c("1", "2")
+  )
   # `order` sorts the result before it is compared with `expected`, column by
   # column.
   cases <- list(
@@ -127,7 +130,10 @@ test_that("avg_comparisons() uses real-time AUC for time-in-state", {
     avg_sops_impl = function(...) avg,
     {
       out <- avg_comparisons(
-        structure(list(), class = "mock_model", markov_id_var = "id"),
+        with_fit_settings(
+          structure(list(family = "logistic"), class = "orm", markov_id_var = "id"),
+          y_levels = c("1", "2")
+        ),
         variables = list(tx = c(0, 1)),
         estimand = "time_in_state",
         state_sets = "1",
@@ -143,12 +149,16 @@ test_that("avg_comparisons() uses real-time AUC for time-in-state", {
 
 test_that("real-time comparisons use baseline support without integrating it", {
   avg <- make_mock_avg_sops(tx_levels = c(0, 1))
+  mock_fit <- with_fit_settings(
+    structure(list(family = "logistic"), class = "orm", markov_id_var = "id"),
+    y_levels = c("1", "2")
+  )
 
   with_mocked_bindings(
     avg_sops_impl = function(...) avg,
     {
       explicit <- avg_comparisons(
-        structure(list(), class = "mock_model", markov_id_var = "id"),
+        mock_fit,
         variables = list(tx = c(0, 1)),
         estimand = "time_in_state",
         state_sets = "1",
@@ -158,7 +168,7 @@ test_that("real-time comparisons use baseline support without integrating it", {
         target_times = 1:14
       )
       disabled <- avg_comparisons(
-        structure(list(), class = "mock_model", markov_id_var = "id"),
+        mock_fit,
         variables = list(tx = c(0, 1)),
         estimand = "time_in_state",
         state_sets = "1",
@@ -195,7 +205,7 @@ test_that("avg_comparisons() passes the fit's settings to the SOP call", {
   model <- do.call(
     with_fit_settings,
     c(
-      list(structure(list(), class = "mock_model", markov_id_var = "id")),
+      list(structure(list(family = "logistic"), class = "orm", markov_id_var = "id")),
       fit_settings,
       list(y_levels = c("1", "2"))
     )
@@ -446,7 +456,7 @@ test_that("time-benefit simulation inference uses real-time comparison scale", {
     get_coef = function(model) c(a = 0, b = 0),
     get_vcov_robust = function(model) diag(2) * 1e-8,
     set_coef = function(model, new_coefs) model,
-    predict_markov_sops = function(...) sops_array,
+    soprob_markov_pure_r = function(...) sops_array,
     {
       withr::local_seed(1)
       out <- mostr:::inferences_avg_comparisons_time_benefit_simulation(
@@ -474,7 +484,10 @@ test_that("avg_comparisons() validates v1 interface boundaries", {
     {
       expect_error(
         avg_comparisons(
-          structure(list(), class = "mock_model", markov_id_var = "id"),
+          with_fit_settings(
+            structure(list(family = "logistic"), class = "orm", markov_id_var = "id"),
+            y_levels = c("1", "2")
+          ),
           variables = list(tx = c(0, 1))
         ),
         "`times` must be supplied to `avg_comparisons()`.",
@@ -512,7 +525,10 @@ test_that("comparison inference reduces paired draw-level SOPs", {
     avg_sops_impl = function(...) avg,
     {
       cmp <- avg_comparisons(
-        structure(list(), class = "mock_model", markov_id_var = "id"),
+        with_fit_settings(
+          structure(list(family = "logistic"), class = "orm", markov_id_var = "id"),
+          y_levels = c("1", "2")
+        ),
         variables = list(tx = c(0, 1)),
         estimand = "sop",
         times = 1:2,
@@ -569,7 +585,10 @@ test_that("comparison inference centers Wald intervals on point comparisons", {
       avg_sops_impl = function(...) avg,
       {
         cmp <- avg_comparisons(
-          structure(list(), class = "mock_model", markov_id_var = "id"),
+          with_fit_settings(
+            structure(list(family = "logistic"), class = "orm", markov_id_var = "id"),
+            y_levels = c("1", "2")
+          ),
           variables = list(tx = c(0, 1)),
           estimand = estimand,
           times = 1:2,
