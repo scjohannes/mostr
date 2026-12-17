@@ -441,13 +441,35 @@ get_borm_gamma_draws <- function(model, draw_indices) {
 
   stan_fit <- rmsb::stanGet(model)
   gamma <- if (identical(model$backend, "stanli")) {
-    if (!requireNamespace("stanli", quietly = TRUE)) {
+    # Forward-compatibility for rmsb >= 2.0-1's `stanli` backend without
+    # declaring the non-CRAN `stanli` package in DESCRIPTION (which would
+    # fail R CMD check).
+    arr <- if (is.function(stan_fit$draws)) {
+      stan_fit$draws(variables = "gamma")
+    } else if (isNamespaceLoaded("stanli")) {
+      getExportedValue("stanli", "as_draws_array")(stan_fit)
+    } else if (is.array(stan_fit$draws) && length(dim(stan_fit$draws)) == 3L) {
+      raw_arr <- stan_fit$draws
+      warmup <- if (
+        is.numeric(stan_fit$warmup_draws) &&
+          length(stan_fit$warmup_draws) == 1L &&
+          is.finite(stan_fit$warmup_draws)
+      ) {
+        as.integer(stan_fit$warmup_draws)
+      } else {
+        0L
+      }
+      if (warmup > 0L && warmup < dim(raw_arr)[1L]) {
+        raw_arr <- raw_arr[seq.int(warmup + 1L, dim(raw_arr)[1L]), , , drop = FALSE]
+      }
+      raw_arr
+    } else {
       mostr_abort(
-        "Package 'stanli' is required for `include_re = TRUE` on a `borm` ",
-        "fit with `backend = \"stanli\"`."
+        "Cannot extract random-effect draws for `backend = \"stanli\"`; ",
+        "ensure the 'stanli' package is loaded and retry."
       )
     }
-    mat <- posterior::as_draws_matrix(stanli::as_draws_array(stan_fit))
+    mat <- posterior::as_draws_matrix(arr)
     mat[, grep("^gamma\\[", colnames(mat)), drop = FALSE]
   } else {
     tryCatch(

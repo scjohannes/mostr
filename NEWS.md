@@ -20,9 +20,8 @@
   robust variance (`vcov(fit)`), compiled/streamed Track 1 SOP recursion,
   Track 2 MVN simulation (`inferences(method = "mvn")`), bootstrap/FWB refits,
   and diagnostics.
-* `mostm(engine = "borm")` supports `rstan`, `cmdstan`, and `stanli` (where
-  supported by the installed `rmsb` version), including posterior random
-  intercept extraction for `cluster()` across all three backends.
+* `mostm(engine = "borm")` supports `rstan` and `cmdstan` backends, including
+  posterior random intercept extraction for `cluster()` across both backends.
 * Added explicit fast-fail refusals for unsupported upstream features:
   censored responses via `Ocens()` on all engines, non-logistic links on
   `orm`/`borm`, dual-sigma `mix_re()` on `borm` (and `cluster()`/`mix_re()` on

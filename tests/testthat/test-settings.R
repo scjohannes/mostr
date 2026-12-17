@@ -106,6 +106,7 @@ test_that("predictions use the fit's time column", {
 })
 
 test_that("the prediction functions refuse the settings that the fit records", {
+  skip_on_cran() # Snapshot test; skip above set-up.
   first <- grid_fit(grid_cell("orm"))
   profiles <- grid_profiles(grid_cell("orm"))
   expect_snapshot(error = TRUE, {
@@ -209,6 +210,7 @@ test_that("the prediction functions refuse the settings that the fit records", {
 })
 
 test_that("diagnostic plots refuse a setting that contradicts the fit", {
+  skip_on_cran() # Snapshot test; skip above set-up.
   second <- settings_second_order_fit()
   first <- grid_fit(grid_cell("orm"))
   day <- settings_day_fit()
@@ -223,6 +225,7 @@ test_that("diagnostic plots refuse a setting that contradicts the fit", {
 })
 
 test_that("`mostm()` records the settings and checks the previous-state columns", {
+  skip_on_cran() # Snapshot test; skip above set-up.
   fit <- settings_second_order_fit()
   settings <- markov_model_settings(fit)
   expect_s3_class(settings, "markov_settings")

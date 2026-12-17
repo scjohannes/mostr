@@ -20,9 +20,10 @@
 #'   thresholds (for example `ytrans = function(y) as.numeric(y)`), or
 #'   `ytrans = "all"` for a separate effect at every cut-point after the first.
 #'   `yde` and `ytrans` must be given together.
-#' * `"vglm"` fits by maximum likelihood with [VGAM::vglm()]. Use it for a
-#'   partial proportional odds model, in which some predictors have a separate
-#'   effect at each threshold between states: supply
+#' * `"vglm"` fits by maximum likelihood with [VGAM::vglm()]. It also supports
+#'   partial proportional odds models with custom constraint matrices, in which
+#'   some predictors have a separate effect at each threshold between states:
+#'   supply
 #'   `family = VGAM::cumulative(reverse = TRUE, parallel = FALSE)` together with
 #'   `constraints`, or name the terms with a separate effect at each threshold
 #'   in a `parallel` formula, for example
@@ -100,8 +101,7 @@
 #'   * `"borm"`: arguments of `rmsb::borm()`, such as `yde` and `ytrans` (which
 #'     must be given together; see the description above), `iter`,
 #'     `warmup`, `chains`, the prior settings `conc`, `psigma`, and `tausd`, or
-#'     `backend` (for example `"rstan"`, `"cmdstan"`, or `"stanli"` where
-#'     supported by the installed `rmsb` version). Settings of the Stan sampler
+#'     `backend` (for example `"rstan"` or `"cmdstan"`). Settings of the Stan sampler
 #'     that `rmsb::borm()` has no argument for go in `sampling.args`: for
 #'     example, `sampling.args = list(seed = 123)` makes the posterior draws
 #'     reproducible, and `cores = 4` in the same list runs four chains in

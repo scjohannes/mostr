@@ -30,7 +30,7 @@ This article walks through the main Bayesian modeling options supported by
    `ytrans = "all"`), and how multi-column `ytrans` basis functions work;
 4. participant-level random intercepts via `cluster(id)`, comparing predictions
    with `include_re = TRUE` and `include_re = FALSE`;
-5. choosing a Stan backend (`rstan`, `cmdstan`, or `stanli`); and
+5. choosing a Stan backend (`rstan` or `cmdstan`); and
 6. posterior model diagnostics (`plot_transitions()`, `plot_correlation()`,
    and `plot_variogram()`).
 
@@ -375,11 +375,10 @@ argument passed via `...` in `mostm()`:
 - `backend = "rstan"` (the default): uses the precompiled Stan models shipped
   with `rmsb` via `rstan`;
 - `backend = "cmdstan"`: uses `cmdstanr` and a local CmdStan installation,
-  which is often faster for larger models or parallel chains;
-- `backend = "stanli"` (available in `rmsb` 2.0-1 and newer): runs Stan through
-  the `stanli` interpreter and requires **no C++ compiler or toolchain**
-  (Rtools / Xcode). `mostm()` extracts posterior draws and `cluster()` random
-  intercepts seamlessly from all three backends.
+  which is often faster for larger models or parallel chains.
+
+`mostm()` extracts posterior draws and `cluster()` random intercepts from both
+backends.
 
 ```{r backends-example, eval = FALSE}
 # Precompiled rstan backend (default)
@@ -401,17 +400,6 @@ fit_cmdstan <- mostm(
   absorb = ABSORB,
   engine = "borm",
   backend = "cmdstan",
-  sampling.args = list(seed = SEED)
-)
-
-# Zero-C++-toolchain stanli backend (requires rmsb >= 2.0-1 and stanli)
-fit_stanli <- mostm(
-  ordered(y) ~ yprev + time + tx,
-  data = model_data,
-  id_var = "id",
-  absorb = ABSORB,
-  engine = "borm",
-  backend = "stanli",
   sampling.args = list(seed = SEED)
 )
 ```

@@ -58,11 +58,12 @@ that size without changing the results.}
 
 \describe{
 \item{\code{mostr.execution_plan_max_bytes}}{Default \code{256 * 1024^2} (256 MiB).
-The compiled engine keeps the design matrices of all visits in memory.
-When they would need more than this, predictions use the R engine
-instead, which gives the same results more slowly (about 3.6 times
-slower for MVN inference in one measurement), and delta-method
-inference stops with an error.}
+The compiled engine keeps the design matrices of all visits in memory
+when they fit within this limit. Above it, point-estimate predictions
+stream through the compiled C++ engine one visit (or profile chunk) at a
+time, giving the same results with bounded memory, while delta-method
+inference stops with an error. MVN simulation inference streams draws in
+chunks bounded by \code{mostr.posterior_working_bytes} instead.}
 \item{\code{mostr.delta_max_bytes}}{Default \code{256 * 1024^2} (256 MiB). The
 largest single block of memory that delta-method inference
 (\code{\link[=inferences]{inferences()}} with \code{method = "delta"}) may request: the derivatives

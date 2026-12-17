@@ -66,8 +66,7 @@ at every threshold.
 \item \code{"borm"}: arguments of \code{rmsb::borm()}, such as \code{yde} and \code{ytrans} (which
 must be given together; see the description above), \code{iter},
 \code{warmup}, \code{chains}, the prior settings \code{conc}, \code{psigma}, and \code{tausd}, or
-\code{backend} (for example \code{"rstan"}, \code{"cmdstan"}, or \code{"stanli"} where
-supported by the installed \code{rmsb} version). Settings of the Stan sampler
+\code{backend} (for example \code{"rstan"} or \code{"cmdstan"}). Settings of the Stan sampler
 that \code{rmsb::borm()} has no argument for go in \code{sampling.args}: for
 example, \code{sampling.args = list(seed = 123)} makes the posterior draws
 reproducible, and \code{cores = 4} in the same list runs four chains in
@@ -195,9 +194,10 @@ state labels returning one column or a matrix of basis columns across
 thresholds (for example \code{ytrans = function(y) as.numeric(y)}), or
 \code{ytrans = "all"} for a separate effect at every cut-point after the first.
 \code{yde} and \code{ytrans} must be given together.
-\item \code{"vglm"} fits by maximum likelihood with \code{\link[VGAM:vglm]{VGAM::vglm()}}. Use it for a
-partial proportional odds model, in which some predictors have a separate
-effect at each threshold between states: supply
+\item \code{"vglm"} fits by maximum likelihood with \code{\link[VGAM:vglm]{VGAM::vglm()}}. It also supports
+partial proportional odds models with custom constraint matrices, in which
+some predictors have a separate effect at each threshold between states:
+supply
 \code{family = VGAM::cumulative(reverse = TRUE, parallel = FALSE)} together with
 \code{constraints}, or name the terms with a separate effect at each threshold
 in a \code{parallel} formula, for example

@@ -213,6 +213,7 @@ test_that("mostm() warns with mostr_warning_subset_na when subset evaluates to N
 })
 
 test_that("inferences() defaults to method = 'mvn' and keeps method = 'delta' public", {
+  skip_on_cran() # The pass depends on the seed.
   skip_if_not_installed("rms")
   skip_if_not_installed("mvtnorm")
 

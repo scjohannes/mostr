@@ -166,8 +166,8 @@ argument chooses the package that fits the cumulative-logit transition model:
 (`VGAM::vglm()`), or `"borm"` (`rmsb::borm()`, in Suggests; requires
 `rmsb >= 2.0-0`). Passing `engine = "blrm"` aborts with a clear migration
 message pointing to `engine = "borm"`. The name `engine` leaves `backend` free,
-so a `borm` fit can pass `rmsb`'s own `backend` (`"rstan"`, `"cmdstan"`, or
-`"stanli"` where supported by the installed `rmsb` version) through `...`.
+so a `borm` fit can pass `rmsb`'s own `backend` (`"rstan"` or `"cmdstan"`)
+through `...`.
 
 ```mermaid
 flowchart TD
@@ -774,10 +774,11 @@ Which random intercept a prediction row gets is decided by name, in two steps
 (`R/engine-borm.R`):
 
 - `get_borm_gamma_draws()` reads the posterior draws of the random intercepts
-  from `rmsb::stanGet(model)` across all three Stan backends — `stanli`
+  from `rmsb::stanGet(model)` across the `rstan` (`as.matrix(stan_fit)`
+  filtered to `^gamma\\[`) and `cmdstan` (`stan_fit$draws(variables = "gamma")`)
+  backends — plus an internal forward-compatibility branch for `stanli`
   (`posterior::as_draws_matrix(stanli::as_draws_array(stan_fit))` filtered to
-  `^gamma\\[`), `cmdstan` (`stan_fit$draws(variables = "gamma")`), and `rstan`
-  (`as.matrix(stan_fit)` filtered to `^gamma\\[`) — and names every column by
+  `^gamma\\[`) — and names every column by
   its cluster value (`name_borm_gamma_draws()`). `rmsb` numbers clusters as
   `as.integer(as.factor(cluster))` and Stan names the draws `gamma[1]`, ...,
   `gamma[Nc]`, so `gamma[k]` is renamed to
@@ -1770,7 +1771,7 @@ package.
 `tests/testthat/test-orm-yde.R` verifies `orm` `yde`/`ytrans` against
 `rms::predict.orm()`, `rms::robcov(rms::orm(..., mscore = TRUE))`,
 `vglm(..., parallel = FALSE ~ ...)` (for `ytrans = "all"`), and the readable
-slow-loop reference. `tests/testthat/test-sops-native-blrm-slow-loop.R` does
+slow-loop reference. `tests/testthat/test-sops-native-borm-slow-loop.R` does
 the same draw by draw for Bayesian posterior draws, on hand-made posterior
 draws with a mocked design matrix (`helper-mocks.R`). Real Stan fits run only
 with `MOSTR_RUN_SLOW=true`. Fixtures that many tests build with the same arguments,
