@@ -41,7 +41,7 @@ participant weights.
 \item{n_draws}{Number of simulation draws (for \code{method = "mvn"}) or
 bootstrap iterations (for \code{"bootstrap"} and \code{"fwb"}). Default is 1000.
 Must be a single whole number of at least 2; \code{method = "delta"} does not
-use it. For \code{blrm} SOP objects this
+use it. For \code{borm} SOP objects this
 argument is ignored; rerun \code{sops()}/\code{avg_sops()} with \code{n_draws} and \code{seed}
 to change posterior draws.}
 
@@ -79,7 +79,7 @@ workers.}
 \item{seed}{Optional integer seed. The caller's complete RNG state is
 restored on exit.}
 
-\item{conf_level}{Confidence level for intervals (default 0.95). For \code{blrm}
+\item{conf_level}{Confidence level for intervals (default 0.95). For \code{borm}
 SOP objects this argument is ignored; rerun \code{sops()}/\code{avg_sops()} with
 \code{conf_level} to change posterior intervals.}
 
@@ -133,7 +133,7 @@ Supplying a number for \code{null} gives a warning. Use
 \code{conf_type = "wald"} for a p-value; with \code{return_draws = TRUE},
 \code{\link[=get_draws]{get_draws()}} returns the draws for any other summary.
 }
-Bayesian \code{blrm} results are never tested; supplying a number for them
+Bayesian \code{borm} results are never tested; supplying a number for them
 gives a warning.}
 
 \item{return_draws}{Logical. If \code{TRUE}, stores individual simulation or
@@ -186,9 +186,9 @@ draw-specific \code{fwb_weight} column.
 Adds confidence intervals to SOP, average-time, and comparison objects using
 simulation-based, analytical delta, or bootstrap methods. The default is
 multivariate-normal coefficient simulation (\code{method = "mvn"}). Objects
-produced from \code{rmsb::blrm()} models already contain posterior uncertainty, so
+produced from \code{rmsb::borm()} models already contain posterior uncertainty, so
 non-delta calls return them unchanged. \code{method = "delta"} is frequentist-only
-and errors for \code{blrm} objects.
+and errors for \code{borm} objects.
 }
 \details{
 \subsection{Analytical Delta Method}{
@@ -241,7 +241,7 @@ given in \code{cluster}. Multiway or otherwise non-participant cluster structure
 are not currently supported. Participant-cluster robustness protects
 variance estimation against within-participant score correlation; it does
 not remove bias from a misspecified transition model, informative
-observation process, or Markov assumption. \code{blrm} models are not supported
+observation process, or Markov assumption. \code{borm} models are not supported
 by the analytical method.
 }
 

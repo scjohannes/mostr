@@ -80,9 +80,9 @@ used for trajectory data.}
 by time; \code{facet_var} adds grouping to the time panels. In model-based
 plots, profiles with a missing value form their own group.}
 
-\item{seed}{Optional random seed for \code{blrm} posterior draw selection.}
+\item{seed}{Optional random seed for \code{borm} posterior draw selection.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{show_values}{Logical. If \code{TRUE}, print rounded values in each tile.}

@@ -1,3 +1,35 @@
+# mostr (development version)
+
+## Breaking changes
+
+* `engine = "borm"` (`rmsb::borm()`, requiring `rmsb >= 2.0-0`) replaces
+  `engine = "blrm"` (`rmsb::blrm()`). Passing `engine = "blrm"` or a raw `blrm`
+  fit now stops with a message pointing to `engine = "borm"`. Bayesian fits now
+  return class `c("mostm_borm", "mostm")`, use `yde` and `ytrans` instead of
+  `ppo` and `cppo`, and use `options(mostr.borm_chunk_size = ...)` and
+  `options(mostr.borm_avg_chunk_size = ...)`.
+* Raised minimum requirements to `R (>= 4.4.0)` and `rms (>= 8.3-0)` to support
+  `rms::orm()` Y-dependent effects.
+
+## New features & improvements
+
+* `mostm(engine = "orm")` and `mostm(engine = "borm")` now support partial
+  proportional-odds models via `yde` and `ytrans`, including single-column
+  `ytrans` functions, multi-column matrix `ytrans` bases, and saturated
+  `ytrans = "all"`. For `orm`, this integrates with participant-clustered
+  robust variance (`vcov(fit)`), compiled/streamed Track 1 SOP recursion,
+  Track 2 MVN simulation (`inferences(method = "mvn")`), bootstrap/FWB refits,
+  and diagnostics.
+* `mostm(engine = "borm")` supports `rstan`, `cmdstan`, and `stanli` (where
+  supported by the installed `rmsb` version), including posterior random
+  intercept extraction for `cluster()` across all three backends.
+* Added explicit fast-fail refusals for unsupported upstream features:
+  censored responses via `Ocens()` on all engines, non-logistic links on
+  `orm`/`borm`, dual-sigma `mix_re()` on `borm` (and `cluster()`/`mix_re()` on
+  `orm`), and `method = "optimizing"` on `borm`. Analytical `inferences(method
+  = "delta")` remains restricted to first-order full proportional-odds models
+  (use `method = "mvn"`, `"bootstrap"`, or `"fwb"` for `yde` fits).
+
 # mostr 0.3.0
 
 ## Breaking changes

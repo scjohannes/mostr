@@ -46,7 +46,7 @@ such as \code{rms::rcs(age, 3)}) and is not the previous state. Setting such a
 column can't change any prediction, so the comparison is 0 for a
 difference and 1 for a ratio, with no uncertainty to report: its standard
 error, test and confidence interval from \code{\link[=inferences]{inferences()}}, and the
-posterior interval of a \code{blrm} fit, are \code{NA}, as in the marginaleffects
+posterior interval of a \code{borm} fit, are \code{NA}, as in the marginaleffects
 package. Check the spelling if this happens unexpectedly. The model's
 time column and its \code{gap_var} column cannot be compared: they are set at
 each visit from \code{times}.}
@@ -112,25 +112,25 @@ only.}
 
 \item{time_unit}{Optional label stored in output.}
 
-\item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
-the estimated random effects in posterior predictions. Only \code{blrm} fits
+\item{include_re}{Logical. For \code{rmsb::borm()} fits with \code{cluster()}, include
+the estimated random effects in posterior predictions. Only \code{borm} fits
 have random effects, so \code{TRUE} gives an error for other fits. Each
 profile gets the estimated random effect of its value of the variable
 inside \code{cluster()} of the model formula, usually the participant ID, so
 \code{newdata} must contain that column, with values that were in the fitted
 data.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws.}
 
 \item{seed}{Optional random seed for reproducible posterior draw sampling.}
 
-\item{posterior_summary}{Summary used for \code{blrm} posterior comparison draws:
+\item{posterior_summary}{Summary used for \code{borm} posterior comparison draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{blrm} posterior intervals.}
+\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
 
-\item{return_draws}{Logical. For \code{blrm}, store posterior comparison draws.
+\item{return_draws}{Logical. For \code{borm}, store posterior comparison draws.
 Frequentist uncertainty draws are stored by \code{\link[=inferences]{inferences()}}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
@@ -162,7 +162,7 @@ Frequentist uncertainty follows the existing package workflow:
 proportional-odds frequentist models, \code{inferences(method = "delta")} also
 provides analytical intervals for differences in SOPs or time in state (with
 \code{vcov = "unconditional"} by default for averages, or \code{vcov = "conditional"}
-when \code{newdata} is supplied or models use case weights). Bayesian \code{blrm}
+when \code{newdata} is supplied or models use case weights). Bayesian \code{borm}
 models use their posterior SOP draws directly and therefore return
 uncertainty from \code{avg_comparisons()}.
 }

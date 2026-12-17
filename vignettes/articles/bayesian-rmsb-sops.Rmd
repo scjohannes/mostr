@@ -1,5 +1,5 @@
 ---
-title: "Bayesian SOPs with the blrm Engine"
+title: "Bayesian SOPs with the borm Engine"
 ---
 
 ```{r, include = FALSE}
@@ -7,31 +7,57 @@ source("../_setup.R", local = TRUE)
 RUN_BAYESIAN <- identical(
   Sys.getenv("MOSTR_RUN_BAYESIAN_VIGNETTE"),
   "true"
-) && requireNamespace("rmsb", quietly = TRUE)
+) &&
+  requireNamespace("rmsb", quietly = TRUE) &&
+  exists("borm", envir = asNamespace("rmsb"), inherits = FALSE)
 ```
 
-`mostm(engine = "blrm")` fits a Bayesian transition model with `rmsb::blrm()`, which
-samples from the posterior distribution of the coefficients using Stan. The
-state occupancy probabilities (SOPs) and comparisons calculated from it carry
-posterior uncertainty directly: mostr computes the SOPs for each posterior
-draw of the coefficients and summarizes the results. No separate
-`inferences()` step is needed.
+`mostm(engine = "borm")` fits a Bayesian cumulative-logit transition model
+with `rmsb::borm()` (requiring `rmsb` 2.0-0 or newer), sampling from the
+posterior distribution of the model coefficients with Stan. The state occupancy
+probabilities (SOPs), expected times in state, and treatment comparisons
+calculated from it carry posterior uncertainty directly: mostr computes the
+quantities for each posterior draw and summarizes them across draws. No
+separate `inferences()` step is needed.
 
-This article fits a Bayesian model in which the effect of time may depart
-from proportional odds, computes posterior SOPs, and checks the model
-against the data.
+This article walks through the main Bayesian modeling options supported by
+`engine = "borm"`:
 
-Fitting the model takes a while, so the model-based code below runs only when
-the environment variable `MOSTR_RUN_BAYESIAN_VIGNETTE` is `"true"` and the
-rmsb package is installed. The example uses few MCMC iterations to keep
-running time short; a real analysis needs more iterations and a check of
-sampling diagnostics.
+1. a proportional-odds transition model;
+2. a constrained partial proportional-odds model with a single-column `ytrans`
+   function (`yde = ~ time`, `ytrans = function(y) as.numeric(y)`);
+3. a saturated partial proportional-odds model (`yde = ~ time`,
+   `ytrans = "all"`), and how multi-column `ytrans` basis functions work;
+4. participant-level random intercepts via `cluster(id)`, comparing predictions
+   with `include_re = TRUE` and `include_re = FALSE`;
+5. choosing a Stan backend (`rstan`, `cmdstan`, or `stanli`); and
+6. posterior model diagnostics (`plot_transitions()`, `plot_correlation()`,
+   and `plot_variogram()`).
+
+Fitting four Bayesian models takes a while, so the model-based code below runs
+only when the environment variable `MOSTR_RUN_BAYESIAN_VIGNETTE` is `"true"`
+and `rmsb` (>= 2.0-0) is installed. The examples use few MCMC iterations to
+keep running time short; a real analysis needs more iterations, multiple
+chains, and a check of sampling diagnostics (such as $\hat{R}$, effective
+sample size, and divergent transitions).
 
 ## Data
 
-We simulate 200 patients over 14 days with `sim_markov("actt2")`, which uses
-the eight-state NIAID scale described in [the proportional-odds article](full-po-sops.html), and plot
-the observed proportion of patients in each state.
+We simulate 100 participants over 10 days with `sim_markov("violet")`, which
+uses a four-state ordinal scale based on the VIOLET trial:
+
+| State | Meaning |
+|---|---|
+| 1 | At home |
+| 2 | In hospital or another health care facility |
+| 3 | On a ventilator or with acute respiratory distress syndrome (ARDS) |
+| 4 | Dead (absorbing) |
+
+As described in `?violet_preset` and
+[the `vglm` partial proportional-odds article](partial-po-vglm-sops.html), the
+VIOLET simulator has a non-proportional effect of time across the three state
+cut-points, making it a natural testbed for comparing proportional-odds and
+partial proportional-odds `borm` fits.
 
 ```{r setup}
 library(mostr)
@@ -39,111 +65,201 @@ library(ggplot2)
 library(rms)
 library(rmsb)
 
-N_PATIENTS <- 200
-FOLLOW_UP <- 14
+N_PARTICIPANTS <- 100
+FOLLOW_UP <- 10
 SEED <- 20260601
-STATE_LEVELS <- as.character(1:8)
-ABSORB <- "8"
-SOP_DRAWS <- 200
+STATE_LEVELS <- as.character(1:4)
+ABSORB <- "4"
 
 raw_data <- sim_markov(
-  "actt2",
-  n = N_PATIENTS,
+  "violet",
+  n = N_PARTICIPANTS,
   times = 1:FOLLOW_UP,
-  treatment_effect = -0.03,
+  treatment_effect = log(0.8),
   seed = SEED
 )
 
-model_data <- prepare_markov_data(raw_data, absorb = 8)
+model_data <- prepare_markov_data(raw_data, absorb = 4)
 ```
 
 ```{r observed-sops}
-plot_sops(raw_data)
+plot_sops(raw_data, facet_var = NULL, linetype_var = "tx") +
+  labs(x = "Day", y = "Observed state proportion")
 ```
 
-## Fit the model
+## Proportional odds with `engine = "borm"`
 
-The formula includes the previous state and a treatment-by-time interaction,
-with time modeled by a restricted cubic spline. Two further arguments relax
-proportional odds for time:
+We start with a proportional-odds model in which treatment, time, and the
+previous state each share one effect across all three cut-points.
 
-- `ppo = ~ time` allows the effect of time to differ between cut-points of
-  the ordinal scale;
-- `cppo = function(y) as.numeric(y)` constrains that difference to change
-  linearly with the state number, so it adds only one coefficient.
+The sampler arguments are passed through `...` to `rmsb::borm()`:
 
-`cluster(id)` adds a random effect for each patient, which allows for
-patient-level differences not explained by the covariates.
+- `iter` is the number of iterations in each of the `chains`, of which the
+  first `warmup` are discarded;
+- `method = "sampling"` skips `rmsb`'s preliminary search for the posterior
+  mode (`method = "optimizing"` is refused by `mostm()` because SOPs require
+  posterior draws);
+- `loo = FALSE` skips leave-one-out cross-validation;
+- `sampling.args = list(seed = SEED)` passes sampler settings directly to Stan
+  so the posterior draws are reproducible (adding `cores = 2` runs the two
+  chains in parallel; a `seed` passed directly to `mostm()` would reach only
+  the preliminary optimizer, not the sampler).
 
-The remaining arguments control the Stan sampler. `iter` is the number of
-iterations in each of the `chains`, of which the first `warmup` are discarded,
-and `method = "sampling"` skips rmsb's preliminary search for the posterior
-mode. Settings of the sampler that `rmsb::blrm()` has no argument for go in
-`sampling.args`: its `seed` makes the posterior draws reproducible, and adding
-`cores = 2` would run the two chains in parallel. A `seed` given directly to
-`mostm()` would reach only that preliminary search, not the sampler.
+Only the cumulative-logit link (`family = "logistic"`, the default) is
+supported by `mostm()`. Censored responses via `Ocens()` are not supported.
 
-```{r fit-blrm, eval = RUN_BAYESIAN}
-fit_blrm <- mostm(
-  y ~ yprev + rms::rcs(time, 4) * tx + cluster(id),
-  ppo = ~ time,
-  cppo = function(y) as.numeric(y),
+```{r fit-borm-po, eval = RUN_BAYESIAN}
+fit_po <- mostm(
+  ordered(y) ~ yprev + time + tx,
   data = model_data,
   id_var = "id",
   absorb = ABSORB,
-  engine = "blrm",
+  engine = "borm",
   iter = 300,
   warmup = 150,
   chains = 2,
   method = "sampling",
+  loo = FALSE,
   refresh = 0,
   sampling.args = list(seed = SEED)
 )
-fit_blrm
+fit_po
 ```
 
-## Posterior SOPs
+## Partial proportional odds with `yde` and `ytrans`
 
-For Bayesian fits, `avg_sops()` computes the SOPs for each posterior draw and
-then summarizes them. The arguments specific to Bayesian fits are:
+`engine = "borm"` uses the same `yde` and `ytrans` syntax as `engine = "orm"`
+(see [the `orm` partial proportional-odds article](partial-po-orm-sops.html)).
+You supply both arguments together:
 
-- `n_draws = NULL` uses all stored posterior draws; a number uses a random
-  subset of that size, selected reproducibly with `seed`;
-- `include_re = TRUE` includes each patient's estimated random effect in the
-  predictions;
-- `posterior_summary = "mean"` reports the posterior mean. Unlike the median,
-  the means across states always add up to 1;
-- `conf_level = 0.90` requests 90% posterior intervals;
-- `return_draws = TRUE` keeps the draw-level SOPs, which `get_draws()`
-  extracts.
+- `yde` is a one-sided formula naming the predictors whose effects may vary
+  across the cut-points of the ordinal scale;
+- `ytrans` specifies how those effects vary across the outcome states.
 
-Averaging over patients for every posterior draw can need a lot of memory.
-`options(mostr.blrm_avg_chunk_size = 100)` processes the draws in groups of
-100 to limit it.
+A `ytrans` function must be self-contained (do not reference external
+workspace variables inside its body; pass any constants as default arguments).
 
-```{r avg-sops, eval = RUN_BAYESIAN}
-options(mostr.blrm_avg_chunk_size = 100)
+### Constrained partial proportional odds (single-column `ytrans`)
 
-sop_blrm <- avg_sops(
-  fit_blrm,
+Passing `yde = ~ time` with `ytrans = function(y) as.numeric(y)` allows the
+log-odds slope of time to change linearly with the state number, adding just
+one extra parameter ($\tau$). Prior scale on $\tau$ can be controlled with
+`tausd` (default `10`).
+
+```{r fit-borm-ppo-linear, eval = RUN_BAYESIAN}
+fit_ppo_linear <- mostm(
+  ordered(y) ~ yprev + time + tx,
+  yde = ~ time,
+  ytrans = function(y) as.numeric(y),
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "borm",
+  iter = 300,
+  warmup = 150,
+  chains = 2,
+  method = "sampling",
+  loo = FALSE,
+  refresh = 0,
+  sampling.args = list(seed = SEED)
+)
+fit_ppo_linear
+```
+
+### Saturated partial proportional odds (`ytrans = "all"`) and multi-column bases
+
+For completely unconstrained cut-point-specific effects, set `ytrans = "all"`.
+With $K = 4$ states there are $K - 1 = 3$ modeled cut-points, so
+`ytrans = "all"` anchors the first cut-point at zero and adds $K - 2 = 2$
+free deviation parameters per `yde` predictor — matching the unconstrained
+partial proportional-odds parameterization of `VGAM::vglm()` and
+`rms::orm(..., ytrans = "all")`.
+
+For outcomes with many levels, you can also supply a `ytrans` function that
+returns a multi-column matrix (one row per state), such as a quadratic basis
+`function(y) { z <- as.numeric(y); cbind(lin = z, quad = z^2) }`, to let
+effects vary smoothly across thresholds with fewer parameters than
+`ytrans = "all"`.
+
+```{r fit-borm-ppo-all, eval = RUN_BAYESIAN}
+fit_ppo_all <- mostm(
+  ordered(y) ~ yprev + time + tx,
+  yde = ~ time,
+  ytrans = "all",
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "borm",
+  iter = 300,
+  warmup = 150,
+  chains = 2,
+  method = "sampling",
+  loo = FALSE,
+  refresh = 0,
+  sampling.args = list(seed = SEED)
+)
+fit_ppo_all
+```
+
+We can compare the posterior SOPs across the three specifications. For
+Bayesian fits, `avg_sops()` computes SOPs draw by draw and summarizes them:
+
+- `n_draws = NULL` uses all stored posterior draws (or pass an integer with
+  `seed` for a reproducible random subset);
+- `posterior_summary = "mean"` reports posterior means (unlike medians, means
+  across states always sum to 1);
+- `conf_level = 0.90` requests 90% credible intervals;
+- `return_draws = TRUE` retains the draw-level SOPs for `get_draws()`.
+
+Averaging over participants for every posterior draw can use substantial
+memory on large studies; `options(mostr.borm_avg_chunk_size = 100)` processes
+draws in groups of 100 to bound memory use without changing the results.
+
+```{r compare-borm-specs, eval = RUN_BAYESIAN}
+old_opts <- options(mostr.borm_avg_chunk_size = 100)
+on.exit(options(old_opts), add = TRUE)
+
+sop_po <- avg_sops(
+  fit_po,
   variables = list(tx = c(0, 1)),
   times = seq_len(FOLLOW_UP),
-  include_re = TRUE,
   n_draws = NULL,
-  seed = SEED,
   posterior_summary = "mean",
-  conf_level = 0.90,
-  return_draws = TRUE
+  conf_level = 0.90
 )
 
-head(sop_blrm)
-```
+sop_ppo_linear <- avg_sops(
+  fit_ppo_linear,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP),
+  n_draws = NULL,
+  posterior_summary = "mean",
+  conf_level = 0.90
+)
 
-```{r plot-sops, eval = RUN_BAYESIAN}
+sop_ppo_all <- avg_sops(
+  fit_ppo_all,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP),
+  n_draws = NULL,
+  posterior_summary = "mean",
+  conf_level = 0.90
+)
+
+sop_specs <- rbind(
+  data.frame(model = "Proportional odds", as.data.frame(sop_po)),
+  data.frame(model = "PPO (linear ytrans)", as.data.frame(sop_ppo_linear)),
+  data.frame(model = "PPO (ytrans = 'all')", as.data.frame(sop_ppo_all))
+)
+sop_specs$model <- factor(
+  sop_specs$model,
+  levels = c("Proportional odds", "PPO (linear ytrans)", "PPO (ytrans = 'all')")
+)
+
 plot_sops(
-  sop_blrm,
+  sop_specs,
   geom = "line",
-  facet_var = NULL,
+  facet_var = "model",
   linetype_var = "tx"
 ) +
   labs(
@@ -152,15 +268,164 @@ plot_sops(
   )
 ```
 
+## Participant random intercepts with `cluster(id)`
+
+`engine = "borm"` is the only `mostm()` engine that supports random effects.
+Adding bare `cluster(id)` to the formula fits a participant-level random
+intercept (a shift on the log-odds scale shared across all of a participant's
+visits). Attach `rms` and `rmsb` with `library()` and write `cluster(id)`
+without a package prefix: `rms::cluster(id)` would be treated as an ordinary
+predictor and is refused by `mostm()`.
+
+Note that `rmsb`'s dual-sigma random-effect term `mix_re()` (separate
+random-effect scales for the first follow-up and later visits) is **not**
+supported by `mostm()` and is refused with an error. Only standard random
+intercepts via `cluster()` are supported.
+
+```{r fit-borm-re, eval = RUN_BAYESIAN}
+fit_re <- mostm(
+  ordered(y) ~ yprev + time + tx + cluster(id),
+  yde = ~ time,
+  ytrans = function(y) as.numeric(y),
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "borm",
+  iter = 300,
+  warmup = 150,
+  chains = 2,
+  method = "sampling",
+  loo = FALSE,
+  refresh = 0,
+  sampling.args = list(seed = SEED)
+)
+fit_re
+```
+
+When predicting from a model with `cluster(id)`, the `include_re` argument
+controls whether each participant's posterior random intercept draws are
+included in their transition linear predictors:
+
+- `include_re = TRUE` adds each participant's own random-intercept draws
+  (matched by the variable inside `cluster()`, so every prediction row must
+  belong to a fitted cluster) before computing SOPs and averaging;
+- `include_re = FALSE` (the default) sets the random intercept to 0 for every
+  participant, giving predictions conditional on a typical participant with
+  random effect 0.
+
+```{r avg-sops-re, eval = RUN_BAYESIAN}
+sop_re_included <- avg_sops(
+  fit_re,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP),
+  include_re = TRUE,
+  n_draws = NULL,
+  posterior_summary = "mean",
+  conf_level = 0.90,
+  return_draws = TRUE
+)
+
+sop_re_zero <- avg_sops(
+  fit_re,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP),
+  include_re = FALSE,
+  n_draws = NULL,
+  posterior_summary = "mean",
+  conf_level = 0.90
+)
+
+re_comparison <- rbind(
+  data.frame(re = "include_re = TRUE", as.data.frame(sop_re_included)),
+  data.frame(re = "include_re = FALSE", as.data.frame(sop_re_zero))
+)
+
+plot_sops(
+  re_comparison,
+  geom = "line",
+  facet_var = "re",
+  linetype_var = "tx"
+) +
+  labs(
+    x = "Day",
+    y = "Posterior state occupancy probability"
+  )
+```
+
+Expected time in state and treatment comparisons work identically and carry
+posterior credible intervals directly, with no `inferences()` call:
+
+```{r comparisons-borm, eval = RUN_BAYESIAN}
+avg_comparisons(
+  fit_re,
+  variables = list(tx = c(0, 1)),
+  estimand = "time_in_state",
+  times = seq_len(FOLLOW_UP),
+  include_re = TRUE,
+  n_draws = NULL,
+  conf_level = 0.90
+)
+```
+
+## Choosing a Stan backend
+
+`rmsb::borm()` supports multiple Stan execution backends through the `backend`
+argument passed via `...` in `mostm()`:
+
+- `backend = "rstan"` (the default): uses the precompiled Stan models shipped
+  with `rmsb` via `rstan`;
+- `backend = "cmdstan"`: uses `cmdstanr` and a local CmdStan installation,
+  which is often faster for larger models or parallel chains;
+- `backend = "stanli"` (available in `rmsb` 2.0-1 and newer): runs Stan through
+  the `stanli` interpreter and requires **no C++ compiler or toolchain**
+  (Rtools / Xcode). `mostm()` extracts posterior draws and `cluster()` random
+  intercepts seamlessly from all three backends.
+
+```{r backends-example, eval = FALSE}
+# Precompiled rstan backend (default)
+fit_rstan <- mostm(
+  ordered(y) ~ yprev + time + tx,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "borm",
+  backend = "rstan",
+  sampling.args = list(seed = SEED, cores = 2)
+)
+
+# CmdStan backend via cmdstanr
+fit_cmdstan <- mostm(
+  ordered(y) ~ yprev + time + tx,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "borm",
+  backend = "cmdstan",
+  sampling.args = list(seed = SEED)
+)
+
+# Zero-C++-toolchain stanli backend (requires rmsb >= 2.0-1 and stanli)
+fit_stanli <- mostm(
+  ordered(y) ~ yprev + time + tx,
+  data = model_data,
+  id_var = "id",
+  absorb = ABSORB,
+  engine = "borm",
+  backend = "stanli",
+  sampling.args = list(seed = SEED)
+)
+```
+
 ## Check the model against the data
 
-As in [the proportional-odds article](full-po-sops.html), each diagnostic is computed once from the
-observed trajectories and once from the fitted model. For Bayesian fits,
-the model-based summary is calculated separately for each posterior draw and
-only then summarized across draws; `seed` makes the choice of draws reproducible. The transition
-heatmaps use at most sixteen evenly spaced days.
+As in [the proportional-odds article](full-po-sops.html), each diagnostic is
+computed once from the observed trajectories and once from the fitted model.
+For Bayesian fits, the model-based summary is computed separately for each
+posterior draw and then summarized across draws; `seed` makes draw selection
+reproducible when `n_draws` is set. The transition heatmaps use at most
+sixteen evenly spaced days.
 
-```{r diagnostics-transitions-observed, eval = RUN_BAYESIAN, fig.width = 9, fig.height = 9}
+```{r diagnostics-transitions-observed, eval = RUN_BAYESIAN, fig.width = 9, fig.height = 7}
 diagnostic_times <- unique(round(seq(1, FOLLOW_UP, length.out = min(16L, FOLLOW_UP))))
 
 plot_transitions(
@@ -172,15 +437,14 @@ plot_transitions(
   labs(title = "Observed transition proportions")
 ```
 
-```{r diagnostics-transitions-model, eval = RUN_BAYESIAN, fig.width = 9, fig.height = 9}
+```{r diagnostics-transitions-model, eval = RUN_BAYESIAN, fig.width = 9, fig.height = 7}
 plot_transitions(
-  fit_blrm,
+  fit_re,
   times = diagnostic_times,
-  y_levels = fit_blrm$fit$ylevels,
   seed = SEED,
   show_values = FALSE
 ) +
-  labs(title = "Model-based transition proportions")
+  labs(title = "Model-based transition proportions (borm)")
 ```
 
 ```{r diagnostics-correlation-observed, eval = RUN_BAYESIAN}
@@ -196,13 +460,12 @@ plot_correlation(
 ```{r diagnostics-correlation-model, eval = RUN_BAYESIAN}
 plot_correlation(
   fill_limits = c(0, 1),
-  fit_blrm,
+  fit_re,
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_blrm$fit$ylevels,
   seed = SEED,
   show_values = FALSE
 ) +
-  labs(title = "Model-based state correlations")
+  labs(title = "Model-based state correlations (borm)")
 ```
 
 ```{r diagnostics-variogram-observed, eval = RUN_BAYESIAN}
@@ -215,10 +478,9 @@ plot_variogram(
 
 ```{r diagnostics-variogram-model, eval = RUN_BAYESIAN}
 plot_variogram(
-  fit_blrm,
+  fit_re,
   times = seq_len(FOLLOW_UP),
-  y_levels = fit_blrm$fit$ylevels,
   seed = SEED
 ) +
-  labs(title = "Model-based correlation variogram")
+  labs(title = "Model-based correlation variogram (borm)")
 ```

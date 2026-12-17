@@ -26,11 +26,11 @@ avg_state_time(
 }
 \arguments{
 \item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
-\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
-\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
-supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
-family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
-are the defaults).}
+\code{engine = "orm"}, \code{"vglm"}, or \code{"borm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::borm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} and \code{"borm"} require
+the logistic family and \code{"vglm"} requires cumulative-logit with
+\code{reverse = TRUE} (all are the defaults).}
 
 \item{newdata}{Optional data frame of standardization profiles. When
 supplied, every row supplies a separate starting state and set of
@@ -102,7 +102,7 @@ example, \code{target_times = 7:28} to total only days 7 to 28.}
 
 \item{time_unit}{Optional label stored in output.}
 
-\item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
+\item{include_re}{Logical. For \code{rmsb::borm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
@@ -111,17 +111,17 @@ estimated random effect of its value of that variable, so with
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{seed}{Optional random seed for reproducible random draw sampling.}
 
-\item{posterior_summary}{Summary of total-time posterior draws for \code{blrm}:
+\item{posterior_summary}{Summary of total-time posterior draws for \code{borm}:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{blrm} posterior intervals.}
+\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
 
-\item{return_draws}{Logical. For \code{blrm}, retain posterior time-total draws
+\item{return_draws}{Logical. For \code{borm}, retain posterior time-total draws
 for \code{\link[=get_draws]{get_draws()}}. Frequentist draws are retained through \code{\link[=inferences]{inferences()}}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
@@ -132,7 +132,7 @@ section "Settings taken from the fit".}
 A data frame of class \code{markov_avg_state_time}, with \code{state_set}, any
 counterfactual and grouping columns, and \code{estimate} (average total time).
 Rows follow the order of \code{state_sets}. If supplied, \code{time_unit} is
-included as a label; it does not rescale time. For \code{blrm}, posterior
+included as a label; it does not rescale time. For \code{borm}, posterior
 \code{std.error}, \code{conf.low}, and \code{conf.high} are returned directly. For
 frequentist models, add these columns with \code{\link[=inferences]{inferences()}}.
 }
@@ -199,7 +199,7 @@ conditional variance (\verb{method = "delta", vcov = "conditional"} or
 \code{method = "mvn"}) is supported.
 }
 
-Each of these methods, and posterior summaries for \code{blrm} models, first
+Each of these methods, and posterior summaries for \code{borm} models, first
 converts every draw of occupancy probabilities into time totals and then
 summarizes the totals, rather than adding up separately summarized
 probabilities. Use \code{\link[=get_draws]{get_draws()}} to inspect the draws when they have been

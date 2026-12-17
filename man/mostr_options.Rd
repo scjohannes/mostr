@@ -8,8 +8,8 @@
 \alias{mostr.delta_max_bytes}
 \alias{mostr.posterior_working_bytes}
 \alias{mostr.max_sops_draw_cells}
-\alias{mostr.blrm_chunk_size}
-\alias{mostr.blrm_avg_chunk_size}
+\alias{mostr.borm_chunk_size}
+\alias{mostr.borm_avg_chunk_size}
 \alias{mostr.use_r_engine}
 \title{Options that limit memory use}
 \description{
@@ -40,13 +40,13 @@ The working memory per piece in the R engine's second-order recursion,
 which works through the pairs of states at the last two visits a few at
 a time. Peak memory is about six times this value. Larger values give
 no measurable speed-up. The results are identical for any value.}
-\item{\code{mostr.blrm_chunk_size}}{Default \code{NULL} (automatic). For
-\code{rmsb::blrm()} fits, the number of posterior draws processed together in
+\item{\code{mostr.borm_chunk_size}}{Default \code{NULL} (automatic). For
+\code{rmsb::borm()} fits, the number of posterior draws processed together in
 \code{\link[=sops]{sops()}} and other individual-profile calculations. When \code{NULL}, the
 group size is chosen from \code{mostr.posterior_working_bytes}. Setting a
 positive whole number overrides that size without changing the results.}
-\item{\code{mostr.blrm_avg_chunk_size}}{Default \code{NULL} (automatic). For
-\code{rmsb::blrm()} fits, the number of posterior draws processed together in
+\item{\code{mostr.borm_avg_chunk_size}}{Default \code{NULL} (automatic). For
+\code{rmsb::borm()} fits, the number of posterior draws processed together in
 \code{\link[=avg_sops]{avg_sops()}} and other averaged calculations. When \code{NULL}, the group
 size is chosen from \code{mostr.posterior_working_bytes} (or defaults to \code{50}
 in diagnostic calculations). Setting a positive whole number overrides
@@ -72,16 +72,16 @@ gives the size it needs. Requesting fewer rows, for example fewer
 \code{times}, or averaging with \code{\link[=avg_sops]{avg_sops()}} instead of keeping one row per
 profile, reduces this memory.}
 \item{\code{mostr.posterior_working_bytes}}{Default \code{256 * 1024^2} (256 MiB).
-For \code{rmsb::blrm()} fits, posterior draws are processed in groups whose
+For \code{rmsb::borm()} fits, posterior draws are processed in groups whose
 working memory stays below this value. Smaller values use less memory
 and, in measurements, cost no time.}
 \item{\code{mostr.max_sops_draw_cells}}{Default \code{5e7} values, about 400 MB.
-With \code{rmsb::blrm()} fits, \code{\link[=sops]{sops()}} and \code{\link[=comparisons]{comparisons()}} keep one value
+With \code{rmsb::borm()} fits, \code{\link[=sops]{sops()}} and \code{\link[=comparisons]{comparisons()}} keep one value
 per posterior draw, profile, visit and state. A call that would keep
 more stops with an error. Use fewer \code{n_draws}, or average with
 \code{\link[=avg_sops]{avg_sops()}} or \code{\link[=avg_comparisons]{avg_comparisons()}}, before raising it.}
 \item{\code{mostr.use_r_engine}}{Default \code{FALSE}. By default, \code{orm}, \code{vglm},
-and \code{blrm} models compute state occupancy probabilities with the
+and \code{borm} models compute state occupancy probabilities with the
 compiled C++ engine. Setting \code{options(mostr.use_r_engine = TRUE)} forces
 the step-by-step pure-R engine instead, which produces the same
 probabilities more slowly and is intended for direct C++-versus-R

@@ -21,11 +21,11 @@ sops(
 }
 \arguments{
 \item{model}{A Markov transition model fitted with \code{\link[=mostm]{mostm()}} (using
-\code{engine = "orm"}, \code{"vglm"}, or \code{"blrm"}). Models fitted directly with
-\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. When
-supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} requires the logistic
-family and \code{"vglm"} requires cumulative-logit with \code{reverse = TRUE} (both
-are the defaults).}
+\code{engine = "orm"}, \code{"vglm"}, or \code{"borm"}). Models fitted directly with
+\code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::borm()} are not supported. When
+supplying a custom \code{family} to \code{\link[=mostm]{mostm()}}, \code{"orm"} and \code{"borm"} require
+the logistic family and \code{"vglm"} requires cumulative-logit with
+\code{reverse = TRUE} (all are the defaults).}
 
 \item{newdata}{Optional. A data frame of prediction profiles. When supplied,
 every row supplies a separate starting state and set of covariates.
@@ -61,7 +61,7 @@ both return the result of \code{\link[=avg_sops]{avg_sops()}} with the same argu
 column must have no missing values among the averaged profiles; drop or
 impute those participants first.}
 
-\item{include_re}{Logical. For \code{rmsb::blrm()} fits with \code{cluster()}, include
+\item{include_re}{Logical. For \code{rmsb::borm()} fits with \code{cluster()}, include
 the estimated random effects in posterior predictions. \code{newdata}
 must then contain the variable inside \code{cluster()} of the model formula,
 usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}}). Each row gets the
@@ -70,17 +70,17 @@ estimated random effect of its value of that variable, so with
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{blrm}, or
+\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
 \code{NULL} to use all stored draws. Defaults to 100.}
 
 \item{seed}{Optional random seed for reproducible random draw sampling.}
 
-\item{posterior_summary}{Summary used for \code{blrm} posterior SOP draws:
+\item{posterior_summary}{Summary used for \code{borm} posterior SOP draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{blrm} posterior intervals.}
+\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
 
-\item{return_draws}{Logical. For \code{blrm}, store posterior SOP draws for
+\item{return_draws}{Logical. For \code{borm}, store posterior SOP draws for
 extraction with \code{get_draws()}. Large draw objects are guarded to protect
 memory.}
 
@@ -98,7 +98,7 @@ per-profile result contains:
 \item{time}{Time point}
 \item{state}{State name}
 \item{estimate}{Probability that the profile is in the state.}
-\item{conf.low, conf.high, std.error}{For \code{blrm} fits, posterior
+\item{conf.low, conf.high, std.error}{For \code{borm} fits, posterior
 uncertainty summaries computed directly from SOP draws}
 Plus all profile columns, with the \code{variables} columns holding the value
 used for the row.
@@ -128,7 +128,7 @@ modeled predictors, time information, and previous state must be complete.
 Each included participant must contribute at least one usable fitted transition
 somewhere; later rows are not substituted for a missing starting profile.
 
-For \code{rmsb::blrm()} models, SOPs are computed on sampled posterior draws and
+For \code{rmsb::borm()} models, SOPs are computed on sampled posterior draws and
 then summarized. The point estimate is the requested posterior summary of the
 SOP draws.
 State-wise medians and interval bounds are not constrained to sum to one
@@ -140,9 +140,10 @@ stored with \code{return_draws = TRUE} remain normalized within each draw.
 
 Pass a fit created with \code{\link[=mostm]{mostm()}}, which stores the participant data, state
 ordering, and column settings that \code{sops()} requires; models fitted directly
-with \code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::blrm()} are not supported. By
+with \code{rms::orm()}, \code{VGAM::vglm()}, or \code{rmsb::borm()} are not supported. By
 default, \code{\link[=mostm]{mostm()}} fits a cumulative-logit model with reverse cumulative
-coding (\code{reverse = TRUE} for \code{"vglm"}, \code{family = "logistic"} for \code{"orm"}),
+coding (\code{reverse = TRUE} for \code{"vglm"}, \code{family = "logistic"} for \code{"orm"} and
+\code{"borm"}),
 which is required because the Markov recursion expects higher-numbered
 states to represent worse outcomes and models the probability of being in
 state \eqn{k} or worse.

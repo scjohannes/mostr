@@ -62,7 +62,7 @@ with `prepare_markov_data(absorb = 8)`, fits `mostm()` with the default orm
 engine, and then calls the function. There is no shared example fit in `data/`
 or in an internal helper. vglm examples use 100 participants over 10 days because
 the vglm robust covariance dominates their time. Simulation intervals use 20
-draws; refitting bootstraps and the `blrm` fit in `?mostm` are in
+draws; refitting bootstraps and the `borm` fit in `?mostm` are in
 `\donttest{}`, which `R CMD check --as-cran` also runs. `dev/decisions.md`
 (2026-11-16) gives the sizes, timings and rejected options.
 
@@ -109,7 +109,7 @@ cannot reuse a previous diagnostic's image URL for a different plot.
 flowchart TD
     A[Longitudinal ordinal data] --> B[prepare_markov_data]
     G[sim_markov] --> B
-    B --> C["mostm (S3 class mostm): engine orm, vglm, or blrm"]
+    B --> C["mostm (S3 class mostm): engine orm, vglm, or borm"]
     C --> D[sops, state_time, comparisons and their avg_ partners]
     D --> E[inferences]
     E --> F[Plots / interpolate_sops / get_draws]
@@ -131,10 +131,10 @@ covariance accessors are internal.
 |---|---|---|
 | Data generation | `R/simulate-markov.R`, `R/simulate-native.R`, `R/sysdata.rda` | `sim_markov` (one exported generator: `preset = "actt1"`, `"actt2"`, `"violet"`, or `NULL` for a user model), help topics `actt1_preset`, `actt2_preset`, `violet_preset`; internal VIOLET participant table `violet_baseline`; previous-state conditional categorical sampling |
 | Data preparation | `R/markov-data.R`, `R/markov-model-data.R`, `R/states.R` | `prepare_markov_data` (drops rows after the required `absorb` states; state columns named by `y_var`, `p_var`); consolidated state label/coercion/absorbing-partition helpers (`as_state_labels`, `state_factor`, `partition_absorbing_states`, `drop_absent_states`, `fitted_state_values`, `match_state_indices`); stored fitted participant profiles and refit data |
-| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-blrm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"blrm"`) returning Option A1 S3 class `c("mostm_<engine>", "mostm")` with slots `$fit`, `$engine`, `$settings`, `$call`, `$vcov = list(robust, model, info)`, `$data`; unified exported S3 methods (`coef`, `vcov(type = c("robust", "model"))`, `print`, `summary`, `print.summary`, `logLik`, `formula`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`) and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`) |
+| Model fitting & engines | `R/mostm.R`, `R/markov-model-data.R`, `R/engine-interface.R`, `R/engine-orm.R`, `R/engine-vglm.R`, `R/engine-borm.R`, `R/robcov_orm.R`, `R/robcov_vglm.R` | `mostm` (the one exported fitter; `engine = "orm"`, `"vglm"`, or optional `"borm"`) returning Option A1 S3 class `c("mostm_<engine>", "mostm")` with slots `$fit`, `$engine`, `$settings`, `$call`, `$vcov = list(robust, model, info)`, `$data`; unified exported S3 methods (`coef`, `vcov(type = c("robust", "model"))`, `print`, `summary`, `print.summary`, `logLik`, `formula`); symmetrical engine modules (`mostm_fit_*`, `engine_robcov_*`), `yde`/`ytrans` partial proportional-odds support for `orm` and `borm`, and internal S3 generics (`model_design_matrix`, `model_gamma_matrix`, `model_predict_response`, `model_factor_levels`, `model_ylevels`, `model_threshold_count`) |
 | Settings & constants | `R/markov-settings.R`, `R/mostr-constants.R`, `R/mostr-options.R` | `markov_settings`, `markov_model_settings`, `resolve_markov_settings`, `markov_result_settings`; validated `mostr_const()`, `mostr_option()`, `mostr_state()`, and `with_mostr_state()` registry |
 | Prediction API | `R/sops-api.R`, `R/sops-avg-time.R`, `R/sops-state-time.R`, `R/sops-comparisons.R`, `R/sops-comparisons-individual.R`, `R/sops-times.R` | `sops`/`avg_sops`, `state_time`/`avg_state_time`, `comparisons`/`avg_comparisons`; probabilities, total time in states, and treatment contrasts for each profile, or averaged; visit time resolution (`get_time_info`..`assign_sop_visit`) and `warn_skipped_sop_visits` |
-| Recursion | `R/sops-dispatch.R`, `R/sops-execution-plan.R`, `R/sops-draws-engine.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Two-track C++ architecture: Track 1 prebuilt/streamed point & refit engine (`build_sop_plan`, `run_sop_plan_order1`/`2`, `run_sop_streamed_order1`/`2`), Track 2 unified multi-draw engine (`predict_markov_sops_draws` for `blrm` posterior + frequentist MVN), and opt-in 100% pure-R universal fallback (`soprob_markov_pure_r` via `options(mostr.use_r_engine = TRUE)`); first- and second-order histories; chunked crossed-threshold detection |
+| Recursion | `R/sops-dispatch.R`, `R/sops-execution-plan.R`, `R/sops-draws-engine.R`, `R/sops-engine.R`, `R/sops-native.R`, `R/sops-crossed-thresholds.R`, `src/sops.cpp` | Two-track C++ architecture: Track 1 prebuilt/streamed point & refit engine (`build_sop_plan`, `run_sop_plan_order1`/`2`, `run_sop_streamed_order1`/`2`), Track 2 unified multi-draw engine (`predict_markov_sops_draws` for `borm` posterior + frequentist MVN, including `orm`/`borm` `yde`/`ytrans`), and opt-in 100% pure-R universal fallback (`soprob_markov_pure_r` via `options(mostr.use_r_engine = TRUE)`); first- and second-order histories; chunked crossed-threshold detection |
 | Analytical inference | `R/sops-delta-core.R`, `R/sops-delta-unconditional.R`, `R/sops-delta-inference.R`, `R/sops-delta-comparisons-individual.R` | `inferences(method = "delta")`; native derivative recursion, coefficient uncertainty, and participant sampling contributions |
 | Draw and bootstrap inference | `R/sops-inference.R`, `R/sops-inference-draws.R`, `R/sops-bootstrap-inference.R`, `R/bootstrap_helpers.R`, `R/sops-comparisons-individual-inference.R` | `inferences` (default `method = "mvn"`, plus `"delta"`, `"bootstrap"`, `"fwb"`); `get_draws`; MVN draws, posterior draws, ordinary and fractional weighted refits |
 | Summaries | `R/sops-interpolate.R`, `R/sops-time-in-state.R`, `R/sops-delta-accessors.R` | `interpolate_sops` (exported visit-time mapping); internal `time_in_state` integration helper and internal `delta_vcov` / `vcov.markov_*` covariance subsets |
@@ -162,18 +162,21 @@ names. New arguments should reuse these names.
 
 `mostm()` in `R/mostm.R` is the only exported fitting function. Its `engine`
 argument chooses the package that fits the cumulative-logit transition model:
-`"orm"` (`rms::orm()`, the default), `"vglm"` (`VGAM::vglm()`), or `"blrm"`
-(`rmsb::blrm()`, in Suggests). The name `engine` leaves `backend` free, so a
-blrm fit can pass rmsb's own `backend` (rstan or cmdstan) through `...`.
+`"orm"` (`rms::orm()`, the default; requires `rms >= 8.3-0`), `"vglm"`
+(`VGAM::vglm()`), or `"borm"` (`rmsb::borm()`, in Suggests; requires
+`rmsb >= 2.0-0`). Passing `engine = "blrm"` aborts with a clear migration
+message pointing to `engine = "borm"`. The name `engine` leaves `backend` free,
+so a `borm` fit can pass `rmsb`'s own `backend` (`"rstan"`, `"cmdstan"`, or
+`"stanli"` where supported by the installed `rmsb` version) through `...`.
 
 ```mermaid
 flowchart TD
     A["mostm(formula, data, ..., engine)"] --> B[Check engine arguments in ...]
-    B --> C[Validate data, offsets, inline factors, required id_var and time_var; evaluate weights and subset once]
+    B --> C[Validate data, offsets, Ocens, yde/ytrans, inline factors, required id_var and time_var; evaluate weights and subset once]
     C --> D{engine}
     D -->|orm| E[mostm_fit_orm: rms::orm]
     D -->|vglm| F[mostm_fit_vglm: VGAM model build]
-    D -->|blrm| G[mostm_fit_blrm: rmsb::blrm]
+    D -->|borm| G[mostm_fit_borm: rmsb::borm]
     E --> H[Raw engine fit and aligned fitting rows]
     F --> H
     G --> H
@@ -213,52 +216,65 @@ flowchart TD
   equal to the time since the participant's previous row, within
   `sqrt(.Machine$double.eps)` relative; the full `data` is used, so a
   `subset` that leaves out visits does not create false mismatches.
-- For `"orm"` and `"blrm"`, `mostm_check_data_dependent_bases()` refuses
+- For every engine, `mostm_check_ocens()` stops before fitting when the
+  left-hand side of `formula` calls `Ocens()` (with or without package prefix);
+  `orm_has_censored_outcome()` and `validate_markov_model_borm()` also catch
+  censored outcomes via `stop_unsupported_ocens()` (`R/mostr-abort.R`).
+  Discrete-time Markov recursion requires an observed discrete state to roll
+  forward as `yprev` at the next visit.
+- For `"orm"` and `"borm"`, `mostm_check_data_dependent_bases()` refuses
   `splines::ns()`, `splines::bs()` and `stats::poly()` (unless `raw = TRUE`)
-  anywhere on the right-hand side. `model_design_matrix.orm()` and
-  `rms::predictrms()` evaluate the stored formula again on the prediction
-  rows, so these terms get knots or orthogonal polynomials from those rows: on
-  2026-11-13 their design matrices for 40 profiles differed from the fitted
-  ones by up to 0.5, and the average SOPs by up to 0.04
-  (`benchmarks/local/settings-refactor/spline-covariates.R`). VGAM keeps the
-  fitted `predvars`, and its SOPs agreed to 1e-16.
-- For `"orm"` and `"blrm"`, `mostm_check_inline_factors()` stops before
+  anywhere on the right-hand side. `model_design_matrix.orm()`,
+  `model_design_matrix.borm()`, and `rms::predictrms()` evaluate the stored
+  formula again on the prediction rows, so these terms get knots or orthogonal
+  polynomials from those rows: on 2026-11-13 their design matrices for 40
+  profiles differed from the fitted ones by up to 0.5, and the average SOPs by
+  up to 0.04 (`benchmarks/local/settings-refactor/spline-covariates.R`). VGAM
+  keeps the fitted `predvars`, and its SOPs agreed to 1e-16.
+- For `"orm"` and `"borm"`, `mostm_check_inline_factors()` stops before
   fitting when the right-hand side of the formula calls `factor()`,
   `as.factor()`, `ordered()`, or `as.ordered()` (found at any depth by
   `formula_rhs_calls()`; the response is not searched). rms names
   the design columns of such a term after the variable (`x=2`), while
-  `stats::model.matrix()` names them after the call (`factor(x)2`), so rms 8.1
+  `stats::model.matrix()` names them after the call (`factor(x)2`), so rms 8.1+
   fails with "subscript out of bounds". The error asks for a factor column of
   `data`, and, when the time variable is converted, for a factor time column
   with `first_followup_time`. `"vglm"` builds its own model frame and fits
   these terms.
-- For `"blrm"`, a `ppo` formula goes through both checks above, whose
-  `where` argument names it in the message ("the `ppo` formula"); the
-  defaults keep the main-formula messages. Its design is built
-  by the same `rms::predictrms()` call (`second = TRUE`) as the main formula,
-  so it has the same problems (with `ppo = ~splines::ns(time, 2)`, the `ppo`
-  design of two days' rows differed from the fitted one by up to 0.99). A
-  `ppo` without `cppo` (`NULL` counts as absent) aborts directly in `mostm()`:
-  `rmsb::blrm()` would then fit a separate
-  effect at every cut-point, and the prediction code handles only constrained
-  fits. Both checks read the evaluated values in `refit_args`, so a `ppo`
-  given as the name of a formula works. Issue #46.
+- For `"orm"` and `"borm"`, `mostm_validate_yde_args()` validates Y-dependent
+  partial proportional-odds specifications (`yde` and `ytrans`) before fitting:
+  `yde` and `ytrans` must be supplied together (`ytrans` may be a
+  self-contained function returning 1 or more columns across states, or
+  `"all"`), and `yde` goes through `mostm_check_inline_factors()`,
+  `mostm_check_data_dependent_bases()`, `mostm_check_random_effects()`, and
+  `mostm_check_strata()` (with `where = "the `yde` formula"`). For both engines,
+  `Z` is built directly from `fit$zDesign` and `fit$zsformula` via
+  `options(Design.attr = fit$zDesign)` (`orm_z_design_matrix()` in
+  `R/engine-orm.R`, `borm_design_matrix(..., second = TRUE)` in
+  `R/engine-borm.R`) rather than calling `rmsb`'s `bormYdeZ()`, which does not
+  restore `zDesign` and would recompute spline knots on single-time visit
+  slices. `markov_rms_model_frame()` accepts `secondary_formula = yde` so rows
+  with `NA` in `yde`-only predictors stay aligned with the engine fit, and
+  `markov_prepare_stored_data()` includes `all.vars(yde)` in starting-profile
+  completeness checks.
 - For every engine, `mostm_check_random_effects()` stops before fitting when
-  the right-hand side of the formula calls `cluster()` or `mix_re()`, with or
-  without a package prefix (found by `formula_rhs_calls()`). From rms 8.2 on, `rms::orm()` fits
-  these terms as random effects, but the SOP functions would predict at a random
-  effect of 0, which is not the average over participants, and `robcov_orm()` knows
-  nothing about them. `VGAM::vglm()` and `rmsb::blrm()` do not recognize the
-  other forms and would fit them as ordinary predictors, such as a straight-line
-  effect of the participant ID number. The one form allowed is an unprefixed
-  `cluster(id)` with `"blrm"`, the random intercept behind `include_re`; the
-  variable inside it need not be the participant ID (see `include_re` below). The
-  check reads only the formula, so it behaves the same for every rms version;
-  `cluster()` itself comes from rms from version 8.2 on and from rmsb before.
+  the right-hand side of the formula (or `yde` formula) calls `cluster()` or
+  `mix_re()`, with or without a package prefix (found by
+  `formula_rhs_calls()`). From rms 8.2 on, `rms::orm()` fits these terms as
+  AGQ random effects, but the SOP functions would predict at a random effect of
+  0 (not the average over participants), and `robcov_orm()` knows nothing about
+  them (`stop_unsupported_orm_random_effects()`). For `"borm"`, `mix_re()` is
+  also refused (`stop_unsupported_borm_mix_re()`, checked both in `mostm()` and
+  in `validate_markov_model_borm()` via `borm_has_mix_re()`), because Stan's
+  `ormcon.stan` stores unscaled `gamma_raw` when `use_mre == 1` and time-varying
+  visit indicators would be required. The one form allowed is an unprefixed
+  `cluster(id)` in the main formula with `"borm"`, the standard random intercept
+  behind `include_re`; the variable inside it need not be the participant ID
+  (see `include_re` below).
 - For every engine, `mostm_check_strata()` stops before fitting when the
   right-hand side calls `strat()`, with or without the `rms::` prefix (found
   by `formula_rhs_calls()`). Stratification is a Cox-model idea
-  (`rms::cph()`); `rms::orm()` and `rmsb::blrm()` drop the term from the
+  (`rms::cph()`); `rms::orm()` and `rmsb::borm()` drop the term from the
   model without a warning, and `VGAM::vglm()` fits it as an ordinary
   predictor (#59). The `strat` special that `model_design_matrix.orm()` in
   `R/engine-orm.R` removes from the design therefore no longer occurs in
@@ -266,25 +282,29 @@ flowchart TD
   check existed.
 - Engine arguments go through `...`. `mostm_check_engine_args()` compares
   their names with `mostm_engine_args()`: the formals of `rms::orm()` and
-  `rms::orm.fit()`; of `mostm_fit_vglm()`, `VGAM::vglm.control()`, and VGAM's
-  categorical-family control; or of `rmsb::blrm()`. A name that belongs to
-  another engine is an error naming that engine. Unknown names are errors for
-  `"orm"` and `"vglm"`; `"blrm"` passes them on, because `rmsb::blrm()` hands
-  its own `...` to the Stan optimizer. `x`, `y`, `x.arg`, `y.arg`, and `offset`
-  are rejected (the design matrix and response are always kept). `xij` and
-  `form2` (directly or inside `control`) are refused for `"vglm"` by
-  `mostm_check_vglm_xij()`: they give a predictor a different value in each
-  linear predictor, which the SOP recursion, the delta method and `plot_lp()`
-  cannot represent, since they build only the ordinary design matrix (#45).
-  `form2` stays in `mostm_engine_args()` so that it reaches this refusal. `type`,
-  `cadjust`, and `weights` are rejected for `"blrm"`. The other engines'
+  `rms::orm.fit()` (including `yde` and `ytrans`); of `mostm_fit_vglm()`,
+  `VGAM::vglm.control()`, and VGAM's categorical-family control; or of
+  `rmsb::borm()`. A name that belongs to another engine is an error naming that
+  engine. Unknown names are errors for `"orm"` and `"vglm"`; `"borm"` passes
+  them on, because `rmsb::borm()` hands its own `...` to the Stan optimizer.
+  `x`, `y`, `x.arg`, `y.arg`, and `offset` are rejected (the design matrix and
+  response are always kept). `xij` and `form2` (directly or inside `control`)
+  are refused for `"vglm"` by `mostm_check_vglm_xij()`: they give a predictor a
+  different value in each linear predictor, which the SOP recursion, the delta
+  method and `plot_lp()` cannot represent, since they build only the ordinary
+  design matrix (#45). `form2` stays in `mostm_engine_args()` so that it
+  reaches this refusal. `type`, `cadjust`, and `weights` are rejected for
+  `"borm"`, as is `method = "optimizing"` (which returns a posterior-mode list
+  without `fit$draws`, checked in `mostm()` and `validate_markov_model_borm()`).
+  Only the cumulative-logit link (`family = "logistic"`) is supported for both
+  `"orm"` and `"borm"` (`stop_unsupported_markov_link()`). The other engines'
   argument lists are looked up only when a name is not accepted, because the
-  blrm list loads rmsb and rstan, which would slow every orm or vglm fit and
-  bootstrap refit.
-- `mostm_fit_orm()` and `mostm_fit_blrm()` call the engine with
+  `borm` list loads `rmsb` and `rstan`, which would slow every `orm` or `vglm`
+  fit and bootstrap refit.
+- `mostm_fit_orm()` and `mostm_fit_borm()` call the engine with
   `x = TRUE, y = TRUE` and rebuild the fitting rows with
-  `markov_rms_model_frame()`. `mostm_fit_orm()` stops when `rms::orm()`
-  returns a failed fit (`fail = TRUE`). `mostm_fit_vglm()` in
+  `markov_rms_model_frame()` (passing `secondary_formula = yde` when present).
+  `mostm_fit_orm()` stops when `rms::orm()` returns a failed fit (`fail = TRUE`). `mostm_fit_vglm()` in
   `R/engine-vglm.R` builds the model as `VGAM::vglm()` does, with rms formula
   helpers. The returned fit has one VGAM assignment per inline rms basis
   column (`split_rms_basis_assign()`). The fit itself uses that per-column
@@ -302,9 +322,9 @@ flowchart TD
   `na.action` remove.
 - After the engine fit, `mostm()` constructs an Option A1 `mostm` S3 object
   (`new_mostm()`, class `c("mostm_<engine>", "mostm")`) holding `$fit` (the raw
-  underlying `orm`, `vglm`, or `blrm` object), `$engine`, `$settings` (the
+  underlying `orm`, `vglm`, or `borm` object), `$engine`, `$settings` (the
   `markov_settings` object), `$call` (the matched `mostm()` call with resolved
-  `engine`), `$vcov = list(robust, model, info)` (all `NULL` for `"blrm"` or
+  `engine`), `$vcov = list(robust, model, info)` (all `NULL` for `"borm"` or
   coefficient-only bootstrap refits), and `$data` (`$fit`, `$refit`,
   `$starting_profiles`, `$refit_args`, `$prior_weight_col`,
   `$has_prior_weights`, built by `markov_prepare_stored_data()`). For `"orm"`
@@ -316,10 +336,36 @@ flowchart TD
   or `cadjust` is overridden, in which case it recomputes from `$fit`. When
   `subset` evaluates to `NA` on any row (outside coefficient-only refits),
   `mostm()` signals a classed warning (`mostr_warning_subset_na`) before
-  excluding those rows. Before
-  `robcov_orm()`, a non-logistic orm family stops with
-  `stop_unsupported_markov_link()`, the classed error `validate_markov_model()`
-  raises, so such fits fail at fit time rather than in the sandwich code.
+  excluding those rows. Before `robcov_orm()`, a non-logistic orm family stops
+  with `stop_unsupported_markov_link()`, the classed error
+  `validate_markov_model()` raises, so such fits fail at fit time rather than
+  in the sandwich code.
+- **Y-dependent effects (`yde`/`ytrans`) representation (`R/engine-orm.R`,
+  `R/engine-borm.R`, `R/robcov_orm.R`):** Both `rms::orm()` and `rmsb::borm()`
+  parameterize threshold-varying effects as $\eta_{i,j} = \alpha_j + X_i\beta +
+  Z_i\,\mathrm{Tau}\,H_{j,\cdot}^\top$ for cut-points $j = 1,\dots,M$, where
+  $H = \text{ytransmat}[-1, , \text{drop = FALSE}]$ ($M \times m$, extracted by
+  `orm_ytrans_cut_matrix()` or `borm_ytrans_cut_matrix()`, with `borm_ytrans_fn()`
+  supporting both `rmsb 2.0-0` deparsed character text and `rmsb 2.0-1` compact
+  functions) and $\mathrm{Tau}$ ($q \times m$) is stored column-major after
+  $(\alpha, \beta)$ (`borm_draw_blocks()` partitions draw columns positionally
+  across `rmsb 2.0-0` `"yt"` and `2.0-1` `"g"` naming conventions). For `orm`,
+  `model_design_matrix.orm()` stacks `[1, X, Z]` with internal `.yde::` prefixes
+  on `Z` (`orm_yde_col_prefix()`) to avoid column-name collisions when a
+  predictor appears in both `formula` and `yde`, and `model_gamma_matrix.orm()`
+  returns the $M \times (1 + p + q)$ effective coefficient matrix
+  $[\alpha, \mathbf{1}_M \beta^\top, H\,\mathrm{Tau}^\top]$, feeding directly
+  into Track 1 compiled/streamed C++ with zero C++ kernel changes. In
+  `compute_scores_orm()`, `d_eta` is formed from the full $n \times M$ linear
+  predictor including $Z\,\mathrm{Tau}\,H^\top$, and the $q \cdot m$ `tau`
+  score columns `Z[, r] * (d_eta %*% H)[, c]` are appended to `(d_eta, X_scores)`;
+  `orm_penalty_gradient()` pads `rep(0, q * m)` because `rms::orm()` penalizes
+  only $\beta$. In `R/sops-delta-core.R`, `get_effective_coef_map()` supports
+  the exact linear map from $(\alpha, \beta, \tau)$ to $\operatorname{vec}(\Gamma)$,
+  while `delta_validate_full_po_model()` (`R/sops-delta-unconditional.R`)
+  explicitly keeps `method = "delta"` PO-only (refusing `orm` `yde` fits
+  consistently with `vglm` PPO fits; users use `method = "mvn"`, `"bootstrap"`,
+  or `"fwb"`).
 - `compute_scores_orm()` gives the per-row scores used by `robcov_orm()` and by
   the unconditional variance. It writes each row's derivative with respect to
   its linear predictors without `1 - plogis(eta)` or a difference of
@@ -426,13 +472,13 @@ message, and `drop_unused_comparison_uncertainty()` in
 `R/sops-result-helpers.R` sets `std.error`, `statistic`, `p.value`, `s.value`,
 `conf.low`, and `conf.high` to `NA`. `inferences_impl()` applies it after
 every method, including the null test, and `set_avg_comparison_attrs()` in
-`R/sops-comparisons-setup.R` applies it to the posterior summaries of blrm
+`R/sops-comparisons-setup.R` applies it to the posterior summaries of `borm`
 comparisons. It acts only on `markov_comparisons` and `markov_avg_comparisons`
 objects, so SOPs and times predicted under the same `variables` keep their
 standard errors. `comparison_variable_unused()` decides from the model's
 columns, `markov_model_variables()` in `R/markov-model-data.R`: the variables
-of the right-hand side of the stored formula (`sformula` for orm and blrm, plus
-blrm's partial proportional-odds `zsformula` and its `cluster()` column from
+of the right-hand side of the stored formula (`sformula` for `orm` and `borm`,
+plus `zsformula` when `yde` is present and `borm`'s `cluster()` column from
 `clusterInfo`; `formula()` of the inner vglm fit for `robcov_vglm`), together
 with the result's `p_var` and `p2_var`. Because `all.vars()` reads names inside
 calls, `rms::rcs(age, 3)`, `poly()`, and interactions count. Coefficients are
@@ -473,7 +519,7 @@ for hand-made test fixtures.
 An `inferences()` run owns the inference columns (`inference_columns()`) and
 the attributes listed in `inference_attributes()`
 (`R/sops-result-helpers.R`). `inferences_impl()` clears both with
-`clear_inference_results()` before it starts, for all results except `blrm`
+`clear_inference_results()` before it starts, for all results except `borm`
 posterior results, so a result passed in again keeps nothing of the earlier
 run and `attr(x, "method")` names the run behind every inference attribute.
 `time_in_state()` chooses its uncertainty from that method alone.
@@ -717,30 +763,34 @@ scopes. Internal replays that pass the outer method on,
 `inferences_internal()` directly. Post-delta covariance extraction
 (`delta_vcov()`, `vcov.markov_*()`) is internal.
 
-`include_re = TRUE` is meaningful only for `rmsb::blrm()` fits, the only fits
-with random effects. `stop_include_re_without_blrm()` (`R/mostr-abort.R`) is
+`include_re = TRUE` is meaningful only for `rmsb::borm()` fits, the only fits
+with random effects. `stop_include_re_without_borm()` (`R/mostr-abort.R`) is
 called first in every public function with the argument (`sops()`,
 `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
 `avg_comparisons()`, and `soprob_markov()`) and stops for any other fit,
 instead of letting the frequentist paths ignore it.
 
 Which random intercept a prediction row gets is decided by name, in two steps
-(`R/engine-blrm.R`):
+(`R/engine-borm.R`):
 
-- `get_blrm_gamma_draws()` reads the posterior draws of the random intercepts
-  and names every column by its cluster value (`name_blrm_gamma_draws()`).
-  rmsb numbers clusters as `as.integer(as.factor(cluster))` and Stan names the
-  draws `gamma[1]`, ..., `gamma[Nc]`, so `gamma[k]` is renamed to
+- `get_borm_gamma_draws()` reads the posterior draws of the random intercepts
+  from `rmsb::stanGet(model)` across all three Stan backends — `stanli`
+  (`posterior::as_draws_matrix(stanli::as_draws_array(stan_fit))` filtered to
+  `^gamma\\[`), `cmdstan` (`stan_fit$draws(variables = "gamma")`), and `rstan`
+  (`as.matrix(stan_fit)` filtered to `^gamma\\[`) — and names every column by
+  its cluster value (`name_borm_gamma_draws()`). `rmsb` numbers clusters as
+  `as.integer(as.factor(cluster))` and Stan names the draws `gamma[1]`, ...,
+  `gamma[Nc]`, so `gamma[k]` is renamed to
   `levels(as.factor(model$clusterInfo$cluster))[k]`, using the number in the
   brackets. Columns without names are taken to be in the order of those
   levels, and columns with other names are taken to be named by cluster value
   already. Draws whose numbers are not exactly 1 to the largest cluster number
-  of the fit are an error. `cache_blrm_gamma_draws()` reads the draws once per
+  of the fit are an error. `cache_borm_gamma_draws()` reads the draws once per
   call through the same function, so the matrix that the chunked prediction
   loops pass down as `.gamma_draws` carries these names.
-- `blrm_random_effect_matrix()` matches each prediction row to a column by
+- `borm_random_effect_matrix()` matches each prediction row to a column by
   name: the row's value of the variable inside `cluster()`, which rmsb records
-  as `clusterInfo$name` (`blrm_cluster_var()`; `id_var` only when the fit does
+  as `clusterInfo$name` (`borm_cluster_var()`; `id_var` only when the fit does
   not record it). For `cluster(id)` that is the participant ID; for a fit with,
   say, `cluster(site)` it is the site, so the prediction rows must contain
   that column. A value that was not among the fitted clusters is an error. A
@@ -748,7 +798,7 @@ Which random intercept a prediction row gets is decided by name, in two steps
   whose IDs look like whole numbers the intercepts of other participants (#39).
 
 The prediction rows keep every column of `newdata` or of the stored starting
-profiles on the way to `predict_blrm_response_markov()`, including through the
+profiles on the way to `predict_borm_response_markov()`, including through the
 stacked copies that `variables` makes, so a cluster column other than the
 participant ID arrives there without further handling.
 
@@ -819,7 +869,7 @@ flowchart LR
 - Internal functions take the `settings` argument instead of the separate
   names: `sops_impl()`, `avg_sops_impl()` (which the public pairs and every
   replay, `avg_comparison_replay_avg_sops()`, call after resolving),
-  `sops_blrm()`, `avg_sops_blrm()`, `predict_markov_sops()` (the internal
+  `sops_borm()`, `avg_sops_borm()`, `predict_markov_sops()` (the internal
   form of `soprob_markov()`, used by every package caller),
   `soprob_markov_pure_r()`, `build_sop_plan()`,
   `predict_markov_sops_draws()`, `assign_sop_visit()`,
@@ -833,7 +883,7 @@ flowchart LR
 - Results store the call's settings in one `settings` attribute
   (`set_sops_attrs()`, `set_avg_comparison_attrs()`), and
   `markov_result_settings()` reads it back. `call_args` holds only the
-  resolved `times` and, for `blrm`, the posterior options, and `avg_args` no
+  resolved `times` and, for `borm`, the posterior options, and `avg_args` no
   longer holds `id_var`. Inference, replays, interpolation and the time
   summaries read the stored settings, so they predict with exactly the
   columns and states of the original call.
@@ -976,8 +1026,8 @@ missing in `newdata`. It does two things:
 - `stop_missing_predictors()` refuses missing values in the columns the
   fitted formula uses (`markov_model_variables()`), naming each column and
   counting its prediction rows. The time, gap and ID columns and the variable
-  in a blrm `cluster()` are left out: the recursion sets the first two at
-  every visit, and the other two only look up blrm random effects, where a
+  in a `borm` `cluster()` are left out: the recursion sets the first two at
+  every visit, and the other two only look up `borm` random effects, where a
   missing value is an error when `include_re = TRUE`. Columns the model does
   not use are not checked, and
   nor is a model whose columns cannot be read. `plot_lp_difference()` runs
@@ -985,7 +1035,7 @@ missing in `newdata`. It does two things:
 - `normalize_prediction_states()` puts `p_var` and `p2_var` in the form the
   model reads them (`fitted_state_values()` in `R/states.R`): a factor
   with the fitted levels in fitted order (`model_factor_levels()`, which
-  reads orm and blrm levels only for categorical terms, because
+  reads `orm` and `borm` levels only for categorical terms, because
   `Design$parms` also holds the knots of terms such as `rcs(yprev, 4)`), or
   numbers when the model reads the column as a number, whatever the type or
   levels of the user's column. Values that are not fitted states are refused,
@@ -1013,22 +1063,21 @@ rows, so requested `times` are checked against those levels.
 ### Crossed thresholds
 
 In a partial proportional-odds model (`"vglm"` with `parallel = FALSE ~ ...`,
-or `"blrm"` with `ppo`) the cut-points move with the non-proportional
-predictors, so for some covariate values two of them can cross. The cumulative
-probabilities P(Y >= k) then stop decreasing in k and a category probability
-is negative. SOPs are not defined there, so every route that turns linear
-predictors into category probabilities stops with a classed
+or `"orm"` / `"borm"` with `yde` and `ytrans`) the cut-points move with the
+non-proportional predictors, so for some covariate values two of them can cross.
+The cumulative probabilities P(Y >= k) then stop decreasing in k and a category
+probability is negative. SOPs are not defined there, so every route that turns
+linear predictors into category probabilities stops with a classed
 `mostr_crossed_thresholds` error; none clips and rescales.
 
-For `"blrm"`, `predict_blrm_response_markov()` (`R/engine-blrm.R`) adds
-the `ppo` linear predictor times a score at each cut-point "y >= state j",
-j = 2..k. `blrm_cppo_scores()` computes the scores as rmsb fits them: one
-call `cppo(ylevels)` on all states, keeping elements 2..k. Calling `cppo` on
-one state at a time, or `rmsb::predict.blrm()`'s `cppo(ylevels[-1])`, gives
-other scores when a state's score depends on the other states (for example
-`cppo = rank`); on a real 10-state fit, only `cppo(ylevels)[-1]` reproduced
-Stan's log-likelihood (to 5e-14). A `cppo` that does not return one finite
-number for each state is refused (issue #46).
+For `"borm"`, `predict_borm_response_markov()` (`R/engine-borm.R`) evaluates
+`H = borm_ytrans_cut_matrix(fit)` (dropping row 1 of `ytrans(yunique)`, which
+corresponds to the baseline state) and contracts the `tau` draw block against
+`H` (`yde_threshold_contractions()`) at every cut-point "y >= state j",
+j = 2..k. Single-column `ytrans` uses `cpp_blrm_probabilities()`, while
+multi-column `ytrans` and `ytrans = "all"` form the `[B, n_obs, M]` logit
+tensor and call `cpp_logits_to_probs_draws()`. Non-finite or misshapen `ytrans`
+outputs are refused.
 
 The tolerance is `mostr_const("crossed_threshold_tolerance")` = 1e-10 in
 `R/mostr-constants.R`, mirrored by `kCrossedTolerance` in
@@ -1059,9 +1108,9 @@ Where the check lives:
 - The number of states in `y_levels` must be one more than the fit's
   cut-points. `validate_sop_state_count()` in `R/sops-execution-plan.R`
   checks this on the compiled path (called by `sop_plan_setup()`) and at
-  the start of `soprob_markov_pure_r()` and `predict_blrm_sops_draws()`, whose
+  the start of `soprob_markov_pure_r()` and `predict_borm_sops_draws()`, whose
   cut-point count comes from `fitted_threshold_count()` (vglm constraint-matrix
-  rows, `non.slopes` for orm and blrm). Without it the pure-R engine recycled
+  rows, `non.slopes` for `orm` and `borm`). Without it the pure-R engine recycled
   the first visit's probabilities over the wrong number of states (#54).
 - The update kernels that never return probabilities
   (`cpp_markov_update_logits()`, `cpp_markov_update_po()`,
@@ -1076,7 +1125,7 @@ Where the check lives:
 
 The message names the number of profiles, the time of the first visit where
 the cut-points cross, the lowest probability, and the number of posterior
-draws for `blrm`. Simulation and bootstrap loops otherwise turn a failed draw
+draws for `borm`. Simulation and bootstrap loops otherwise turn a failed draw
 into a warning and drop it; their error handlers call
 `rethrow_crossed_thresholds()` first, and the drivers
 (`apply_sop_simulation_draws()`, `apply_to_bootstrap()`,
@@ -1086,10 +1135,10 @@ into a warning and drop it; their error handlers call
 
 The test-only reference `reference_checked_probabilities()` in
 `tests/testthat/helper-sops-native-reference.R` follows the same rule, and
-`reference_posterior_probabilities()` describes the raw rows of the blrm
-kernel. `tests/testthat/test-sops-crossed-thresholds.R` covers the public
+`reference_posterior_probabilities()` describes the raw rows of the posterior
+probability kernel. `tests/testthat/test-sops-crossed-thresholds.R` covers the public
 calls, the pure-R engine (`soprob_markov_pure_r()`), the chunked crossed-draw accumulator, the tolerance, MVN and bootstrap inference, and a
-hand-made `blrm` fit with a non-proportional effect of time.
+hand-made `borm` fit with a non-proportional effect of time.
 
 ### Average time in states
 
@@ -1225,7 +1274,7 @@ helpers below never drops a profile from an average.
 Grouping therefore exists only on averaged results, in `avg_args$by`. A
 `markov_sops` result always has one row per profile, time, and state, and
 stores no `by` attribute or `call_args$by`. The code that reads it assumes
-this: `sops()` and `sops_blrm()` (`R/sops-api.R`) and
+this: `sops()` and `sops_borm()` (`R/sops-api.R`) and
 `array_to_df_individual()` (`R/sops-result-helpers.R`) build per-profile rows
 only; `inferences_simulation()` (`R/sops-inference.R`) and
 `inferences_bootstrap_sops_fwb()` (`R/sops-bootstrap-inference.R`) match draws
@@ -1414,7 +1463,7 @@ flowchart TD
   reach estimates, recomputations in `inferences()`, or draws. Results match
   profiles to participants through the ID column and `rowid`; no code reads
   `.markov_source_row`.
-- For `blrm`, every posterior draw is reduced to the same rows, and
+- For `borm`, every posterior draw is reduced to the same rows, and
   `summarize_posterior_draw_matrix()` summarizes them column by column, so
   estimates come from paired draws rather than from SOP summaries. Draws are
   returned only with `return_draws = TRUE`.
@@ -1424,7 +1473,7 @@ flowchart TD
 
 `markov_comparisons` and `markov_state_time` inherit from neither
 `markov_sops` nor their averaged classes, because analytical and draw-based
-inference dispatch on those classes. `inferences()` returns `blrm` results
+inference dispatch on those classes. `inferences()` returns `borm` results
 unchanged and sends frequentist ones to `inferences_profile_results()`
 (`R/sops-comparisons-individual-inference.R`):
 
@@ -1718,13 +1767,13 @@ the coefficients and a relative step; `numeric_jacobian()` applies it to a
 fitted model through `set_coef()`. The function being differentiated re-runs
 the public calculation, so these checks share no derivative code with the
 package.
-`tests/testthat/test-sops-native-blrm-slow-loop.R` does the same draw by draw for
-`blrm`, on hand-made posterior draws with a mocked design matrix. All hand-made
-`blrm` fits in the tests come from `fake_blrm()` in
-`tests/testthat/helper-mocks.R`, and the mocked design matrices from
-`fake_blrm_design()` there.
-`tests/testthat/test-slow-blrm.R` uses real `rmsb::blrm()` fits and runs only with
-`MOSTR_RUN_SLOW=true`. Fixtures that many tests build with the same arguments,
+`tests/testthat/test-orm-yde.R` verifies `orm` `yde`/`ytrans` against
+`rms::predict.orm()`, `rms::robcov(rms::orm(..., mscore = TRUE))`,
+`vglm(..., parallel = FALSE ~ ...)` (for `ytrans = "all"`), and the readable
+slow-loop reference. `tests/testthat/test-sops-native-blrm-slow-loop.R` does
+the same draw by draw for Bayesian posterior draws, on hand-made posterior
+draws with a mocked design matrix (`helper-mocks.R`). Real Stan fits run only
+with `MOSTR_RUN_SLOW=true`. Fixtures that many tests build with the same arguments,
 such as the three-state `vglm` fit of `make_comparisons_case()`, are made once
 per test run through `grid_fixture()` in `tests/testthat/helper-grid.R`, which
 keeps them with the grid's fits.
@@ -1811,14 +1860,14 @@ flowchart TD
     C -->|"Frequentist point/refit (orm, vglm)"| T1["Track 1 (R/sops-execution-plan.R)"]
     T1 -->|"design_bytes <= execution_plan_max_bytes"| T1P["build_sop_plan() -> run_sop_plan_order1/2()"]
     T1 -->|"design_bytes > execution_plan_max_bytes"| T1S["run_sop_streamed_order1/2() (chunked C++, never falls back to R)"]
-    C -->|"blrm posterior OR frequentist MVN"| T2["Track 2 (R/sops-draws-engine.R)\npredict_markov_sops_draws()"]
-    T2 --> T2K["PO/cPPO: cpp_blrm_probabilities\nGeneral PPO: cpp_logits_to_probs_draws\nOrder 1: cpp_markov_update_draws + cpp_reduce_sops_draws\nOrder 2: cpp_markov_update_second_order_draws"]
+    C -->|"borm posterior OR frequentist MVN"| T2["Track 2 (R/sops-draws-engine.R)\npredict_markov_sops_draws()"]
+    T2 --> T2K["PO / 1-col ytrans: cpp_blrm_probabilities\nMulti-col ytrans / vglm PPO: cpp_logits_to_probs_draws\nOrder 1: cpp_markov_update_draws + cpp_reduce_sops_draws\nOrder 2: cpp_markov_update_second_order_draws"]
 ```
 
 - **Track 1 (`R/sops-execution-plan.R`)** handles single-fit frequentist point
-  predictions and bootstrap/FWB refits (`orm` and `vglm`, first- and
-  second-order). `sop_plan_setup()` builds visit design matrices in one piece or
-  one combination of previous states at a time above
+  predictions and bootstrap/FWB refits (`orm` including `yde`/`ytrans`, and
+  `vglm`, first- and second-order). `sop_plan_setup()` builds visit design
+  matrices in one piece or one combination of previous states at a time above
   `mostr.max_batched_design_rows` rows. When all visit designs fit within
   `mostr.execution_plan_max_bytes`, `build_sop_plan()` retains them once and
   `run_sop_plan_order1()` / `run_sop_plan_order2()` execute the C++ update
@@ -1832,15 +1881,16 @@ flowchart TD
   call `build_sop_plan(..., require_budget = TRUE)` so oversized designs still
   abort with `mostr_execution_plan_too_large` for `cpp_run_sop_delta()`.
 - **Track 2 (`R/sops-draws-engine.R`)** unifies all multi-draw SOP workloads in
-  `predict_markov_sops_draws()`: Bayesian `blrm` posterior draws (`sops_blrm()`,
-  `avg_sops_blrm()`, `soprob_markov()`) and all three frequentist MVN callers
+  `predict_markov_sops_draws()`: Bayesian `borm` posterior draws (`sops_borm()`,
+  `avg_sops_borm()`, `soprob_markov()`) and all three frequentist MVN callers
   (`inferences_simulation()`, `comparison_simulation_draws()`, and
   `inferences_avg_comparisons_time_benefit_simulation()`). Draw chunks are sized
   by `mostr.posterior_working_bytes` (or explicit `draw_chunk_size`, never
-  smuggled through `...`). PO (`orm`, `vglm` PO, `blrm` PO) and `blrm` cPPO
-  draws use `cpp_blrm_probabilities()`; general `vglm` PPO MVN draws use
-  `cpp_logits_to_probs_draws()`; Order 1 uses `cpp_markov_update_draws()` +
-  `cpp_reduce_sops_draws()`; Order 2 uses
+  smuggled through `...`). PO (`orm` PO, `vglm` PO, `borm` PO) and 1-column
+  `borm` `ytrans` draws use `cpp_blrm_probabilities()`; `orm` `yde` MVN draws,
+  multi-column / `"all"` `borm` `ytrans` draws, and general `vglm` PPO MVN
+  draws use `cpp_logits_to_probs_draws()`; Order 1 uses
+  `cpp_markov_update_draws()` + `cpp_reduce_sops_draws()`; Order 2 uses
   `cpp_markov_update_second_order_draws()`. When `workers > 1` and multiple draw
   chunks exist in MVN, chunks execute in parallel via `furrr::future_map()` with
   zero overhead when `workers == 1`. Crossed thresholds are accumulated across
@@ -1850,7 +1900,7 @@ flowchart TD
 - **Universal Pure-R Fallback (`R/sops-engine.R`)** is `soprob_markov_pure_r()`,
   which calls zero C++ kernels (and pairs with `reduce_sops_draw_array_pure_r()`
   for draw averaging). It is never triggered automatically for `orm`, `vglm`, or
-  `blrm`; it runs only when `options(mostr.use_r_engine = TRUE)` is set or when
+  `borm`; it runs only when `options(mostr.use_r_engine = TRUE)` is set or when
   a custom `mostm` subclass reports `model_supports_compiled_sops(model) == FALSE`.
   Because it shares the visit and previous-state helpers (`assign_sop_visit()`,
   `make_previous_state_column()`) with the compiled tracks, it serves as an
@@ -1866,7 +1916,7 @@ GitHub Actions runs R CMD check and runs the native and analytical-inference
 tests under address/undefined sanitizers and Valgrind. Planted-bug checks, which
 test whether the tests would fail on wrong code, are local tools in the ignored
 `benchmarks/local/mutation/`. They plant bugs in the recursion, its derivatives,
-the prediction designs, `blrm` prediction, simulation, robust covariance,
+the prediction designs, `borm` prediction, simulation, robust covariance,
 `mostm()` argument checks and plots; a test consolidation must not turn any
 caught bug into a missed one.
 

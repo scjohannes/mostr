@@ -236,9 +236,12 @@ correlations between days with `plot_transitions()`, `plot_correlation()`,
 and `plot_variogram()`.
 
 **What if a covariate's effect differs between states?**
-[The partial proportional-odds article](https://scjohannes.github.io/mostr/articles/partial-po-vglm-sops.html) fits a partial proportional-odds model, in
-which, for example, the effect of time on the odds of death differs from its
-effect on the odds of being in hospital.
+[The `orm` partial proportional-odds article](https://scjohannes.github.io/mostr/articles/partial-po-orm-sops.html)
+uses `yde` and `ytrans` with `engine = "orm"`, and
+[the `vglm` partial proportional-odds article](https://scjohannes.github.io/mostr/articles/partial-po-vglm-sops.html)
+uses `VGAM::vglm()` constraint matrices, so that, for example, the effect of
+time on the odds of death can differ from its effect on the odds of being in
+hospital.
 
 **What if today's state depends on more than yesterday's?**
 [The second-order article](https://scjohannes.github.io/mostr/articles/second-order-orm-sops.html) adds the state two days back.
@@ -260,7 +263,7 @@ unconditional variance and compares treatments for each participant with
 bootstrap, including comparisons within subgroups.
 
 **How do I fit a Bayesian model?**
-[The Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html) uses `engine = "blrm"`, whose results carry
+[The Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html) uses `engine = "borm"`, whose results carry
 posterior intervals without an `inferences()` step.
 
 The package website answers

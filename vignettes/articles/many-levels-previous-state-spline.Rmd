@@ -19,12 +19,12 @@ time in each state, and time benefit.
 
 ## Simulate an outcome with 30 levels
 
-We simulate 220 patients over 14 days on a 30-level scale where higher is
+We simulate 220 participants over 14 days on a 30-level scale where higher is
 worse and no state is absorbing. `sim_markov()` with `preset = NULL`
 generates each day's state from an ordinal model whose linear predictor is
 supplied in `lp_function`: it increases linearly with the previous state,
 decreases slightly over time, and is shifted by `treatment_effect = -0.25` for
-treated patients. The 29 cut-points are spread so that, with a linear predictor of
+treated participants. The 29 cut-points are spread so that, with a linear predictor of
 zero, the 30 states are equally likely.
 
 ```{r setup}
@@ -32,7 +32,7 @@ library(mostr)
 library(ggplot2)
 library(rms)
 
-N_PATIENTS <- 220
+N_PARTICIPANTS <- 220
 FOLLOW_UP <- 14
 N_QOL <- 30
 STATE_LEVELS <- as.character(seq_len(N_QOL))
@@ -41,9 +41,9 @@ SEED <- 20260530
 
 set.seed(SEED)
 baseline <- data.frame(
-  id = seq_len(N_PATIENTS),
-  yprev = sample(12:28, N_PATIENTS, replace = TRUE),
-  tx = rbinom(N_PATIENTS, 1, 0.5)
+  id = seq_len(N_PARTICIPANTS),
+  yprev = sample(12:28, N_PARTICIPANTS, replace = TRUE),
+  tx = rbinom(N_PARTICIPANTS, 1, 0.5)
 )
 raw_data <- sim_markov(
   NULL,
@@ -241,13 +241,14 @@ plot_comparisons(tis_many)
 
 Time benefit summarizes all states in a single number. On each day, imagine
 drawing one state from each arm's predicted distribution for the same
-patient. The daily benefit is the probability that the treated state is better
+participant. The daily benefit is the probability that the treated state is better
 (lower) minus the probability that it is worse. Summing over days gives the
 expected number of days benefit: the net number of days on which treatment
-leaves the patient better off. Results are averaged over patients.
+leaves the participant better off. Results are averaged over participants.
 
 Analytical intervals are not yet available for time benefit, so we use
-simulation from the coefficients' multivariate normal distribution. Only 50
+simulation from the coefficients' multivariate normal distribution
+(`method = "mvn"`, the default). Only 50
 draws are used here to keep the example fast; use more, such as 1,000, in a
 real analysis.
 

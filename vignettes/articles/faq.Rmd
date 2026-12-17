@@ -34,10 +34,10 @@ state occupancy probabilities (SOPs) or time in states, compare treatments,
 add confidence intervals, simulate data, plot, and check the model.
 [The get-started vignette](mostr.html) runs through a complete analysis.
 
-### Can I use a model that I fitted with `rms::orm()`, `VGAM::vglm()`, or `rmsb::blrm()`?
+### Can I use a model that I fitted with `rms::orm()`, `VGAM::vglm()`, or `rmsb::borm()`?
 
 No. Fit the model with `mostm()` instead, and choose the package with
-`engine = "orm"`, `"vglm"`, or `"blrm"`. `mostm()` stores each patient's
+`engine = "orm"`, `"vglm"`, or `"borm"`. `mostm()` stores each participant's
 starting row and the data the other functions need, which a model fitted
 directly lacks. Supplying `newdata` does not help:
 
@@ -47,20 +47,21 @@ avg_sops(direct, newdata = model_data[model_data$time == 1, ], times = 1:14)
 ```
 
 Arguments of the engine's own fitting function can be passed to `mostm()`,
-for example `maxit` for `rms::orm()` or `family` and `constraints` for
-`VGAM::vglm()`; see `?mostm`.
+for example `yde`, `ytrans`, and `maxit` for `rms::orm()` or `rmsb::borm()`,
+or `family` and `constraints` for `VGAM::vglm()`; see `?mostm`.
 
 ### Do I need an rms `datadist`?
 
 No. mostr does not use one. Set one with `options(datadist = ...)` only if
-you also want rms's own summaries of an `"orm"` fit, such as
-`summary(fit)`.
+you also want rms's own summaries of the underlying `"orm"` fit, `fit$fit`,
+such as `rms::Predict(fit$fit)` or `summary(fit$fit)`.
 
 ### Why does `mostm()` refuse `factor()` in the formula?
 
-For the `"orm"` and `"blrm"` engines, categorical predictors must be factor
-or character columns of the data, because mostr rebuilds the model's design
-for new visits and patients from those columns:
+For the `"orm"` and `"borm"` engines, categorical predictors must be factor
+or character columns of the data (in both the main formula and any `yde`
+formula), because mostr rebuilds the model's design for new visits and
+participants from those columns:
 
 ```{r factor-formula, error = TRUE}
 mostm(y ~ factor(yprev) + time + tx, data = model_data, id_var = "id")
@@ -72,13 +73,13 @@ and use the column in the formula.
 ### Why does `mostm()` refuse `splines::ns()`, `splines::bs()` or `poly()`?
 
 These functions choose their knots, or their polynomials, from the values
-they are given. With the `"orm"` and `"blrm"` engines, the prediction
-functions evaluate the formula again on the prediction rows, so such a term
-would get a different basis there than in the fit, and the probabilities would
-be wrong without any error. This applies to time and to every other
-variable. Use `rms::rcs()` for a spline and `rms::pol()` for a polynomial:
-both keep the knots or terms of the fit. `poly(x, 2, raw = TRUE)` is
-accepted, and the `"vglm"` engine accepts all three, because VGAM keeps the
+they are given. With the `"orm"` and `"borm"` engines, the prediction
+functions evaluate the formula (and any `yde` formula) again on the prediction
+rows, so such a term would get a different basis there than in the fit, and
+the probabilities would be wrong without any error. This applies to time and
+to every other variable. Use `rms::rcs()` for a spline and `rms::pol()` for a
+polynomial: both keep the knots or terms of the fit. `poly(x, 2, raw = TRUE)`
+is accepted, and the `"vglm"` engine accepts all three, because VGAM keeps the
 fitted basis.
 
 ### Where did `time_covariates` go?
@@ -118,7 +119,7 @@ interval and model-based plot of that fit uses them; the prediction functions
 have no `absorb` argument. `mostm()` checks the absorbing states against the
 data: each must be a state of the response, and no fitted row may have one as
 its previous state (or, for a second-order model, as its state two visits
-back), because a patient in an absorbing state has no further transitions.
+back), because a participant in an absorbing state has no further transitions.
 `prepare_markov_data()` removes such rows.
 
 mostr never works out the absorbing states from the data. A state seen only
@@ -157,23 +158,23 @@ probabilities <- avg_sops(fit, times = 1:14)
 
 With a numeric previous state, for example `rms::rcs(yprev, 4)`, there is no
 error: the model predicts transitions out of the unnamed state from the
-transitions out of the other states, so patients who die come back to life
+transitions out of the other states, so participants who die come back to life
 and the probability of death is too low. The warning from `mostm()` is then
 the only sign, so don't ignore it. If the state is not absorbing, only rare,
 a model with a factor previous state still has no transitions out of it to
 predict from, so the prediction functions stop; merge it with a neighbouring
 state, or use a numeric previous state on purpose.
 
-### Why does `newdata` with a patient in an absorbing state give an error?
+### Why does `newdata` with a participant in an absorbing state give an error?
 
-A patient who has died cannot move to another state, so there is nothing to
+A participant who has died cannot move to another state, so there is nothing to
 predict. Each profile in `newdata` must start outside the states named in
 `absorb` when the model was fitted; remove the others from `newdata` first.
 
 ### Do I need to tell the prediction functions the states or column names?
 
 No. `avg_sops()` and the other prediction functions read the states, in the
-order the model uses, from the fitted model, and the patient ID, time,
+order the model uses, from the fitted model, and the participant ID, time,
 previous-state, second-order and gap columns and the absorbing states from
 the `id_var`, `time_var`, `p_var`, `p2_var`, `gap_var` and `absorb` given to
 `mostm()`. To use other columns or other absorbing states, refit the model
@@ -204,7 +205,7 @@ visit; see [the article on time as a factor](factor-time-orm-sops.html).
 
 Pass the grouping column to `by` in `avg_sops()`, `avg_state_time()` or
 `avg_comparisons()`, for example `by = "sex"`. Each group's estimate is the
-average over that group's patients. Analytical confidence intervals are not
+average over that group's participants. Analytical confidence intervals are not
 yet available with `by`; use `method = "mvn"` or `method = "fwb"` in
 `inferences()`. [The fractional weighted bootstrap article](fractional-weighted-bootstrap-sops.html) shows an
 example.
@@ -217,13 +218,13 @@ example.
 |---|---|---|
 | `"delta"` | Calculates intervals from formulas, without random draws | First-order, full proportional-odds models from the `"orm"` or `"vglm"` engine |
 | `"mvn"` (default) | Draws coefficients from a multivariate normal distribution and recalculates the results for each draw | Any frequentist model |
-| `"bootstrap"` | Refits the model to patients resampled with replacement | Averages from `avg_sops()`, `avg_state_time()` and `avg_comparisons()` |
-| `"fwb"` | Refits the model with a random positive weight for each patient | Averages, and results for each patient |
+| `"bootstrap"` | Refits the model to participants resampled with replacement | Averages from `avg_sops()`, `avg_state_time()` and `avg_comparisons()` |
+| `"fwb"` | Refits the model with a random positive weight for each participant | Averages, and results for each participant |
 
 `"delta"` is the fastest and gives the same answer every time.
 [The analytical confidence intervals article](analytical-confidence-intervals.html) explains it, and
 [the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html) compares the other methods. Models
-fitted with `engine = "blrm"` already carry posterior intervals, so
+fitted with `engine = "borm"` already carry posterior intervals, so
 `inferences()` is not needed for them.
 
 ### Why does `inferences(method = "delta")` stop with an error?
@@ -234,7 +235,7 @@ with an error, rather than giving a different kind of interval, for
 - partial proportional-odds models and second-order models;
 - ratios (`comparison = "ratio"`) and `estimand = "time_benefit"`;
 - results averaged within groups (`by`); and
-- Bayesian models from `engine = "blrm"`.
+- Bayesian models from `engine = "borm"`.
 
 For these, use `method = "mvn"`, `"bootstrap"` or `"fwb"`.
 
@@ -244,21 +245,21 @@ Both are chosen through `vcov` in `inferences(method = "delta")` and give the
 same estimates with different intervals.
 
 - **Conditional variance** (`vcov = "conditional"`) accounts for the
-  uncertainty in the estimated model coefficients, and treats the patients'
+  uncertainty in the estimated model coefficients, and treats the participants'
   starting states and covariates as given. It describes the average for these
-  particular patients.
+  particular participants.
 - **Unconditional variance** (`vcov = "unconditional"`) also accounts for
-  which patients happened to be sampled, and for their role in estimating the
-  coefficients. It describes the average in the population the patients come
+  which participants happened to be sampled, and for their role in estimating the
+  coefficients. It describes the average in the population the participants come
   from. It is the default for averages.
 
-Results for each patient, from `sops()`, `state_time()` and `comparisons()`,
+Results for each participant, from `sops()`, `state_time()` and `comparisons()`,
 support only conditional variance, because they do not average over sampled
-patients.
+participants.
 
 ### Why is unconditional variance not available for my results?
 
-Unconditional variance needs the patients stored with the fit, so it is not
+Unconditional variance needs the participants stored with the fit, so it is not
 available when you average over your own `newdata`:
 
 ```{r newdata-unconditional, error = TRUE}
@@ -295,13 +296,13 @@ intervals less variable from run to run.
 
 ### Why does the ordinary bootstrap stop with an error?
 
-A resample drawn with replacement can leave out every patient who was ever in
-a rare state, or every patient of a small group in `by`. The model refitted to
+A resample drawn with replacement can leave out every participant who was ever in
+a rare state, or every participant of a small group in `by`. The model refitted to
 that resample cannot predict for those states or groups, so
 `inferences(method = "bootstrap")` stops and says why. For the same reason,
-it is not available for results for each patient from `sops()`,
+it is not available for results for each participant from `sops()`,
 `state_time()` and `comparisons()`. Use
-`method = "fwb"`, which keeps every patient in every refit.
+`method = "fwb"`, which keeps every participant in every refit.
 
 ### How can I use the draws for my own summaries?
 
@@ -332,9 +333,9 @@ occurs, simplify the model, for example by combining rare states.
 ### What do `weights` in `mostm()` change?
 
 The weights are used only to fit the model. mostr's bootstrap keeps each
-row's weight when it resamples patients, and the fractional weighted bootstrap
-multiplies each row's weight by its patient's random weight. `avg_sops()` and
-the other averaging functions give every patient the same weight, and
+row's weight when it resamples participants, and the fractional weighted bootstrap
+multiplies each row's weight by its participant's random weight. `avg_sops()` and
+the other averaging functions give every participant the same weight, and
 `inferences(method = "delta")` offers only conditional variance for a weighted
 fit.
 
@@ -347,4 +348,5 @@ model, and compare them. `plot_transitions()`, `plot_correlation()` and
 result of `avg_sops()`; see [the proportional-odds article](full-po-sops.html). If the observed correlations between days fall
 off more slowly than the model's, a second-order model
 ([the second-order article](second-order-orm-sops.html)) may fit better. If effects seem to
-differ between states, see [the partial proportional-odds article](partial-po-vglm-sops.html).
+differ between states, see [the `orm` partial proportional-odds article](partial-po-orm-sops.html)
+and [the `vglm` partial proportional-odds article](partial-po-vglm-sops.html).

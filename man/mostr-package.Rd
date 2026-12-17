@@ -32,9 +32,11 @@ visit (\code{yprev}) and covariates such as treatment (\code{tx}).
 \item \code{\link[=prepare_markov_data]{prepare_markov_data()}} removes the rows after a participant has entered an
 absorbing state such as death, and converts \code{y} and \code{yprev} to factors.
 \item \code{\link[=mostm]{mostm()}} fits the transition model. \code{engine = "orm"} (the default) uses
-\code{\link[rms:orm]{rms::orm()}}, \code{engine = "vglm"} uses \code{\link[VGAM:vglm]{VGAM::vglm()}}, which also fits
-partial proportional-odds models, and \code{engine = "blrm"} fits a Bayesian
-model with \code{rmsb::blrm()}. It returns a \code{mostm} object supporting standard
+\code{\link[rms:orm]{rms::orm()}}, \code{engine = "vglm"} uses \code{\link[VGAM:vglm]{VGAM::vglm()}}, and
+\code{engine = "borm"} fits a Bayesian model with \code{rmsb::borm()}. All three
+engines support partial proportional-odds models (\code{yde}/\code{ytrans} for
+\code{"orm"} and \code{"borm"}, \code{parallel}/\code{constraints} for \code{"vglm"}). It returns a
+\code{mostm} object supporting standard
 \code{\link[stats:coef]{stats::coef()}}, \code{\link[stats:vcov]{stats::vcov()}}, \code{\link[=summary]{summary()}}, \code{\link[=print]{print()}},
 \code{\link[stats:logLik]{stats::logLik()}}, and \code{\link[stats:formula]{stats::formula()}} methods. The functions for
 probabilities, times, comparisons, confidence intervals and model checks
@@ -109,7 +111,7 @@ omitted, these also account for which participants were sampled
 \href{https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html}{the fractional weighted bootstrap article}.
 }
 
-Results from \code{engine = "blrm"} already contain posterior intervals and need
+Results from \code{engine = "borm"} already contain posterior intervals and need
 no \code{\link[=inferences]{inferences()}} step; see \href{https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html}{the Bayesian article}.
 
 After \code{\link[=inferences]{inferences()}}:

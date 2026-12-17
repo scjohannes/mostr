@@ -33,7 +33,7 @@ supported.}
 
 \item{type}{Character string for \code{vcov()}: \code{"robust"} (the default) returns
 the participant-clustered sandwich covariance matrix, and \code{"model"} returns
-the model-based covariance matrix. Not available for \code{engine = "blrm"},
+the model-based covariance matrix. Not available for \code{engine = "borm"},
 which represents uncertainty with posterior draws.}
 
 \item{digits}{Minimum number of significant digits to print in

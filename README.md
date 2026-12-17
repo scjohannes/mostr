@@ -87,11 +87,13 @@ plot_sops(sop, facet_var = NULL, linetype_var = "tx") +
 
 `mostm()` fits the model with one of three engines: `engine = "orm"`
 (the default) uses `rms::orm()`, `engine = "vglm"` uses `VGAM::vglm()`,
-for example for partial proportional-odds models, and `engine = "blrm"`
-fits a Bayesian model with `rmsb::blrm()`. It returns a `mostm` object
-supporting standard `coef()`, `vcov(fit, type = c("robust", "model"))`,
-`summary()`, `print()`, `logLik()`, and `formula()` methods. The SOP and
-diagnostic functions need a model fitted with `mostm()`, which stores the
+and `engine = "borm"` fits a Bayesian model with `rmsb::borm()`. All
+three engines support partial proportional-odds models (`yde` and
+`ytrans` for `"orm"` and `"borm"`; `parallel` and `constraints` for
+`"vglm"`). `mostm()` returns a `mostm` object supporting standard
+`coef()`, `vcov(fit, type = c("robust", "model"))`, `summary()`,
+`print()`, `logLik()`, and `formula()` methods. The SOP and diagnostic
+functions need a model fitted with `mostm()`, which stores the
 participant data they use; a model fitted directly with rms, VGAM, or
 rmsb lacks these data. `inferences()` defaults to multivariate-normal
 simulation (`method = "mvn"`) and also supports analytical intervals
@@ -109,11 +111,12 @@ get-started guide. The other articles are on the website:
 
 - [State Occupancy Probabilities with Proportional-Odds Models](https://scjohannes.github.io/mostr/articles/full-po-sops.html)
 - [Analytical Confidence Intervals for State Occupancy Probabilities](https://scjohannes.github.io/mostr/articles/analytical-confidence-intervals.html)
+- [Partial Proportional-Odds SOPs with the orm Engine](https://scjohannes.github.io/mostr/articles/partial-po-orm-sops.html)
 - [Partial Proportional-Odds SOPs with the vglm Engine](https://scjohannes.github.io/mostr/articles/partial-po-vglm-sops.html)
 - [Second-Order SOPs with the orm Engine](https://scjohannes.github.io/mostr/articles/second-order-orm-sops.html)
 - [Many Outcome Levels with a Previous-State Spline](https://scjohannes.github.io/mostr/articles/many-levels-previous-state-spline.html)
 - [Time as a Factor with the orm Engine](https://scjohannes.github.io/mostr/articles/factor-time-orm-sops.html)
-- [Bayesian SOPs with the blrm Engine](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html)
+- [Bayesian SOPs with the borm Engine](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html)
 - [MVN Simulation Versus Bootstrap with the orm Engine](https://scjohannes.github.io/mostr/articles/mvn-vs-bootstrap-orm-sops.html)
 - [Fractional Weighted Bootstrap for SOPs](https://scjohannes.github.io/mostr/articles/fractional-weighted-bootstrap-sops.html)
 - [Frequently asked questions](https://scjohannes.github.io/mostr/articles/faq.html)

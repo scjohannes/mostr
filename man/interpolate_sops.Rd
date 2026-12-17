@@ -29,7 +29,7 @@ to disable baseline anchoring.}
 \item{normalize}{Logical. If \code{TRUE}, divide the interpolated probabilities
 by their sum over the states within each time and group, so that they
 sum to one. Stored draws are normalized one draw at a time. For posterior
-SOPs of a \code{blrm} fit with stored draws, \code{estimate} is then the posterior
+SOPs of a \code{borm} fit with stored draws, \code{estimate} is then the posterior
 mean or median of the interpolated, normalized draws. Posterior medians
 are never divided by their own sum, because medians of probabilities need
 not sum to one; without stored draws, they are interpolated but not
@@ -79,7 +79,7 @@ model's states otherwise. With \code{baseline_time = NULL}, no such row is added
 
 If \code{x} contains stored simulation, bootstrap, or posterior draws, the draws
 are interpolated too. Interval columns are then recomputed from the
-interpolated draws. For posterior draws of a \code{blrm} fit, \code{estimate} is
+interpolated draws. For posterior draws of a \code{borm} fit, \code{estimate} is
 recomputed too, as the posterior mean or median (as chosen by
 \code{posterior_summary} in \code{\link[=sops]{sops()}} or \code{\link[=avg_sops]{avg_sops()}}) of the interpolated draws,
 so at the observed visits it equals the estimate in \code{x}. Coefficient-only draws treat the empirical baseline anchor

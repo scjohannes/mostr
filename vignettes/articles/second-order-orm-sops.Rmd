@@ -7,7 +7,7 @@ source("../_setup.R", local = TRUE)
 ```
 
 A first-order transition model predicts today's state from yesterday's state
-alone. Sometimes the state two days ago carries extra information: a patient
+alone. Sometimes the state two days ago carries extra information: a participant
 who has just improved may be more likely to keep improving than one who has
 been stable. A *second-order* model captures this by including both previous
 states as predictors.
@@ -21,11 +21,11 @@ through both previous states without being told again.
 
 ## Data
 
-We simulate 200 patients over 14 days with `sim_markov("actt2")`, which uses
+We simulate 200 participants over 14 days with `sim_markov("actt2")`, which uses
 the eight-state NIAID scale described in [the proportional-odds article](full-po-sops.html). The
 simulated data contain the previous state, `yprev`, but not the state two
 days back, so we construct that column, `ypprev`, by shifting `yprev` by one
-day within each patient. The simulation records only one state before day 1,
+day within each participant. The simulation records only one state before day 1,
 so on day 1 we set `ypprev` equal to `yprev`.
 
 ```{r setup}
@@ -33,7 +33,7 @@ library(mostr)
 library(ggplot2)
 library(rms)
 
-N_PATIENTS <- 200
+N_PARTICIPANTS <- 200
 FOLLOW_UP <- 14
 SEED <- 20260529
 STATE_LEVELS <- as.character(1:8)
@@ -41,7 +41,7 @@ ABSORB <- "8"
 
 raw_data <- sim_markov(
   "actt2",
-  n = N_PATIENTS,
+  n = N_PARTICIPANTS,
   times = 1:FOLLOW_UP,
   treatment_effect = log(0.8),
   seed = SEED
@@ -72,7 +72,7 @@ of each previous state change linearly over time through the `%ia%`
 interaction terms, rms's operator for restricted interactions.
 `p2_var = "ypprev"` tells `mostm()` that `ypprev` is the state two days
 back, so this is a second-order model. Without it, the prediction functions
-would treat `ypprev` like any other covariate and hold it at each patient's
+would treat `ypprev` like any other covariate and hold it at each participant's
 starting value instead of updating it from day to day. `absorb = ABSORB`
 names death as the absorbing state; a second-order fit also refuses rows
 whose state two days back is absorbing, a history that can't occur.
@@ -150,8 +150,8 @@ plot_comparisons(tis_second)
 This section extends the calculation in [the proportional-odds article](full-po-sops.html) to two
 previous states. You can skip it on a first reading.
 
-Let $i = 1,\ldots,n$ index patients, $t = 1,\ldots,d$ index follow-up days,
-and $Y_{it}$ be patient $i$'s state on day $t$, one of $K$ ordered states.
+Let $i = 1,\ldots,n$ index participants, $t = 1,\ldots,d$ index follow-up days,
+and $Y_{it}$ be participant $i$'s state on day $t$, one of $K$ ordered states.
 The vector $\mathbf{x}_{it}$ holds treatment, time, and other covariates on
 day $t$, and $\mathbf{x}_{i,1:t}$ holds their values up to day $t$. Two
 starting states are needed, $Y_{i,-1}$ and $Y_{i0}$; as noted above, this
@@ -210,9 +210,9 @@ S_{it}(l) =
   \sum_{k=1}^{K} J_{it}(k,l).
 $$
 
-As in the first-order case, mostr performs these updates for all patients at
+As in the first-order case, mostr performs these updates for all participants at
 once, carries forward probability in absorbing states without predicting from
-them, and averages the patient-level SOPs within each treatment arm. It
+them, and averages the participant-level SOPs within each treatment arm. It
 computes the probabilities exactly rather than by simulating individual
 trajectories.
 
@@ -222,7 +222,7 @@ The diagnostics compare observed summaries with those implied by the model,
 as explained in [the proportional-odds article](full-po-sops.html). The
 model-based plots also use the second-order calculation, because the fit
 records `p2_var`. Because a second-order model remembers more of each
-patient's history, it can reproduce correlations that persist over longer
+participant's history, it can reproduce correlations that persist over longer
 gaps than a first-order model allows; the variogram is the most direct place
 to see this. The transition heatmaps use at most sixteen evenly spaced days.
 
