@@ -103,7 +103,7 @@ plot_model_trace_summaries <- function(
 ) {
   plot_validate_facets(setup$data, facet_var)
 
-  if (!inherits(model, c("mostm_blrm", "blrm"))) {
+  if (!inherits(model, c("mostm_borm", "borm"))) {
     trace <- markov_transition_trace(
       object = model,
       data = setup$data,
@@ -117,10 +117,10 @@ plot_model_trace_summaries <- function(
   draw_indices <- select_posterior_draws(model, n_draws = n_draws, seed = seed)
   chunks <- split_draw_indices(
     draw_indices,
-    chunk_size = mostr_option("blrm_avg_chunk_size") %||%
-      mostr_const("blrm_avg_chunk_size_fallback")
+    chunk_size = mostr_option("borm_avg_chunk_size") %||%
+      mostr_const("borm_avg_chunk_size_fallback")
   )
-  gamma_draws <- cache_blrm_gamma_draws(
+  gamma_draws <- cache_borm_gamma_draws(
     model,
     draw_indices = draw_indices,
     include_re = FALSE

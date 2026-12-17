@@ -118,7 +118,7 @@ delta_validate_sop_scope <- function(object, model, by) {
     )
   }
   fit <- sop_delta_backend_model(model)
-  if (!inherits(fit, c("orm", "vglm")) || inherits(fit, "blrm")) {
+  if (!inherits(fit, c("orm", "vglm")) || inherits(fit, "borm")) {
     mostr_abort(
       "Analytical delta inference currently supports frequentist `orm` ",
       "and `vglm` models."

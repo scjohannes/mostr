@@ -306,7 +306,7 @@ comparison_setup <- function(
   newdata_supplied <- data_res$newdata_supplied
 
   id_var <- markov_require_id_var(model, settings$id_var)
-  if (is_blrm_model(model) && isTRUE(include_re)) {
+  if (is_borm_model(model) && isTRUE(include_re)) {
     validate_markov_id_var(id_var, newdata_orig, "newdata")
   }
 
@@ -560,7 +560,7 @@ set_avg_comparison_attrs <- function(
     }
   }
 
-  if (is_blrm_model(model)) {
+  if (is_borm_model(model)) {
     attr(result, "method") <- "posterior"
     attr(result, "engine") <- "posterior"
     attr(result, "conf_level") <- conf_level
@@ -569,6 +569,6 @@ set_avg_comparison_attrs <- function(
 
   result <- order_estimate_columns(result)
   class(result) <- c(class_name, "data.frame")
-  # Posterior intervals of blrm comparisons are returned here.
+  # Posterior intervals of borm comparisons are returned here.
   drop_unused_comparison_uncertainty(result)
 }

@@ -55,19 +55,13 @@ model_predict_response_dispatch <- function(model, newdata, ...) {
 }
 
 model_predict_response.mostm <- function(model, newdata, ...) {
-  if (identical(model$engine, "blrm")) {
+  if (identical(model$engine, "borm")) {
     dots <- list(...)
     if (is.null(dots$id_var)) {
       dots$id_var <- model$settings$id_var
     }
-    if (
-      is.null(dots$cppo_env) &&
-        "cppo_env" %in% names(formals(predict_blrm_response_markov))
-    ) {
-      dots$cppo_env <- parent.frame(2L)
-    }
     return(do.call(
-      predict_blrm_response_markov,
+      predict_borm_response_markov,
       c(list(object = model$fit, newdata = newdata), dots)
     ))
   }
@@ -131,12 +125,12 @@ model_threshold_count.default <- function(model) {
 }
 
 # Whether `model` is supported by the compiled C++ SOP engines (Track 1 for
-# frequentist `orm`/`vglm` fits and Track 2 for `blrm` and frequentist MVN).
+# frequentist `orm`/`vglm` fits and Track 2 for `borm` and frequentist MVN).
 # Custom `mostm` subclasses without compiled support fall through to the
 # universal pure-R engine `soprob_markov_pure_r()`.
 model_supports_compiled_sops <- function(model) {
   fit <- sops_model_fit(model)
-  if (inherits(fit, "blrm") || inherits(fit, "orm")) {
+  if (inherits(fit, "borm") || inherits(fit, "orm")) {
     return(TRUE)
   }
   if (inherits(fit, "vglm") && methods::is(fit, "vglm")) {
@@ -155,7 +149,7 @@ engine_fit <- function(engine, setup, ...) {
     engine,
     orm = mostm_fit_orm(setup, ...),
     vglm = mostm_fit_vglm(setup, ...),
-    blrm = mostm_fit_blrm(setup, ...),
+    borm = mostm_fit_borm(setup, ...),
     mostr_abort("Unsupported Markov model engine: `", engine, "`.")
   )
 }
@@ -175,7 +169,7 @@ engine_robcov <- function(engine, fit, cluster, type, cadjust) {
       type = type,
       cadjust = cadjust
     ),
-    blrm = list(robust = NULL, model = NULL, info = NULL),
+    borm = list(robust = NULL, model = NULL, info = NULL),
     mostr_abort("Unsupported Markov model engine: `", engine, "`.")
   )
 }
@@ -196,7 +190,7 @@ validate_markov_model <- function(object) {
 
   switch(
     object$engine,
-    blrm = validate_markov_model_blrm(object$fit),
+    borm = validate_markov_model_borm(object$fit),
     vglm = validate_markov_model_vglm(object$fit),
     orm = validate_markov_model_orm(object$fit),
     mostr_abort("Unsupported Markov model engine: `", object$engine, "`.")

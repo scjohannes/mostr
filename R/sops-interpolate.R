@@ -932,7 +932,7 @@ interpolated_ci_from_draws <- function(
 #' @param normalize Logical. If `TRUE`, divide the interpolated probabilities
 #'   by their sum over the states within each time and group, so that they
 #'   sum to one. Stored draws are normalized one draw at a time. For posterior
-#'   SOPs of a `blrm` fit with stored draws, `estimate` is then the posterior
+#'   SOPs of a `borm` fit with stored draws, `estimate` is then the posterior
 #'   mean or median of the interpolated, normalized draws. Posterior medians
 #'   are never divided by their own sum, because medians of probabilities need
 #'   not sum to one; without stored draws, they are interpolated but not
@@ -974,7 +974,7 @@ interpolated_ci_from_draws <- function(
 #'
 #' If `x` contains stored simulation, bootstrap, or posterior draws, the draws
 #' are interpolated too. Interval columns are then recomputed from the
-#' interpolated draws. For posterior draws of a `blrm` fit, `estimate` is
+#' interpolated draws. For posterior draws of a `borm` fit, `estimate` is
 #' recomputed too, as the posterior mean or median (as chosen by
 #' `posterior_summary` in [sops()] or [avg_sops()]) of the interpolated draws,
 #' so at the observed visits it equals the estimate in `x`. Coefficient-only draws treat the empirical baseline anchor
