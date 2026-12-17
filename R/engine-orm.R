@@ -355,6 +355,203 @@ model_design_matrix.orm <- function(
   X
 }
 
+# Build one rms design block (main or `yde`) along with its `Terms` object and
+# per-column `assign` indices (excluding the intercept column).
+rms_design_block_with_terms <- function(design, sformula, newdata, engine) {
+  expected_cols <- design$colnames
+  formulano <- add_rms_formula_helpers(sformula)
+  Terms <- stats::delete.response(
+    stats::terms(formulano, specials = "strat")
+  )
+  attr(Terms, "intercept") <- 1L
+  strata_terms <- attr(Terms, "specials")$strat
+  Terms_ns <- if (length(strata_terms)) {
+    Terms[-strata_terms]
+  } else {
+    Terms
+  }
+
+  if (length(expected_cols) == 0L) {
+    return(list(
+      X = matrix(
+        numeric(0),
+        nrow = nrow(newdata),
+        ncol = 0L,
+        dimnames = list(rownames(newdata), character(0))
+      ),
+      assign = integer(0),
+      terms = Terms_ns
+    ))
+  }
+
+  newdata_c <- coerce_rms_design_factors(design, newdata, engine = engine)
+  oldopts <- options(
+    contrasts = c(factor = "contr.treatment", ordered = "contr.treatment"),
+    Design.attr = design
+  )
+  on.exit(
+    {
+      options(contrasts = oldopts$contrasts)
+      options(Design.attr = oldopts$Design.attr)
+    },
+    add = TRUE
+  )
+
+  mf <- stats::model.frame(Terms, newdata_c, na.action = stats::na.pass)
+  mm <- stats::model.matrix(Terms_ns, mf)
+  assign_raw <- attr(mm, "assign")
+  X <- mm[, -1L, drop = FALSE]
+  assign_vec <- if (length(assign_raw) == ncol(mm)) {
+    as.integer(assign_raw[-1L])
+  } else {
+    NULL
+  }
+
+  if (length(expected_cols) != ncol(X)) {
+    mostr_abort(
+      "Could not reconstruct the `",
+      engine,
+      "` design matrix. Expected ",
+      length(expected_cols),
+      " columns, got ",
+      ncol(X),
+      "."
+    )
+  }
+  colnames(X) <- expected_cols
+  list(X = X, assign = assign_vec, terms = Terms_ns)
+}
+
+# Combine main-formula and optional `yde`-formula `terms` + `assign` metadata
+# into one unified `factors` matrix so split-design classification treats both
+# blocks uniformly.
+combine_rms_design_terms <- function(
+  terms_x,
+  assign_x,
+  terms_z = NULL,
+  assign_z = NULL,
+  has_intercept = TRUE
+) {
+  if (is.null(assign_x)) {
+    return(NULL)
+  }
+  if (is.null(terms_z)) {
+    return(list(
+      terms = terms_x,
+      assign = c(if (isTRUE(has_intercept)) 0L, as.integer(assign_x))
+    ))
+  }
+  if (is.null(assign_z)) {
+    return(NULL)
+  }
+
+  factors_x <- attr(terms_x, "factors")
+  factors_z <- attr(terms_z, "factors")
+  nx <- if (is.matrix(factors_x)) ncol(factors_x) else 0L
+  nz <- if (is.matrix(factors_z)) ncol(factors_z) else 0L
+  rn_x <- if (is.matrix(factors_x)) rownames(factors_x) else character()
+  rn_z <- if (is.matrix(factors_z)) rownames(factors_z) else character()
+  all_rn <- unique(c(rn_x, rn_z))
+  cn_x <- if (is.matrix(factors_x)) colnames(factors_x) else character()
+  cn_z <- if (is.matrix(factors_z)) {
+    paste0(orm_yde_col_prefix(), colnames(factors_z))
+  } else {
+    character()
+  }
+
+  combined_factors <- matrix(
+    0L,
+    nrow = length(all_rn),
+    ncol = nx + nz,
+    dimnames = list(all_rn, c(cn_x, cn_z))
+  )
+  if (nx > 0L) {
+    combined_factors[rn_x, seq_len(nx)] <- factors_x
+  }
+  if (nz > 0L) {
+    combined_factors[rn_z, nx + seq_len(nz)] <- factors_z
+  }
+
+  terms_out <- terms_x
+  attr(terms_out, "factors") <- combined_factors
+  assign_out <- c(
+    if (isTRUE(has_intercept)) 0L,
+    as.integer(assign_x),
+    as.integer(assign_z) + nx
+  )
+  list(terms = terms_out, assign = assign_out)
+}
+
+orm_design_with_terms <- function(
+  model,
+  newdata,
+  include_intercept = TRUE,
+  include_yde = include_intercept
+) {
+  if (inherits(model, "mostm")) {
+    model <- model$fit
+  }
+  if (is.null(model$Design) || is.null(model$sformula)) {
+    return(NULL)
+  }
+  has_yde <- isTRUE(include_yde) && orm_has_yde(model)
+  if (has_yde && (is.null(model$zDesign) || is.null(model$zsformula))) {
+    return(NULL)
+  }
+
+  main <- rms_design_block_with_terms(
+    design = model$Design,
+    sformula = model$sformula,
+    newdata = newdata,
+    engine = "orm"
+  )
+  X <- main$X
+  if (isTRUE(include_intercept)) {
+    X <- cbind("(Intercept)" = 1, X)
+  }
+
+  if (has_yde) {
+    yde <- rms_design_block_with_terms(
+      design = model$zDesign,
+      sformula = model$zsformula,
+      newdata = newdata,
+      engine = "orm"
+    )
+    Z <- yde$X
+    colnames(Z) <- paste0(orm_yde_col_prefix(), colnames(Z))
+    npo_cols <- if (ncol(Z) > 0L) {
+      seq.int(ncol(X) + 1L, ncol(X) + ncol(Z))
+    } else {
+      integer(0)
+    }
+    X <- cbind(X, Z)
+    combined <- combine_rms_design_terms(
+      terms_x = main$terms,
+      assign_x = main$assign,
+      terms_z = yde$terms,
+      assign_z = yde$assign,
+      has_intercept = include_intercept
+    )
+  } else {
+    npo_cols <- integer(0)
+    combined <- combine_rms_design_terms(
+      terms_x = main$terms,
+      assign_x = main$assign,
+      has_intercept = include_intercept
+    )
+  }
+
+  if (is.null(combined) || length(combined$assign) != ncol(X)) {
+    return(NULL)
+  }
+  list(
+    X = X,
+    assign = combined$assign,
+    terms = combined$terms,
+    npo_cols = as.integer(npo_cols)
+  )
+}
+
 model_gamma_matrix.orm <- function(model, beta = NULL) {
   coef_fit <- stats::coef(model)
   if (is.null(beta)) {

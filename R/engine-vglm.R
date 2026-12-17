@@ -527,6 +527,61 @@ model_design_matrix.robcov_vglm <- function(model, newdata, ...) {
   model_design_matrix(model$vglm_fit, newdata, ...)
 }
 
+# Build the vglm design matrix along with its terms, per-column `assign`, and
+# true non-proportional-odds column indices determined strictly from
+# `VGAM::constraints(fit)` (never from point-estimate equality).
+vglm_design_with_terms <- function(model, newdata, col_names = NULL) {
+  fit <- sops_model_fit(model)
+  if (!inherits(fit, "vglm")) {
+    return(NULL)
+  }
+  terms_obj <- stats::delete.response(stats::terms(fit))
+  X <- model_design_matrix(fit, newdata, terms = terms_obj)
+  assign_vec <- attr(X, "assign")
+  if (is.null(assign_vec) || length(assign_vec) != ncol(X)) {
+    return(NULL)
+  }
+
+  if (!is.null(col_names)) {
+    perm <- match(col_names, colnames(X))
+    if (anyNA(perm)) {
+      return(NULL)
+    }
+    X <- X[, perm, drop = FALSE]
+    assign_vec <- assign_vec[perm]
+  }
+
+  C_list <- VGAM::constraints(fit)
+  if (!is.list(C_list) || length(C_list) == 0L) {
+    return(NULL)
+  }
+  M <- nrow(C_list[[1L]])
+  c_perm <- match(colnames(X), names(C_list))
+  if (anyNA(c_perm)) {
+    return(NULL)
+  }
+  C_ordered <- C_list[c_perm]
+
+  npo_cols <- which(vapply(
+    seq_along(C_ordered),
+    function(j) {
+      if (assign_vec[j] == 0L) {
+        return(FALSE)
+      }
+      C_j <- C_ordered[[j]]
+      !all(C_j == rep(C_j[1L, ], each = M))
+    },
+    logical(1)
+  ))
+
+  list(
+    X = X,
+    assign = as.integer(assign_vec),
+    terms = terms_obj,
+    npo_cols = as.integer(npo_cols)
+  )
+}
+
 model_gamma_matrix.vglm <- function(model, beta = NULL) {
   if (is.null(beta)) {
     beta <- stats::coef(model)
