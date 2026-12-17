@@ -600,16 +600,18 @@ marginalize_sops_array <- function(
 
     sops_cf <- sops_array[start_idx:end_idx, , , drop = FALSE]
     if (is.null(weights)) {
-      avg_sops_mat <- apply(sops_cf, c(2, 3), mean)
+      avg_sops_mat <- colMeans(sops_cf, dims = 1L)
     } else {
       weights_norm <- weights / sum(weights)
+      # `sops_cf` is already stored column-major with participants along dim 1,
+      # so reshaping to [n_each x (n_times * n_states)] avoids `aperm()`.
       sops_cf_mat <- matrix(
-        aperm(sops_cf, c(2, 3, 1)),
-        nrow = n_times * n_states,
-        ncol = n_each
+        sops_cf,
+        nrow = n_each,
+        ncol = n_times * n_states
       )
       avg_sops_mat <- matrix(
-        as.vector(sops_cf_mat %*% weights_norm),
+        as.vector(crossprod(weights_norm, sops_cf_mat)),
         nrow = n_times,
         ncol = n_states
       )
@@ -666,29 +668,42 @@ array_to_df_individual <- function(
   probs_flat <- as.vector(sops_array)
 
   # Construct indices
-  idx_pat <- rep(seq_len(n_pat), times = n_times * n_states)
+  n_rep <- n_times * n_states
+  n_out <- n_pat * n_rep
+  idx_pat <- rep.int(seq_len(n_pat), times = n_rep)
   idx_time <- rep(rep(times, each = n_pat), times = n_states)
   idx_state <- rep(y_levels, each = n_pat * n_times)
 
-  # Build result by repeating newdata rows
-  result <- newdata[idx_pat, , drop = FALSE]
+  # Column-wise replication avoids `[.data.frame` allocating unique character
+  # rownames for `n_pat * n_times * n_states` rows only to clear them below.
+  same_n <- nrow(newdata) == n_pat
+  cols <- lapply(as.list(newdata), function(col) {
+    if (!is.null(dim(col))) {
+      col[idx_pat, , drop = FALSE]
+    } else if (same_n) {
+      rep(col, times = n_rep)
+    } else {
+      col[idx_pat]
+    }
+  })
 
-  # Add rowid if it exists
-  if ("rowid" %in% names(newdata)) {
-    result$rowid <- newdata$rowid[idx_pat]
-  } else {
-    result$rowid <- idx_pat
+  # Add rowid if it is absent
+  if (!"rowid" %in% names(cols)) {
+    cols$rowid <- idx_pat
   }
 
-  result$time <- idx_time
-  result$state <- idx_state
-  result$estimate <- probs_flat
+  cols$time <- idx_time
+  cols$state <- idx_state
+  cols$estimate <- probs_flat
   if (!is.null(weights)) {
     weight_col <- weight_col %||% ".mostr_weight"
     validate_draw_weight_column_available(newdata, weight_col)
-    result[[weight_col]] <- weights[idx_pat]
+    cols[[weight_col]] <- rep(weights, times = n_rep)
   }
-  rownames(result) <- NULL
 
-  result
+  structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
 }

@@ -44,6 +44,7 @@ fast_group_bootstrap <- function(data, id_var = "id", n_boot) {
 
   # Get unique group IDs
   unique_ids <- unique(data[[id_var]])
+  unique_id_chars <- as.character(unique_ids)
   n_groups <- length(unique_ids)
 
   # Generate bootstrap ID samples (IDs only, not full data)
@@ -54,24 +55,26 @@ fast_group_bootstrap <- function(data, id_var = "id", n_boot) {
     # random stream of sample(unique_ids, ...) and also works for a single
     # numeric ID, which sample() would treat as 1:id.
     sampled_pos <- sample.int(n_groups, size = n_groups, replace = TRUE)
-    sampled_ids <- unique_ids[sampled_pos]
 
     # Number repeated draws of the same group 1, 2, ... by counting integer
-    # positions. Counting inside the ID vector itself would fail for factor
-    # IDs, because ave() returns a factor that cannot hold the counts.
-    occurrence <- stats::ave(
-      seq_along(sampled_pos),
-      sampled_pos,
-      FUN = seq_along
-    )
+    # positions. Stable radix order groups equal positions in original draw
+    # order, so `sequence(tabulate(...))` gives the exact per-group occurrence
+    # counts without `stats::ave()` and works identically for factor, character,
+    # and integer IDs.
+    ord <- order(sampled_pos, method = "radix")
+    counts <- tabulate(sampled_pos, nbins = n_groups)
+    occurrence <- integer(n_groups)
+    occurrence[ord] <- sequence(counts)
 
-    id_table <- data.frame(
-      original_id = sampled_ids,
-      new_id = paste(as.character(sampled_ids), occurrence, sep = "_"),
-      boot_id = i
+    bootstrap_id_samples[[i]] <- structure(
+      list(
+        original_id = unique_ids[sampled_pos],
+        new_id = paste(unique_id_chars[sampled_pos], occurrence, sep = "_"),
+        boot_id = rep.int(i, n_groups)
+      ),
+      class = "data.frame",
+      row.names = .set_row_names(n_groups)
     )
-
-    bootstrap_id_samples[[i]] <- id_table
   }
 
   return(bootstrap_id_samples)
@@ -117,8 +120,6 @@ materialize_bootstrap_sample_indexed <- function(
   id_var,
   row_plan
 ) {
-  # This function is also serialized to workers independently of the namespace.
-  .datatable.aware <- TRUE
   required <- c("original_id", "new_id", "boot_id")
   if (!all(required %in% names(boot_ids))) {
     mostr_abort(
@@ -127,40 +128,41 @@ materialize_bootstrap_sample_indexed <- function(
   }
 
   group <- match(as.character(boot_ids$original_id), row_plan$ids)
-  row_blocks <- lapply(group, function(index) {
-    if (is.na(index)) {
-      return(NA_integer_)
-    }
-    row_plan$rows[[index]]
-  })
+  row_blocks <- row_plan$rows[group]
+  if (anyNA(group)) {
+    row_blocks[is.na(group)] <- list(NA_integer_)
+  }
   counts <- lengths(row_blocks)
   data_rows <- unlist(row_blocks, use.names = FALSE)
   boot_rows <- rep.int(seq_len(nrow(boot_ids)), counts)
 
   boot_ids_renamed <- boot_ids
   names(boot_ids_renamed)[names(boot_ids_renamed) == "original_id"] <- id_var
-  # A matrix column can be a model predictor; as.data.table would split it.
-  nested <- function(x) {
-    any(vapply(x, function(col) is.list(col) || !is.null(dim(col)), logical(1)))
-  }
-  if (nested(data) || nested(boot_ids_renamed)) {
-    left <- as.data.frame(boot_ids_renamed)[boot_rows, , drop = FALSE]
-    right <- as.data.frame(data)[
-      data_rows,
-      setdiff(names(data), id_var),
-      drop = FALSE
-    ]
-    out <- cbind(left, right)
-    rownames(out) <- NULL
-    return(out)
-  }
-  left <- data.table::as.data.table(boot_ids_renamed)[boot_rows]
-  right <- data.table::as.data.table(data)[
-    data_rows,
-    setdiff(names(data), id_var),
-    with = FALSE
-  ]
-  as.data.frame(cbind(left, right))
+  right_cols <- setdiff(names(data), id_var)
+  # Direct column-wise indexing avoids converting `data` to a data.table on
+  # every draw, avoids `[.data.frame` character rowname allocation, and keeps
+  # tibble inputs and matrix/list columns intact without mutating `data`.
+  out_cols <- c(
+    lapply(as.list(boot_ids_renamed), function(col) {
+      if (!is.null(dim(col))) {
+        col[boot_rows, , drop = FALSE]
+      } else {
+        col[boot_rows]
+      }
+    }),
+    lapply(as.list(data)[right_cols], function(col) {
+      if (!is.null(dim(col))) {
+        col[data_rows, , drop = FALSE]
+      } else {
+        col[data_rows]
+      }
+    })
+  )
+  structure(
+    out_cols,
+    class = "data.frame",
+    row.names = .set_row_names(length(boot_rows))
+  )
 }
 
 generate_fwb_bootstrap_weights <- function(
@@ -289,6 +291,89 @@ fwb_baseline_weights <- function(fwb_weights, baseline_data, id_var) {
 #' @importFrom future.callr callr
 #' @noRd
 
+bootstrap_worker_packages <- function(model) {
+  fit_model <- bootstrap_refit_model(model)
+  engine_packages <- if (inherits(fit_model, c("mostm_orm", "orm"))) {
+    c("rms", "Hmisc", "stats")
+  } else if (inherits(fit_model, c("mostm_vglm", "vglm"))) {
+    c("VGAM", "stats")
+  } else {
+    c("rms", "VGAM", "Hmisc", "stats")
+  }
+  unique(c(engine_packages, bootstrap_formula_packages(fit_model)))
+}
+
+# Packages whose functions the model formula calls by bare name, such as rms
+# for `rcs(time, 4)` or splines for `ns(time, 3)`. A parallel worker is a fresh
+# R process that attaches only the packages it is given, so without these every
+# refit failed with 'could not find function "..."' and the call stopped with
+# "All bootstrap iterations failed". The functions are looked up where the
+# formula is evaluated, its environment, as the refit does.
+bootstrap_formula_packages <- function(model) {
+  if (is.null(model)) {
+    return(character(0))
+  }
+  fit_model <- tryCatch(bootstrap_refit_model(model), error = function(e) model)
+  formula <- tryCatch(
+    markov_model_refit_args(fit_model)[["formula"]] %||%
+      stats::formula(fit_model),
+    error = function(e) NULL
+  )
+  if (!inherits(formula, "formula")) {
+    return(character(0))
+  }
+  env <- environment(formula) %||% globalenv()
+  fun_names <- unique(all.names(formula, functions = TRUE))
+  fun_names <- setdiff(fun_names, all.vars(formula))
+  packages <- character(0)
+  for (fn in fun_names) {
+    f <- get0(fn, envir = env, mode = "function")
+    fenv <- if (is.function(f)) environment(f)
+    if (is.environment(fenv) && isNamespace(fenv)) {
+      packages <- c(packages, getNamespaceName(fenv))
+    }
+  }
+  # base is always attached, and the workers load mostr itself through the
+  # functions they run.
+  setdiff(unique(unname(packages)), c("base", "mostr"))
+}
+
+# Strip heavy covariance diagnostic matrices (`scores`, `meat`,
+# `influence_beta_obs`) before serializing a fitted model to parallel bootstrap
+# workers. Bootstrap refits run coefficients-only and prediction never reads
+# these observation-level matrices, so dropping them avoids shipping N x p
+# matrices to every worker process.
+strip_bootstrap_worker_model <- function(model) {
+  if (inherits(model, "mostm") && is.list(model$vcov) && is.list(model$vcov$info)) {
+    model$vcov$info$scores <- NULL
+    model$vcov$info$meat <- NULL
+    model$vcov$info$influence_beta_obs <- NULL
+    return(model)
+  }
+  if (inherits(model, "robcov_vglm") && is.list(model)) {
+    model$scores <- NULL
+    model$meat <- NULL
+    model$influence_beta_obs <- NULL
+    return(model)
+  }
+  model
+}
+
+bootstrap_closure_model <- function(analysis_fn) {
+  if (!is.function(analysis_fn)) {
+    return(NULL)
+  }
+  env <- environment(analysis_fn)
+  if (!is.environment(env) || !exists("model", envir = env, inherits = FALSE)) {
+    return(NULL)
+  }
+  model <- get("model", envir = env, inherits = FALSE)
+  if (!inherits(model, c("mostm", "orm", "vglm", "robcov_vglm"))) {
+    return(NULL)
+  }
+  model
+}
+
 apply_to_bootstrap <- function(
   boot_samples,
   analysis_fn,
@@ -308,6 +393,11 @@ apply_to_bootstrap <- function(
 
   # Wrapper function that materializes data then runs analysis
   wrapper_fn <- function(boot_ids) {
+    if (use_parallel) {
+      # Prevent parallel R workers from oversubscribing OpenMP threads.
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
     # Materialize bootstrap sample from ID lookup
     boot_data <- materialize_indexed(
       boot_ids,
@@ -323,6 +413,19 @@ apply_to_bootstrap <- function(
 
   # Apply function to bootstrap samples
   if (use_parallel) {
+    closure_model <- bootstrap_closure_model(analysis_fn)
+    worker_packages <- unique(c(
+      packages,
+      bootstrap_formula_packages(closure_model)
+    ))
+    if (!is.null(closure_model)) {
+      env <- environment(analysis_fn)
+      if (!bindingIsLocked("model", env)) {
+        stripped_model <- strip_bootstrap_worker_model(closure_model)
+        assign("model", stripped_model, envir = env)
+        on.exit(assign("model", closure_model, envir = env), add = TRUE)
+      }
+    }
     # `plan(new)` returns the user's whole plan; `plan()` alone returns only
     # its outer level, and restoring from that dropped any nested levels.
     old_plan <- plan(callr, workers = workers)
@@ -332,9 +435,10 @@ apply_to_bootstrap <- function(
       boot_samples,
       wrapper_fn,
       .options = furrr::furrr_options(
-        packages = c(packages),
+        packages = worker_packages,
         globals = c(
           globals,
+          "use_parallel",
           "data",
           "id_var",
           "analysis_fn",
@@ -368,6 +472,11 @@ apply_to_fwb_bootstrap <- function(
   record_failure <- run_draw_recording_failure
 
   wrapper_fn <- function(fwb_weights) {
+    if (use_parallel) {
+      # Prevent parallel R workers from oversubscribing OpenMP threads.
+      old_threads <- options(mostr.threads = 1L)
+      on.exit(options(old_threads), add = TRUE)
+    }
     boot_data <- materialize_fwb(fwb_weights, data, id_var)
     record_failure(function() {
       record_crossings(analysis_fn, boot_data, fwb_weights)
@@ -375,6 +484,19 @@ apply_to_fwb_bootstrap <- function(
   }
 
   if (use_parallel) {
+    closure_model <- bootstrap_closure_model(analysis_fn)
+    worker_packages <- unique(c(
+      packages,
+      bootstrap_formula_packages(closure_model)
+    ))
+    if (!is.null(closure_model)) {
+      env <- environment(analysis_fn)
+      if (!bindingIsLocked("model", env)) {
+        stripped_model <- strip_bootstrap_worker_model(closure_model)
+        assign("model", stripped_model, envir = env)
+        on.exit(assign("model", closure_model, envir = env), add = TRUE)
+      }
+    }
     # `plan(new)` returns the user's whole plan; `plan()` alone returns only
     # its outer level, and restoring from that dropped any nested levels.
     old_plan <- plan(callr, workers = workers)
@@ -384,9 +506,10 @@ apply_to_fwb_bootstrap <- function(
       fwb_samples,
       wrapper_fn,
       .options = furrr::furrr_options(
-        packages = c(packages),
+        packages = worker_packages,
         globals = c(
           globals,
+          "use_parallel",
           "data",
           "id_var",
           "analysis_fn",
