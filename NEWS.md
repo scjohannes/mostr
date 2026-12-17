@@ -1,3 +1,31 @@
+# mostr 0.3.0
+
+## Breaking changes
+
+* `mostm()` now returns a `mostm` S3 object (with engine subclass `mostm_orm`,
+  `mostm_vglm`, or `mostm_blrm`) storing `$fit`, `$engine`, `$settings`,
+  `$call`, `$vcov` (`robust`, `model`, `info`), and `$data`, with standard
+  methods `coef()`, `vcov(type = c("robust", "model"))`, `print()`,
+  `summary()`, `logLik()`, and `formula()`.
+* `inferences()` now defaults to `method = "mvn"` (multivariate normal
+  simulation of model coefficients). Analytical delta inference remains
+  available via `method = "delta"`.
+* Removed `bootstrap_model_coefs()` and `get_effective_coefs()`, and moved
+  internal helpers (`robcov_vglm()`, `get_vcov_robust()`, `set_coef()`,
+  `time_in_state()`, and internal `vcov.markov_*` methods) out of the exported
+  namespace.
+* Standardized terminology from "patient" to "participant" across functions,
+  warnings, and documentation, including `sim_markov(n_participants = ...)`.
+
+## New features & improvements
+
+* Unified compiled C++ state occupancy engines across point estimates (including
+  chunked streaming for large designs) and multi-draw inference (`blrm`
+  posterior draws and frequentist MVN draws, first- and second-order Markov
+  models), plus an opt-in pure-R engine via `options(mostr.use_r_engine = TRUE)`.
+* `mostm()` now warns (`mostr_warning_subset_na`) when a `subset` expression
+  produces missing values.
+
 # mostr 0.2.1
 
 ## Breaking changes
