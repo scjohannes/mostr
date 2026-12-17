@@ -1,4 +1,4 @@
-# mostr (development version)
+# mostr 0.4.0
 
 ## Breaking changes
 
