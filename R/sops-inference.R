@@ -892,32 +892,36 @@ inferences_simulation <- function(
 
   # --- 4. Chunked Track 2 multi-draw SOP prediction & reduction ---
   if (is_avg) {
-    group_cols_pred <- unique(c(names(variables), by))
-    group_setup <- if (is.null(by)) {
-      list(
-        rows = seq_len(nrow(newdata_pred)),
-        groups = rep(seq_len(n_cf), each = n_each),
-        n_groups = n_cf,
-        metadata = grid[, names(variables), drop = FALSE]
-      )
-    } else {
-      posterior_group_setup(newdata_pred, group_cols_pred)
+    avg_res <- predict_avg_sops_draws_matrix(
+      model = model,
+      newdata_expanded = newdata_pred,
+      grid = grid,
+      variables = variables,
+      by = by,
+      times = times,
+      settings = settings,
+      beta_draws = beta_draws,
+      workers = workers
+    )
+    successful_ids <- avg_res$draw_ids
+    if (length(successful_ids) == 0L) {
+      mostr_abort("All simulation draws failed.")
     }
-    prediction_data <- newdata_pred[group_setup$rows, , drop = FALSE]
-    cells <- posterior_group_cells(group_setup$metadata, times, y_levels)
+    cells <- posterior_group_cells(
+      avg_res$group_setup$metadata,
+      avg_res$times,
+      y_levels
+    )
     cell_index <- match(object_keys, sop_draw_cell_key(cells, group_cols))
     if (anyNA(cell_index)) {
       mostr_abort("A simulation draw did not return every requested SOP cell.")
     }
-    chunk_reducer <- function(arr, ids, pos) {
-      reduced <- reduce_sops_draw_array(
-        arr,
-        group_setup$groups,
-        group_setup$n_groups
-      )
-      reduced <- aperm(reduced, c(1L, 3L, 4L, 2L))
-      mat <- matrix(as.numeric(reduced), nrow = dim(arr)[1L])
-      mat[, cell_index, drop = FALSE]
+    draw_values <- if (
+      identical(cell_index, seq_len(ncol(avg_res$draw_values)))
+    ) {
+      avg_res$draw_values
+    } else {
+      avg_res$draw_values[, cell_index, drop = FALSE]
     }
   } else {
     prediction_data <- newdata_pred
@@ -943,26 +947,26 @@ inferences_simulation <- function(
       mat <- matrix(as.numeric(arr), nrow = dim(arr)[1L])
       mat[, cell_index, drop = FALSE]
     }
+
+    # --- 5. Apply Across All Draws via Unified Track 2 Engine ---
+    draw_res <- predict_markov_sops_draws(
+      model = model,
+      newdata = prediction_data,
+      times = times,
+      settings = settings,
+      beta_draws = beta_draws,
+      workers = workers,
+      chunk_reducer = chunk_reducer
+    )
+
+    # --- 6. Combine fixed-order draw cells ---
+    successful_ids <- draw_res$draw_ids
+    if (length(successful_ids) == 0L) {
+      mostr_abort("All simulation draws failed.")
+    }
+
+    draw_values <- do.call(rbind, draw_res$chunks)
   }
-
-  # --- 5. Apply Across All Draws via Unified Track 2 Engine ---
-  draw_res <- predict_markov_sops_draws(
-    model = model,
-    newdata = prediction_data,
-    times = times,
-    settings = settings,
-    beta_draws = beta_draws,
-    workers = workers,
-    chunk_reducer = chunk_reducer
-  )
-
-  # --- 6. Combine fixed-order draw cells ---
-  successful_ids <- draw_res$draw_ids
-  if (length(successful_ids) == 0L) {
-    mostr_abort("All simulation draws failed.")
-  }
-
-  draw_values <- do.call(rbind, draw_res$chunks)
 
   # --- 7. Compute Confidence Intervals ---
   summary_stats <- summarize_sop_draw_matrix(
@@ -1028,20 +1032,28 @@ summarize_sop_draw_matrix <- function(
   conf_type,
   point_estimates
 ) {
-  stats <- apply(
-    draw_values,
-    2L,
-    draw_summary_function(validate_conf_level(conf_level), conf_type)
+  conf_level <- validate_conf_level(conf_level)
+  alpha <- 1 - conf_level
+  is_perc <- identical(conf_type, "perc")
+  critical <- abs(stats::qnorm(alpha / 2))
+  stats <- summarize_draw_matrix_native(
+    draw_values = draw_values,
+    alpha = alpha,
+    is_perc = is_perc,
+    critical = critical,
+    point_estimates = if (is_perc) numeric() else point_estimates,
+    summary_mode = 0L
   )
-  # A Wald interval is centred at the point estimate.
-  center <- if (identical(conf_type, "perc")) 0 else point_estimates
-  lower <- center + stats["conf.low", ]
-  upper <- center + stats["conf.high", ]
-  standard_error <- stats["std.error", ]
+  if (any(stats$n_nan > 0L)) {
+    warn_undefined_draw_counts(
+      stats$n_nan,
+      rep.int(nrow(draw_values), ncol(draw_values))
+    )
+  }
   data.frame(
-    conf.low = as.numeric(lower),
-    conf.high = as.numeric(upper),
-    std.error = as.numeric(standard_error)
+    conf.low = as.numeric(stats$conf.low),
+    conf.high = as.numeric(stats$conf.high),
+    std.error = as.numeric(stats$std.error)
   )
 }
 
@@ -1049,15 +1061,25 @@ sop_draw_matrix_to_df <- function(draw_values, object, draw_ids) {
   metadata_cols <- setdiff(names(object), inference_columns())
   metadata <- as.data.frame(object)[, metadata_cols, drop = FALSE]
   n_cells <- nrow(metadata)
-  out <- metadata[
-    rep(seq_len(n_cells), times = length(draw_ids)),
-    ,
-    drop = FALSE
-  ]
-  out$estimate <- as.vector(t(draw_values))
-  out$draw_id <- rep(draw_ids, each = n_cells)
-  rownames(out) <- NULL
-  out
+  n_draws <- length(draw_ids)
+  n_out <- n_cells * n_draws
+  idx <- rep.int(seq_len(n_cells), times = n_draws)
+  # Column-wise replication avoids `[.data.frame` allocating unique character
+  # rownames for large draw tables before discarding them.
+  cols <- lapply(as.list(metadata), function(col) {
+    if (!is.null(dim(col))) {
+      col[idx, , drop = FALSE]
+    } else {
+      rep(col, times = n_draws)
+    }
+  })
+  cols$estimate <- as.vector(t(draw_values))
+  cols$draw_id <- rep(draw_ids, each = n_cells)
+  structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
 }
 
 warn_fixed_profile_bootstrap_weights <- function(engine) {
