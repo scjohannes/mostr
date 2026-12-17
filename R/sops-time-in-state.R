@@ -3,18 +3,90 @@
 # Trapezoidal integral of `value` over `time`, for values in any order:
 # missing pairs are dropped and values at the same time are added.
 trapezoid_auc <- function(time, value) {
-  ok <- !is.na(time) & !is.na(value)
-  time <- time[ok]
-  value <- value[ok]
-  if (length(time) < 2) {
+  if (anyNA(time) || anyNA(value)) {
+    ok <- !is.na(time) & !is.na(value)
+    time <- time[ok]
+    value <- value[ok]
+  }
+  n <- length(time)
+  if (n < 2L) {
     return(0)
   }
-  agg <- stats::aggregate(value ~ time, FUN = sum)
-  agg <- agg[order(agg$time), , drop = FALSE]
-  if (nrow(agg) < 2) {
+  time <- as.numeric(time)
+  if (!anyDuplicated(time)) {
+    if (is.unsorted(time)) {
+      ord <- order(time)
+      time <- time[ord]
+      value <- value[ord]
+    }
+    return(sum((value[-n] + value[-1L]) * (diff(time) * 0.5)))
+  }
+  # Duplicate times are summed before integrating. Sorting first places equal
+  # times adjacent so `rowsum(..., reorder = FALSE)` aligns with `u_time`
+  # without formula parsing or `stats::aggregate()`.
+  ord <- order(time)
+  time <- time[ord]
+  value <- value[ord]
+  is_new <- c(TRUE, time[-1L] != time[-n])
+  u_time <- time[is_new]
+  n_u <- length(u_time)
+  if (n_u < 2L) {
     return(0)
   }
-  trapezoid_row_totals(matrix(agg$value, nrow = 1L), agg$time)
+  grp <- cumsum(is_new)
+  summed <- rowsum(value, grp, reorder = FALSE)[, 1L]
+  sum((summed[-n_u] + summed[-1L]) * (diff(u_time) * 0.5))
+}
+
+# Fast matrix path for `time_in_state_tidy(..., real_time = TRUE)` when every
+# group shares the same sorted numeric time grid. `aggregate_value()` orders
+# `by_time` with `time` varying slowest and `group_cols` in `split_key()` order
+# within each time slice, so verifying identical group blocks per time slice
+# lets us integrate all groups in one `trapezoid_row_totals()` matrix call.
+time_in_state_tidy_matrix <- function(by_time, group_cols, value_col) {
+  n_rows <- nrow(by_time)
+  if (
+    n_rows == 0L ||
+      !is.numeric(by_time$time) ||
+      anyNA(by_time$time) ||
+      any(!is.finite(by_time$time)) ||
+      anyNA(by_time[[value_col]])
+  ) {
+    return(NULL)
+  }
+  if (length(group_cols) == 0L) {
+    return(data.frame(
+      total_time = trapezoid_auc(by_time$time, by_time[[value_col]])
+    ))
+  }
+  if (has_nested_columns(by_time[, group_cols, drop = FALSE])) {
+    return(NULL)
+  }
+
+  time_num <- as.numeric(by_time$time)
+  times <- sort(unique(time_num))
+  n_times <- length(times)
+  if (n_times < 2L || n_rows %% n_times != 0L) {
+    return(NULL)
+  }
+  n_groups <- n_rows %/% n_times
+  if (!all(time_num == rep(times, each = n_groups))) {
+    return(NULL)
+  }
+
+  first_block <- seq_len(n_groups)
+  for (col in group_cols) {
+    v <- by_time[[col]]
+    if (!identical(v, rep(v[first_block], times = n_times))) {
+      return(NULL)
+    }
+  }
+
+  values <- matrix(by_time[[value_col]], nrow = n_groups, ncol = n_times)
+  out <- by_time[first_block, group_cols, drop = FALSE]
+  out$total_time <- trapezoid_row_totals(values, times)
+  rownames(out) <- NULL
+  out
 }
 
 time_in_state_tidy <- function(x, state_sets, real_time = FALSE) {
@@ -76,18 +148,21 @@ time_in_state_tidy <- function(x, state_sets, real_time = FALSE) {
     return(out)
   }
 
-  groups <- split(
-    seq_len(nrow(by_time)),
-    split_key(by_time, group_cols, keep_na = TRUE),
-    drop = TRUE
-  )
-  pieces <- lapply(groups, function(idx) {
-    group <- by_time[idx, , drop = FALSE]
-    meta <- group[1, group_cols, drop = FALSE]
-    meta$total_time <- trapezoid_auc(group$time, group[[value_col]])
-    meta
-  })
-  out <- bind_rows_fill(pieces)
+  out <- time_in_state_tidy_matrix(by_time, group_cols, value_col)
+  if (is.null(out)) {
+    groups <- split(
+      seq_len(nrow(by_time)),
+      split_key(by_time, group_cols, keep_na = TRUE),
+      drop = TRUE
+    )
+    pieces <- lapply(groups, function(idx) {
+      group <- by_time[idx, , drop = FALSE]
+      meta <- group[1, group_cols, drop = FALSE]
+      meta$total_time <- trapezoid_auc(group$time, group[[value_col]])
+      meta
+    })
+    out <- bind_rows_fill(pieces)
+  }
   if (!is.null(weight_metadata)) {
     out <- left_join_preserve_order(out, weight_metadata, by = group_cols)
   }
