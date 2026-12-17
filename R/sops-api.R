@@ -473,15 +473,26 @@ sops_borm <- function(
     posterior_summary = posterior_summary,
     conf_level = conf_level
   )
-  idx_pat <- rep(seq_len(n_pat), times = n_times * n_states)
-  result <- newdata[idx_pat, , drop = FALSE]
-  result$time <- rep(rep(times, each = n_pat), times = n_states)
-  result$state <- rep(y_levels, each = n_pat * n_times)
-  result$estimate <- stats$estimate
-  result$conf.low <- stats$conf.low
-  result$conf.high <- stats$conf.high
-  result$std.error <- stats$std.error
-  rownames(result) <- NULL
+  n_rep <- n_times * n_states
+  idx_pat <- rep.int(seq_len(n_pat), times = n_rep)
+  cols <- lapply(as.list(newdata), function(col) {
+    if (!is.null(dim(col))) {
+      col[idx_pat, , drop = FALSE]
+    } else {
+      rep(col, times = n_rep)
+    }
+  })
+  cols$time <- rep(rep(times, each = n_pat), times = n_states)
+  cols$state <- rep(y_levels, each = n_pat * n_times)
+  cols$estimate <- stats$estimate
+  cols$conf.low <- stats$conf.low
+  cols$conf.high <- stats$conf.high
+  cols$std.error <- stats$std.error
+  result <- structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_cells)
+  )
 
   draws_df <- if (return_draws) {
     sops_draw_matrix_to_df(draw_values, result, draw_indices)
@@ -567,11 +578,22 @@ posterior_group_cells <- function(metadata, times, y_levels) {
 posterior_draw_matrix_to_df <- function(draw_values, cells, draw_indices) {
   n_draws <- nrow(draw_values)
   n_cells <- ncol(draw_values)
-  out <- cells[rep(seq_len(n_cells), times = n_draws), , drop = FALSE]
-  out$draw_id <- rep(draw_indices, each = n_cells)
-  out$estimate <- as.vector(t(draw_values))
-  rownames(out) <- NULL
-  out
+  n_out <- n_draws * n_cells
+  idx <- rep.int(seq_len(n_cells), times = n_draws)
+  cols <- lapply(as.list(cells), function(col) {
+    if (!is.null(dim(col))) {
+      col[idx, , drop = FALSE]
+    } else {
+      rep(col, times = n_draws)
+    }
+  })
+  cols$draw_id <- rep(draw_indices, each = n_cells)
+  cols$estimate <- as.vector(t(draw_values))
+  structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
 }
 
 split_draw_indices <- function(draw_indices, chunk_size = NULL) {
@@ -593,31 +615,18 @@ summarize_posterior_draw_matrix <- function(
   conf_level
 ) {
   alpha <- 1 - conf_level
-  estimate <- switch(
-    posterior_summary,
-    mean = colMeans(draw_values, na.rm = TRUE),
-    median = apply(draw_values, 2, stats::median, na.rm = TRUE)
+  summary_mode <- if (identical(posterior_summary, "median")) 2L else 1L
+  stats <- summarize_draw_matrix_native(
+    draw_values = draw_values,
+    alpha = alpha,
+    is_perc = TRUE,
+    summary_mode = summary_mode
   )
-  conf.low <- apply(
-    draw_values,
-    2,
-    stats::quantile,
-    probs = alpha / 2,
-    na.rm = TRUE
-  )
-  conf.high <- apply(
-    draw_values,
-    2,
-    stats::quantile,
-    probs = 1 - alpha / 2,
-    na.rm = TRUE
-  )
-  std.error <- apply(draw_values, 2, stats::sd, na.rm = TRUE)
   data.frame(
-    estimate = as.numeric(estimate),
-    conf.low = as.numeric(conf.low),
-    conf.high = as.numeric(conf.high),
-    std.error = as.numeric(std.error)
+    estimate = as.numeric(stats$estimate),
+    conf.low = as.numeric(stats$conf.low),
+    conf.high = as.numeric(stats$conf.high),
+    std.error = as.numeric(stats$std.error)
   )
 }
 
@@ -628,11 +637,22 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
   )
   n_draws <- nrow(draw_values)
   n_cells <- ncol(draw_values)
-  out <- result[rep(seq_len(n_cells), times = n_draws), meta_cols, drop = FALSE]
-  out$draw_id <- rep(draw_indices, each = n_cells)
-  out$estimate <- as.vector(t(draw_values))
-  rownames(out) <- NULL
-  out
+  n_out <- n_draws * n_cells
+  idx <- rep.int(seq_len(n_cells), times = n_draws)
+  cols <- lapply(as.list(result)[meta_cols], function(col) {
+    if (!is.null(dim(col))) {
+      col[idx, , drop = FALSE]
+    } else {
+      rep(col, times = n_draws)
+    }
+  })
+  cols$draw_id <- rep(draw_indices, each = n_cells)
+  cols$estimate <- as.vector(t(draw_values))
+  structure(
+    cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
 }
 
 
@@ -864,6 +884,33 @@ avg_sops <- function(
   )
 }
 
+# `by` without the result columns that already split every average. `time`
+# and `state` name the visit and the state of each row: the reference path
+# averages per-patient rows whose `time` and `state` columns hold the visit
+# and the state, not the data columns of the same name, so grouping by them
+# changes nothing. The compiled path groups the baseline profiles instead and
+# would label every row with the baseline value of the column, so they are
+# removed here for both paths. A data column with one of these names must be
+# copied under another name to be used for grouping. `estimate` holds the
+# averaged probabilities and cannot also hold groups. Returns `NULL` (the
+# overall average) when no grouping column is left.
+resolve_sops_output_by <- function(by) {
+  stop_by_names_estimate(by)
+  by <- setdiff(by, c("time", "state"))
+  if (length(by) == 0L) NULL else by
+}
+
+stop_by_names_estimate <- function(by) {
+  if ("estimate" %in% by) {
+    mostr_abort(
+      "`by` cannot name `estimate`, the result column that holds the ",
+      "estimates. To average within groups of a data column with this name, ",
+      "copy it under another name first."
+    )
+  }
+  invisible(NULL)
+}
+
 # `avg_sops()` once its settings are resolved. `by` holds the grouping
 # columns, or `NULL` to average over all profiles. Inference replays call this
 # with the settings stored on a result.
@@ -888,6 +935,7 @@ avg_sops_impl <- function(
     newdata,
     settings
   )
+  by <- resolve_sops_output_by(by)
   stop_by_names_set_variable(by, var_list, "avg_sops()")
 
   data_res <- resolve_markov_source_data(model, newdata, settings)
@@ -983,32 +1031,91 @@ avg_sops_impl <- function(
   }
 
   # --- 4. Compute and marginalize without materializing individual rows ---
-  time_res <- resolve_sop_times(
-    model,
-    newdata_expanded,
-    times,
-    settings$time_var,
-    default = "unique"
-  )
-  resolved_times <- time_res$times
-  sops_array <- predict_markov_sops(
-    model = model,
-    newdata = newdata_expanded,
-    times = resolved_times,
-    settings = settings,
-    ...
-  )
-  result <- marginalize_sops_array(
-    sops_array = sops_array,
-    grid = grid,
-    times = resolved_times,
-    y_levels = settings$y_levels,
-    variables = var_list,
-    n_cf = nrow(grid),
-    n_each = nrow(baseline_data),
-    by = by,
-    newdata = newdata_expanded
-  )
+  if (
+    isTRUE(mostr_option("use_r_engine")) ||
+      !model_supports_compiled_sops(model)
+  ) {
+    time_res <- resolve_sop_times(
+      model,
+      newdata_expanded,
+      times,
+      settings$time_var,
+      default = "unique"
+    )
+    resolved_times <- time_res$times
+    sops_array <- predict_markov_sops(
+      model = model,
+      newdata = newdata_expanded,
+      times = resolved_times,
+      settings = settings,
+      ...
+    )
+    result <- marginalize_sops_array(
+      sops_array = sops_array,
+      grid = grid,
+      times = resolved_times,
+      y_levels = settings$y_levels,
+      variables = var_list,
+      n_cf = nrow(grid),
+      n_each = nrow(baseline_data),
+      by = by,
+      newdata = newdata_expanded
+    )
+  } else {
+    check_unused_dots(...)
+    avg_res <- predict_avg_sops_draws_matrix(
+      model = model,
+      newdata_expanded = newdata_expanded,
+      grid = grid,
+      variables = var_list,
+      by = by,
+      times = times,
+      settings = settings
+    )
+    resolved_times <- avg_res$times
+    y_levels <- settings$y_levels
+    n_times <- length(resolved_times)
+    n_states <- length(y_levels)
+    est_vec <- as.numeric(avg_res$draw_values[1L, ])
+
+    if (is.null(by)) {
+      n_cf <- nrow(grid)
+      n_block <- n_times * n_states
+      result_list <- vector("list", n_cf)
+      for (cf_i in seq_len(n_cf)) {
+        df <- expand.grid(time = resolved_times, state = y_levels)
+        idx <- (cf_i - 1L) * n_block + seq_len(n_block)
+        df$estimate <- est_vec[idx]
+        for (v in names(grid)) {
+          df[[v]] <- grid[cf_i, v]
+        }
+        result_list[[cf_i]] <- df
+      }
+      result <- bind_rows_fill(result_list)
+    } else {
+      meta <- avg_res$group_setup$metadata
+      n_groups <- avg_res$group_setup$n_groups
+      n_out <- n_groups * n_times * n_states
+      meta_idx <- rep(seq_len(n_groups), each = n_times * n_states)
+      out_cols <- list(
+        time = rep(rep(resolved_times, times = n_states), times = n_groups),
+        state = rep(rep(y_levels, each = n_times), times = n_groups)
+      )
+      for (nm in names(meta)) {
+        out_cols[[nm]] <- meta[[nm]][meta_idx]
+      }
+      out_cols$estimate <- est_vec
+      group_cols <- unique(c("time", "state", names(var_list), by))
+      result <- structure(
+        out_cols[c(group_cols, "estimate")],
+        class = "data.frame",
+        row.names = .set_row_names(n_out)
+      )
+      rows_ord <- do.call(order, lapply(result[rev(group_cols)], as.factor))
+      result <- result[rows_ord, , drop = FALSE]
+      rownames(result) <- NULL
+    }
+  }
 
   set_sops_attrs(
     result,
@@ -1046,59 +1153,25 @@ avg_sops_borm <- function(
   return_draws,
   ...
 ) {
+  check_unused_dots(...)
   y_levels <- settings$y_levels
-
-  time_res <- resolve_sop_times(
-    model,
-    newdata_expanded,
-    times,
-    settings$time_var,
-    default = "unique"
-  )
-  times <- time_res$times
-
-  validate_by_columns(by, newdata_expanded, data_arg = "expanded prediction data")
-
-  n_cf <- nrow(grid)
-  n_each <- nrow(newdata_expanded) / n_cf
-  group_cols <- unique(c(names(variables), by))
-  group_setup <- if (is.null(by)) {
-    list(
-      rows = seq_len(nrow(newdata_expanded)),
-      groups = rep(seq_len(n_cf), each = n_each),
-      n_groups = n_cf,
-      metadata = grid[, names(variables), drop = FALSE]
-    )
-  } else {
-    posterior_group_setup(newdata_expanded, group_cols)
-  }
   fit <- sops_model_fit(model)
-  prediction_data <- newdata_expanded[group_setup$rows, , drop = FALSE]
   draw_indices <- select_posterior_draws(fit, n_draws, seed)
-  draw_res <- predict_markov_sops_draws(
+  avg_res <- predict_avg_sops_draws_matrix(
     model = model,
-    newdata = prediction_data,
+    newdata_expanded = newdata_expanded,
+    grid = grid,
+    variables = variables,
+    by = by,
     times = times,
     settings = settings,
     draw_indices = draw_indices,
     include_re = include_re,
-    draw_chunk_size = mostr_option("borm_avg_chunk_size") %||%
-      posterior_chunk_size(
-        nrow(prediction_data) * length(times) * length(y_levels),
-        length(draw_indices)
-      ),
-    chunk_reducer = function(arr, chunk_ids, chunk_pos) {
-      reduced <- reduce_sops_draw_array(
-        arr,
-        group_setup$groups,
-        group_setup$n_groups
-      )
-      reduced <- aperm(reduced, c(1L, 3L, 4L, 2L))
-      matrix(as.numeric(reduced), nrow = dim(arr)[1L])
-    }
+    draw_chunk_size = mostr_option("borm_avg_chunk_size")
   )
-  draw_values <- do.call(rbind, draw_res$chunks)
-  rownames(draw_values) <- draw_indices
+  times <- avg_res$times
+  draw_values <- avg_res$draw_values
+  group_setup <- avg_res$group_setup
 
   cells <- posterior_group_cells(group_setup$metadata, times, y_levels)
   stats <- summarize_posterior_draw_matrix(
