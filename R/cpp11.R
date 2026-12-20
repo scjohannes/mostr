@@ -16,20 +16,20 @@ cpp_sample_categorical_rows <- function(probabilities) {
   .Call(`_mostr_cpp_sample_categorical_rows`, probabilities)
 }
 
-cpp_reduce_sops_draws <- function(values, draws, observations, times, states, groups, group_count) {
-  .Call(`_mostr_cpp_reduce_sops_draws`, values, draws, observations, times, states, groups, group_count)
+cpp_reduce_sops_draws <- function(values, draws, observations, times, states, groups, group_count, n_threads) {
+  .Call(`_mostr_cpp_reduce_sops_draws`, values, draws, observations, times, states, groups, group_count, n_threads)
 }
 
-cpp_markov_update_draws <- function(previous, transition, draws, observations, states, non_absorb, absorb) {
-  .Call(`_mostr_cpp_markov_update_draws`, previous, transition, draws, observations, states, non_absorb, absorb)
+cpp_markov_update_draws <- function(previous, transition, draws, observations, states, non_absorb, absorb, n_threads) {
+  .Call(`_mostr_cpp_markov_update_draws`, previous, transition, draws, observations, states, non_absorb, absorb, n_threads)
 }
 
 cpp_markov_update_second_order <- function(previous, transition, observations, states, older, current, absorb) {
   .Call(`_mostr_cpp_markov_update_second_order`, previous, transition, observations, states, older, current, absorb)
 }
 
-cpp_blrm_probabilities <- function(base_eta, intercepts, threshold_eta, threshold_scale, draws, observations, thresholds) {
-  .Call(`_mostr_cpp_blrm_probabilities`, base_eta, intercepts, threshold_eta, threshold_scale, draws, observations, thresholds)
+cpp_blrm_probabilities <- function(base_eta, intercepts, threshold_eta, threshold_scale, draws, observations, thresholds, n_threads) {
+  .Call(`_mostr_cpp_blrm_probabilities`, base_eta, intercepts, threshold_eta, threshold_scale, draws, observations, thresholds, n_threads)
 }
 
 cpp_markov_update_second_order_po <- function(previous, scalar_predictor, cutpoints, observations, states, older, current, absorb) {
@@ -40,6 +40,22 @@ cpp_logits_to_probs_draws <- function(logits, draws, observations, thresholds) {
   .Call(`_mostr_cpp_logits_to_probs_draws`, logits, draws, observations, thresholds)
 }
 
-cpp_markov_update_second_order_draws <- function(previous, transition, draws, observations, states, older, current, absorb) {
-  .Call(`_mostr_cpp_markov_update_second_order_draws`, previous, transition, draws, observations, states, older, current, absorb)
+cpp_logits_to_probs_draws_mt <- function(logits, draws, observations, thresholds, n_threads) {
+  .Call(`_mostr_cpp_logits_to_probs_draws_mt`, logits, draws, observations, thresholds, n_threads)
+}
+
+cpp_markov_update_second_order_draws <- function(previous, transition, draws, observations, states, older, current, absorb, n_threads) {
+  .Call(`_mostr_cpp_markov_update_second_order_draws`, previous, transition, draws, observations, states, older, current, absorb, n_threads)
+}
+
+cpp_dedup_profiles <- function(cols) {
+  .Call(`_mostr_cpp_dedup_profiles`, cols)
+}
+
+cpp_summarize_draw_matrix <- function(draw_values, alpha, is_perc, critical, point_estimates, n_threads, summary_mode) {
+  .Call(`_mostr_cpp_summarize_draw_matrix`, draw_values, alpha, is_perc, critical, point_estimates, n_threads, summary_mode)
+}
+
+cpp_run_sop_split_draws <- function(X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_vis_po, X_vis_npo, pat_po_idx, pat_npo_idx, stat_po_idx, stat_npo_idx, vis_po_idx, vis_npo_idx, cutpoints, po_coefs, npo_coefs, re_offset_init, re_offset_chain, non_absorb, absorb, n_times, init_to_chain, init_weights, n_groups, chain_group, chain_weights, n_threads) {
+  .Call(`_mostr_cpp_run_sop_split_draws`, X_init_po, X_init_npo, X_pat_po, X_pat_npo, X_stat_po, X_stat_npo, X_vis_po, X_vis_npo, pat_po_idx, pat_npo_idx, stat_po_idx, stat_npo_idx, vis_po_idx, vis_npo_idx, cutpoints, po_coefs, npo_coefs, re_offset_init, re_offset_chain, non_absorb, absorb, n_times, init_to_chain, init_weights, n_groups, chain_group, chain_weights, n_threads)
 }

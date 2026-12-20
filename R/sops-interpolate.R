@@ -615,13 +615,19 @@ interpolate_sop_table_matrix <- function(
   }
 
   first_rows <- row_matrix[, 1L]
-  metadata <- work[first_rows, group_cols, drop = FALSE]
-  out <- metadata[
-    rep(seq_len(n_groups), each = length(target_times)),
-    ,
-    drop = FALSE
-  ]
-  out$time <- rep(target_times, times = n_groups)
+  n_target <- length(target_times)
+  n_out <- n_groups * n_target
+  idx <- rep(first_rows, each = n_target)
+  # Column-wise replication avoids `[.data.frame` allocating unique character
+  # rownames for large draw tables before dropping them.
+  out_cols <- lapply(as.list(work)[group_cols], function(col) {
+    if (!is.null(dim(col))) {
+      col[idx, , drop = FALSE]
+    } else {
+      col[idx]
+    }
+  })
+  out_cols$time <- rep(target_times, times = n_groups)
   for (column in value_cols) {
     values <- matrix(
       work[[column]][row_matrix],
@@ -629,10 +635,42 @@ interpolate_sop_table_matrix <- function(
       ncol = n_source
     )
     interpolated <- apply_linear_interpolation_plan(values, plan)
-    out[[column]] <- as.vector(t(interpolated))
+    out_cols[[column]] <- as.vector(t(interpolated))
   }
-  rownames(out) <- NULL
-  out
+  structure(
+    out_cols,
+    class = "data.frame",
+    row.names = .set_row_names(n_out)
+  )
+}
+
+# Dense 1..K integer group index for `cols`, treating missing values as their
+# own group (matching `split_key(..., keep_na = TRUE)` without building
+# concatenated string keys via `interaction()`).
+group_index_keep_na <- function(data, cols) {
+  n <- nrow(data)
+  if (n == 0L) {
+    return(integer(0))
+  }
+  if (length(cols) == 0L) {
+    return(rep.int(1L, n))
+  }
+  if (length(cols) == 1L) {
+    col <- data[[cols]]
+    if (is.atomic(col) && is.null(dim(col))) {
+      return(match(col, unique(col)))
+    }
+  }
+  sub <- data[, cols, drop = FALSE]
+  if (!has_nested_columns(sub)) {
+    return(data.table::frank(
+      data.table::as.data.table(sub),
+      ties.method = "dense",
+      na.last = TRUE
+    ))
+  }
+  key <- split_key(data, cols, keep_na = TRUE)
+  match(key, unique(key))
 }
 
 normalize_interpolated_sops <- function(x) {
@@ -643,15 +681,30 @@ normalize_interpolated_sops <- function(x) {
   } else {
     return(x)
   }
+  if (nrow(x) == 0L) {
+    return(x)
+  }
 
   key_cols <- setdiff(
     names(x),
     c("state", sop_measure_cols(x), sop_test_cols(x))
   )
-  key <- split_key(x, key_cols, keep_na = TRUE)
-  sums <- ave(x[[value_col]], key, FUN = function(z) sum(z, na.rm = TRUE))
+  vals <- x[[value_col]]
+  if (length(key_cols) == 0L) {
+    total <- sum(vals, na.rm = TRUE)
+    if (!is.na(total) && total > 0) {
+      x[[value_col]] <- vals / total
+    }
+    return(x)
+  }
+
+  # Vectorized `rowsum()` over dense 1..K integer group codes replaces
+  # `ave(..., FUN = sum)` and avoids per-group R closures and string keys.
+  grp <- group_index_keep_na(x, key_cols)
+  group_sums <- rowsum(vals, grp, reorder = TRUE, na.rm = TRUE)[, 1L]
+  sums <- group_sums[grp]
   scale <- !is.na(sums) & sums > 0
-  x[[value_col]][scale] <- x[[value_col]][scale] / sums[scale]
+  x[[value_col]][scale] <- vals[scale] / sums[scale]
   x
 }
 
@@ -718,11 +771,28 @@ repeat_anchor_for_draws <- function(
     drop = FALSE
   ]
   anchor[[value_col]] <- anchor_value
-  draw_anchor <- bind_rows_fill(lapply(draw_ids, function(draw_id) {
-    anchor_i <- anchor
-    anchor_i$draw_id <- draw_id
-    anchor_i
-  }))
+  n_draws <- length(draw_ids)
+  n_anchor <- nrow(anchor)
+  if (n_draws == 0L) {
+    draw_anchor <- data.frame()
+  } else {
+    n_out <- n_anchor * n_draws
+    # Replicate columns directly instead of `lapply()` + `bind_rows_fill()`
+    # across thousands of draws.
+    cols <- lapply(as.list(anchor), function(col) {
+      if (!is.null(dim(col))) {
+        col[rep.int(seq_len(n_anchor), times = n_draws), , drop = FALSE]
+      } else {
+        rep(col, times = n_draws)
+      }
+    })
+    cols$draw_id <- rep(draw_ids, each = n_anchor)
+    draw_anchor <- structure(
+      cols,
+      class = "data.frame",
+      row.names = .set_row_names(n_out)
+    )
+  }
 
   weight_cols <- intersect("fwb_weight", names(draws))
   if (length(weight_cols) == 0L) {

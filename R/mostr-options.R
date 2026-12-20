@@ -18,6 +18,14 @@
 #'
 #' @section Options that change only how the work is split:
 #' \describe{
+#'   \item{`mostr.threads`}{Default `1L` thread. Sets the maximum number of
+#'     OpenMP threads used by compiled prediction and draw-summary kernels in
+#'     single calls, clamped by `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`.
+#'     Keeping the default of `1L` ensures that running many independent
+#'     simulations in parallel (for example via `future`) does not oversubscribe
+#'     CPU cores. For [inferences()], pass `workers` explicitly
+#'     (`workers = NULL` or `1` stays strictly single-threaded). Results are
+#'     identical regardless of thread count.}
 #'   \item{`mostr.max_batched_design_rows`}{Default `5e4` rows. For each visit,
 #'     the state occupancy probabilities need one design row for every profile
 #'     and every state a participant can be in before the visit. Up to this many
@@ -92,6 +100,7 @@
 #' @aliases mostr.borm_chunk_size
 #' @aliases mostr.borm_avg_chunk_size
 #' @aliases mostr.use_r_engine
+#' @aliases mostr.threads
 #' @seealso [inferences()], [sops()], [avg_sops()]
 #' @examples
 #' # Allow posterior draw batching to use up to 512 MiB, then restore the
@@ -99,3 +108,80 @@
 #' old_options <- options(mostr.posterior_working_bytes = 512 * 1024^2)
 #' options(old_options)
 NULL
+
+# Parse a positive integer thread cap from `OMP_NUM_THREADS` or
+# `OMP_THREAD_LIMIT`. OpenMP allows comma-separated nested levels (for example
+# "4,2"); the first value governs the outermost parallel region.
+mostr_parse_omp_env <- function(var) {
+  raw <- trimws(Sys.getenv(var, unset = ""))
+  if (!nzchar(raw)) {
+    return(NA_integer_)
+  }
+  first <- trimws(strsplit(raw, ",", fixed = TRUE)[[1L]][1L])
+  val <- suppressWarnings(as.integer(first))
+  if (length(val) != 1L || is.na(val) || val < 1L) {
+    return(NA_integer_)
+  }
+  val
+}
+
+mostr_omp_env_cap <- function() {
+  caps <- c(
+    mostr_parse_omp_env("OMP_NUM_THREADS"),
+    mostr_parse_omp_env("OMP_THREAD_LIMIT")
+  )
+  caps <- caps[!is.na(caps)]
+  if (length(caps) == 0L) {
+    return(NA_integer_)
+  }
+  as.integer(min(caps))
+}
+
+# Resolve the C++ OpenMP thread count for a mostr call.
+#
+# - When `workers` is provided (or `use_option = FALSE`, used by `inferences()`):
+#     * `workers = NULL` or `workers = 1` -> `1L` (strictly single-threaded).
+#     * `workers > 1` -> `min(as.integer(floor(workers)), omp_env_cap)`.
+# - When `workers = NULL` and `use_option = TRUE`:
+#     * Defaults to `1L` unless `options(mostr.threads = k)` is set, clamped
+#       against `OMP_NUM_THREADS` and `OMP_THREAD_LIMIT`.
+mostr_resolve_threads <- function(workers = NULL, use_option = FALSE) {
+  cap <- mostr_omp_env_cap()
+  if (!is.null(workers)) {
+    if (
+      !is.numeric(workers) ||
+        length(workers) != 1L ||
+        is.na(workers) ||
+        !is.finite(workers) ||
+        workers < 1
+    ) {
+      mostr_abort("`workers` must be `NULL` or a positive number.")
+    }
+    n <- as.integer(floor(workers))
+    if (n <= 1L) {
+      return(1L)
+    }
+    if (!is.na(cap)) {
+      n <- min(n, cap)
+    }
+    return(max(1L, n))
+  }
+
+  if (!isTRUE(use_option)) {
+    return(1L)
+  }
+
+  n <- mostr_option("threads")
+  if (!is.na(cap)) {
+    n <- min(n, cap)
+  }
+  max(1L, n)
+}
+
+# Run `expr` with `options(mostr.threads = 1L)` inside parallel R workers so
+# nested OpenMP parallelism never oversubscribes CPU cores.
+mostr_with_single_thread <- function(expr) {
+  old <- options(mostr.threads = 1L)
+  on.exit(options(old), add = TRUE)
+  force(expr)
+}

@@ -64,9 +64,9 @@ compute_ci_from_draws <- function(
     mostr_abort("conf_type must be 'perc' or 'wald'")
   }
   summarize_values <- draw_summary_function(conf_level, conf_type)
-  warn_undefined_draws(draws_df, group_cols, keep_na_groups)
 
   if (length(group_cols) == 0L) {
+    warn_undefined_draws(draws_df, group_cols, keep_na_groups)
     stats <- summarize_values(draws_df$estimate)
     out <- data.frame(
       conf.low = stats[["conf.low"]],
@@ -84,6 +84,98 @@ compute_ci_from_draws <- function(
     }
     return(out)
   }
+
+  # Matrix fast path: when every group has the same number of draws and missing
+  # grouping keys are dropped, deduplicate groups via `dedup_profiles_native()`
+  # and summarize all columns in one `summarize_draw_matrix_native()` call.
+  # Respects `options(mostr.use_r_engine = TRUE)` by falling through to the
+  # existing R/data.table path.
+  if (
+    !isTRUE(mostr_option("use_r_engine")) &&
+      !isTRUE(keep_na_groups) &&
+      nrow(draws_df) > 0L &&
+      can_dedup_df_columns(draws_df, group_cols)
+  ) {
+    ok_key <- stats::complete.cases(draws_df[, group_cols, drop = FALSE])
+    if (!any(ok_key)) {
+      mostr_abort("no rows to aggregate")
+    }
+    work_df <- if (all(ok_key)) draws_df else draws_df[ok_key, , drop = FALSE]
+    dedup <- dedup_profiles_native(as.list(work_df[, group_cols, drop = FALSE]))
+    n_groups <- length(dedup$first_idx)
+    n_d <- dedup$counts[1L]
+    if (n_groups > 0L && n_d > 0L && all(dedup$counts == n_d)) {
+      meta <- work_df[dedup$first_idx, group_cols, drop = FALSE]
+      rows <- do.call(order, lapply(meta[rev(group_cols)], as.factor))
+      meta <- meta[rows, , drop = FALSE]
+
+      centers <- numeric()
+      wald_ok <- TRUE
+      if (conf_type == "wald" && !is.null(point_estimates)) {
+        pt_df <- as.data.frame(point_estimates)[,
+          c(group_cols, "estimate"),
+          drop = FALSE
+        ]
+        pt_key <- do.call(
+          paste,
+          c(lapply(pt_df[, group_cols, drop = FALSE], as.character), sep = "\r")
+        )
+        if (anyDuplicated(pt_key)) {
+          wald_ok <- FALSE
+        } else {
+          meta_key <- do.call(
+            paste,
+            c(lapply(meta, as.character), sep = "\r")
+          )
+          centers <- as.double(pt_df$estimate[match(meta_key, pt_key)])
+        }
+      }
+
+      if (wald_ok) {
+        ord <- order(dedup$map, method = "radix")
+        est <- as.double(work_df$estimate)
+        mat <- matrix(est[ord], nrow = n_d, ncol = n_groups)
+        if (!identical(rows, seq_len(n_groups))) {
+          mat <- mat[, rows, drop = FALSE]
+        }
+        if (conf_type == "wald" && is.null(point_estimates)) {
+          centers <- colMeans(mat, na.rm = TRUE)
+        }
+        alpha <- 1 - conf_level
+        is_perc <- identical(conf_type, "perc")
+        res <- summarize_draw_matrix_native(
+          draw_values = mat,
+          alpha = alpha,
+          is_perc = is_perc,
+          critical = abs(stats::qnorm(alpha / 2)),
+          point_estimates = if (is_perc) numeric() else centers,
+          summary_mode = 0L
+        )
+        if (any(res$n_nan > 0L)) {
+          warn_undefined_draw_counts(res$n_nan, rep.int(n_d, n_groups))
+        }
+        if (anyNA(est)) {
+          has_valid <- colSums(!is.na(mat)) > 0L
+          if (!any(has_valid)) {
+            mostr_abort("no rows to aggregate")
+          }
+          if (!all(has_valid)) {
+            meta <- meta[has_valid, , drop = FALSE]
+            res$conf.low <- res$conf.low[has_valid]
+            res$conf.high <- res$conf.high[has_valid]
+            res$std.error <- res$std.error[has_valid]
+          }
+        }
+        meta$conf.low <- as.numeric(res$conf.low)
+        meta$conf.high <- as.numeric(res$conf.high)
+        meta$std.error <- as.numeric(res$std.error)
+        rownames(meta) <- NULL
+        return(meta)
+      }
+    }
+  }
+
+  warn_undefined_draws(draws_df, group_cols, keep_na_groups)
 
   work <- data.table::as.data.table(
     draws_df[, c(group_cols, "estimate"), drop = FALSE]
@@ -131,21 +223,33 @@ compute_ci_from_draws <- function(
   summary_stats
 }
 
+# Whether every column in `cols` has a flat atomic storage type supported by
+# `dedup_profiles_native()` (integer/factor, logical, double, character).
+can_dedup_df_columns <- function(df, cols) {
+  for (col in cols) {
+    v <- df[[col]]
+    if (
+      !is.null(dim(v)) ||
+        !(is.factor(v) ||
+          is.integer(v) ||
+          is.logical(v) ||
+          is.double(v) ||
+          is.character(v))
+    ) {
+      return(FALSE)
+    }
+  }
+  TRUE
+}
+
 # Undefined draws (NaN, as 0 / 0 gives for a ratio of two probabilities of 0)
 # can't be ordered, so the interval leaves them out. That changes which
 # quantiles the limits are, so the user is told how many were left out. With
 # several estimates, the message gives the largest count, from the estimate
 # that lost the most draws. Missing (NA) draws are left out without a warning,
 # as before.
-warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
-  undefined <- is.nan(draws_df$estimate)
-  if (!any(undefined)) {
-    return(invisible(NULL))
-  }
-  key <- split_key(draws_df, group_cols, keep_na = keep_na_groups)
-  n_undefined <- tapply(undefined, key, sum)
-  n_total <- tapply(undefined, key, length)
-  affected <- which(!is.na(n_undefined) & n_undefined > 0)
+warn_undefined_draw_counts <- function(n_undefined, n_total) {
+  affected <- which(!is.na(n_undefined) & n_undefined > 0L)
   if (length(affected) == 0L) {
     return(invisible(NULL))
   }
@@ -170,6 +274,17 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
     )
   }
   invisible(NULL)
+}
+
+warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
+  undefined <- is.nan(draws_df$estimate)
+  if (!any(undefined)) {
+    return(invisible(NULL))
+  }
+  key <- split_key(draws_df, group_cols, keep_na = keep_na_groups)
+  n_undefined <- tapply(undefined, key, sum)
+  n_total <- tapply(undefined, key, length)
+  warn_undefined_draw_counts(n_undefined, n_total)
 }
 
 

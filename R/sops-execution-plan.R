@@ -878,3 +878,704 @@ normalize_probability_rows <- function(probs) {
   probs[valid, ] <- probs[valid, , drop = FALSE] / totals[valid]
   probs
 }
+
+# --- Unified First-Order Split-Design Plan (`cpp_run_sop_split_draws`) -------
+
+# Classify every design column into `"intercept"`, `"pat"` (depends only on
+# time/gap/previous state), `"stat"` (depends only on baseline covariates),
+# `"vis"` (depends on baseline + time/gap, not previous state), or `"other"`
+# (depends on baseline + previous state -> ineligible for split kernel).
+classify_split_design_columns <- function(assign, terms, data_names, settings) {
+  factors <- attr(terms, "factors")
+  time_vars <- c(settings$time_var, settings$gap_var)
+  p_var <- settings$p_var
+  known_vars <- unique(c(data_names, time_vars, p_var))
+  roles <- character(length(assign))
+
+  for (j in seq_along(assign)) {
+    term_idx <- assign[j]
+    if (is.na(term_idx) || term_idx == 0L) {
+      roles[j] <- "intercept"
+      next
+    }
+    if (!is.matrix(factors) || term_idx < 1L || term_idx > ncol(factors)) {
+      return(NULL)
+    }
+    row_hits <- which(factors[, term_idx] > 0L)
+    if (length(row_hits) == 0L) {
+      roles[j] <- "stat"
+      next
+    }
+    exprs <- rownames(factors)[row_hits]
+    vars_list <- lapply(exprs, function(expr_str) {
+      if (expr_str %in% known_vars) {
+        return(expr_str)
+      }
+      tryCatch(all.vars(str2lang(expr_str)), error = function(e) NULL)
+    })
+    if (any(vapply(vars_list, is.null, logical(1)))) {
+      return(NULL)
+    }
+    term_vars <- unique(unlist(vars_list, use.names = FALSE))
+    has_prev <- p_var %in% term_vars
+    has_time <- any(term_vars %in% time_vars)
+    other_vars <- setdiff(term_vars, c(time_vars, p_var))
+    has_base <- any(other_vars %in% data_names)
+
+    roles[j] <- if (has_base && has_prev) {
+      "other"
+    } else if (!has_base && (has_prev || has_time)) {
+      "pat"
+    } else if (has_base && has_time) {
+      "vis"
+    } else {
+      "stat"
+    }
+  }
+  roles
+}
+
+# Map `[D x (q * myde)]` Y-dependent effect draws (`orm` or `borm`) and cut
+# basis matrix `H [M x myde]` into `[(M * q) x D]` NPO coefficients with
+# threshold `m` fastest (`row = m + M * (j - 1)`).
+yde_tau_draws_to_npo_coefs <- function(tau_draws, H, q) {
+  M <- nrow(H)
+  myde <- ncol(H)
+  D <- nrow(tau_draws)
+  out <- matrix(0, nrow = M * q, ncol = D)
+  r_offsets <- (seq_len(myde) - 1L) * q
+  for (j in seq_len(q)) {
+    out[(j - 1L) * M + seq_len(M), ] <- H %*%
+      t(tau_draws[, j + r_offsets, drop = FALSE])
+  }
+  out
+}
+
+# Compile a reusable first-order split-design SOP plan for `orm` (PO & yde),
+# `vglm` (PO & PPO), or `borm` (PO & yde). Returns `NULL` when the model is
+# second-order, has baseline x previous-state interactions, lacks design-term
+# metadata, exceeds `mostr.execution_plan_max_bytes` (when `require_budget =
+# TRUE`), or when `options(mostr.use_r_engine = TRUE)` is active.
+build_sop_split_plan <- function(
+  model,
+  newdata_u,
+  times,
+  settings,
+  init_to_chain = integer(),
+  init_weights = numeric(),
+  newdata_chain = NULL,
+  rows_prepared = FALSE,
+  require_budget = TRUE
+) {
+  if (
+    isTRUE(mostr_option("use_r_engine")) ||
+      !model_supports_compiled_sops(model) ||
+      !is.null(settings$p2_var) ||
+      !is.data.frame(newdata_u) ||
+      nrow(newdata_u) < 1L
+  ) {
+    return(NULL)
+  }
+
+  engine <- sops_model_engine(model)
+  if (!engine %in% c("orm", "vglm", "borm")) {
+    return(NULL)
+  }
+  if (!rows_prepared) {
+    newdata_u <- prepare_prediction_rows(model, newdata_u, settings)
+  }
+  if (!settings$p_var %in% names(newdata_u)) {
+    return(NULL)
+  }
+
+  fit <- sops_model_fit(model)
+  if (identical(engine, "borm")) {
+    fit <- unwrap_borm_fit(fit)
+    blocks <- borm_draw_blocks(fit)
+    M <- blocks$ns
+    validate_sop_state_count(M, settings$y_levels)
+    col_names <- NULL
+    vglm_terms <- NULL
+  } else {
+    validate_fast_previous_state_support(model, settings)
+    Gamma <- model_gamma_matrix(fit)
+    M <- nrow(Gamma)
+    validate_sop_state_count(M, settings$y_levels)
+    col_names <- colnames(Gamma)
+    blocks <- NULL
+    vglm_terms <- if (identical(engine, "vglm")) {
+      stats::delete.response(stats::terms(fit))
+    } else {
+      NULL
+    }
+  }
+
+  time_default <- if (identical(engine, "borm")) "unique" else "fast"
+  time_res <- resolve_sop_times(
+    model,
+    newdata_u,
+    times,
+    settings$time_var,
+    default = time_default
+  )
+  resolved_times <- time_res$times
+  time_info <- time_res$time_info
+  n_times <- length(resolved_times)
+
+  state_partition <- partition_absorbing_states(
+    settings$y_levels,
+    settings$absorb
+  )
+  ylevel_names <- state_partition$y_labels
+  n_states <- length(ylevel_names)
+  absorb_idx <- as.integer(state_partition$absorb_idx)
+  non_absorb_idx <- as.integer(state_partition$non_absorb_idx)
+  n_origins <- length(non_absorb_idx)
+
+  data_t1 <- assign_sop_visit(
+    newdata_u,
+    settings = settings,
+    times = resolved_times,
+    index = 1L,
+    time_info = time_info
+  )
+
+  info <- switch(
+    engine,
+    orm = orm_design_with_terms(
+      fit,
+      data_t1,
+      include_intercept = TRUE,
+      include_yde = TRUE
+    ),
+    vglm = vglm_design_with_terms(fit, data_t1, col_names = col_names),
+    borm = borm_design_with_terms(fit, data_t1, beta_names = blocks$beta_names)
+  )
+  if (is.null(info)) {
+    return(NULL)
+  }
+
+  if (identical(engine, "orm")) {
+    perm <- match(col_names, colnames(info$X))
+    if (anyNA(perm)) {
+      return(NULL)
+    }
+    if (!identical(perm, seq_along(col_names))) {
+      info$X <- info$X[, perm, drop = FALSE]
+      info$assign <- info$assign[perm]
+      info$npo_cols <- which(perm %in% info$npo_cols)
+    }
+  } else if (identical(engine, "borm")) {
+    col_names <- colnames(info$X)
+  }
+
+  intercept_col <- if (identical(engine, "borm")) {
+    integer(0)
+  } else {
+    ic <- which(info$assign == 0L)
+    if (length(ic) != 1L || any(info$X[, ic] != 1)) {
+      return(NULL)
+    }
+    ic
+  }
+
+  roles <- classify_split_design_columns(
+    assign = info$assign,
+    terms = info$terms,
+    data_names = names(newdata_u),
+    settings = settings
+  )
+  if (is.null(roles) || any(roles == "other")) {
+    return(NULL)
+  }
+
+  all_cols <- seq_len(ncol(info$X))
+  npo_cols <- sort(unique(setdiff(as.integer(info$npo_cols), intercept_col)))
+  po_cols <- setdiff(all_cols, c(intercept_col, npo_cols))
+  po_roles <- roles[po_cols]
+  npo_roles <- roles[npo_cols]
+
+  pat_po_idx <- which(po_roles == "pat")
+  stat_po_idx <- which(po_roles == "stat")
+  vis_po_idx <- which(po_roles == "vis")
+  pat_npo_idx <- which(npo_roles == "pat")
+  stat_npo_idx <- which(npo_roles == "stat")
+  vis_npo_idx <- which(npo_roles == "vis")
+
+  U_init <- nrow(newdata_u)
+  do_collapse <- length(init_to_chain) > 0L
+  if (do_collapse) {
+    U_chain <- if (!is.null(newdata_chain)) {
+      nrow(newdata_chain)
+    } else {
+      as.integer(max(init_to_chain))
+    }
+    chain_first_init <- match(seq_len(U_chain), init_to_chain)
+    if (is.null(newdata_chain)) {
+      newdata_chain <- newdata_u[chain_first_init, , drop = FALSE]
+    }
+  } else {
+    U_chain <- U_init
+    chain_first_init <- seq_len(U_init)
+    newdata_chain <- newdata_u
+  }
+
+  T_tr <- max(n_times - 1L, 0L)
+  n_pat_rows <- T_tr * n_origins
+  n_vis_rows <- U_chain * T_tr
+  split_cells <-
+    as.double(U_init) * as.double(length(po_cols) + length(npo_cols)) +
+    as.double(n_pat_rows) * as.double(length(pat_po_idx) + length(pat_npo_idx)) +
+    as.double(U_chain) * as.double(length(stat_po_idx) + length(stat_npo_idx)) +
+    as.double(n_vis_rows) * as.double(length(vis_po_idx) + length(vis_npo_idx))
+  split_bytes <- split_cells * 8
+  if (
+    isTRUE(require_budget) &&
+      (!is.finite(split_bytes) || split_bytes > execution_plan_max_bytes())
+  ) {
+    return(NULL)
+  }
+
+  build_full_X <- function(data_sub) {
+    if (identical(engine, "orm")) {
+      model_design_matrix(fit, data_sub, include_intercept = TRUE)[,
+        col_names,
+        drop = FALSE
+      ]
+    } else if (identical(engine, "vglm")) {
+      model_design_matrix(fit, data_sub, terms = vglm_terms)[,
+        col_names,
+        drop = FALSE
+      ]
+    } else {
+      Xm <- if (length(blocks$beta_cols) > 0L) {
+        X_raw <- borm_design_matrix(fit, data_sub, second = FALSE)
+        if (length(blocks$beta_names) > 0L) {
+          X_raw <- X_raw[, blocks$beta_names, drop = FALSE]
+        }
+        X_raw
+      } else {
+        matrix(numeric(), nrow = nrow(data_sub), ncol = 0L)
+      }
+      if (blocks$has_yde) {
+        Zm <- borm_design_matrix(fit, data_sub, second = TRUE)
+        colnames(Zm) <- paste0(orm_yde_col_prefix(), colnames(Zm))
+        cbind(Xm, Zm)
+      } else {
+        Xm
+      }
+    }
+  }
+
+  X_init_po <- if (length(po_cols) > 0L) {
+    info$X[, po_cols, drop = FALSE]
+  } else {
+    matrix(numeric(), nrow = U_init, ncol = 0L)
+  }
+  X_init_npo <- if (length(npo_cols) > 0L) {
+    info$X[, npo_cols, drop = FALSE]
+  } else {
+    matrix(numeric(), nrow = U_init, ncol = 0L)
+  }
+
+  if (!anyNA(chain_first_init)) {
+    X_stat_po <- if (length(stat_po_idx) > 0L) {
+      X_init_po[chain_first_init, stat_po_idx, drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = U_chain, ncol = 0L)
+    }
+    X_stat_npo <- if (length(stat_npo_idx) > 0L) {
+      X_init_npo[chain_first_init, stat_npo_idx, drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = U_chain, ncol = 0L)
+    }
+  } else {
+    X_chain_t1 <- build_full_X(assign_sop_visit(
+      newdata_chain,
+      settings = settings,
+      times = resolved_times,
+      index = 1L,
+      time_info = time_info
+    ))
+    X_stat_po <- if (length(stat_po_idx) > 0L) {
+      X_chain_t1[, po_cols[stat_po_idx], drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = U_chain, ncol = 0L)
+    }
+    X_stat_npo <- if (length(stat_npo_idx) > 0L) {
+      X_chain_t1[, npo_cols[stat_npo_idx], drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = U_chain, ncol = 0L)
+    }
+  }
+
+  # Pattern design: origin `o` fastest within transition `tv` (row = o + O * (tv - 1)).
+  if (
+    T_tr > 0L &&
+      n_origins > 0L &&
+      (length(pat_po_idx) > 0L || length(pat_npo_idx) > 0L)
+  ) {
+    pat_df <- newdata_u[rep.int(1L, n_pat_rows), , drop = FALSE]
+    tv_idx <- rep(seq.int(2L, n_times), each = n_origins)
+    pat_df[[settings$time_var]] <- if (isTRUE(time_info$is_factor)) {
+      factor(
+        as.character(resolved_times[tv_idx]),
+        levels = time_info$levels,
+        ordered = isTRUE(time_info$ordered)
+      )
+    } else {
+      resolved_times[tv_idx]
+    }
+    if (!is.null(settings$gap_var)) {
+      pat_df[[settings$gap_var]] <- rep(diff(resolved_times), each = n_origins)
+    }
+    pat_df[[settings$p_var]] <- make_previous_state_column(
+      states = rep(ylevel_names[non_absorb_idx], times = T_tr),
+      prototype = newdata_u[[settings$p_var]],
+      n = 1L,
+      p_var = settings$p_var
+    )
+    X_pat_full <- build_full_X(pat_df)
+    X_pat_po <- if (length(pat_po_idx) > 0L) {
+      X_pat_full[, po_cols[pat_po_idx], drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = 0L)
+    }
+    X_pat_npo <- if (length(pat_npo_idx) > 0L) {
+      X_pat_full[, npo_cols[pat_npo_idx], drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = 0L)
+    }
+  } else {
+    X_pat_po <- matrix(numeric(), nrow = 0L, ncol = 0L)
+    X_pat_npo <- matrix(numeric(), nrow = 0L, ncol = 0L)
+    pat_po_idx <- integer(0)
+    pat_npo_idx <- integer(0)
+  }
+
+  # Visit-interaction design: transition `tv` fastest within chain `c`
+  # (row = tv + (T - 1) * (c - 1)).
+  if (T_tr > 0L && (length(vis_po_idx) > 0L || length(vis_npo_idx) > 0L)) {
+    max_batch <- mostr_option("max_batched_design_rows")
+    chains_per_batch <- max(1L, as.integer(floor(max_batch / max(1L, T_tr))))
+    vis_chunks <- split(
+      seq_len(U_chain),
+      ceiling(seq_len(U_chain) / chains_per_batch)
+    )
+    gaps <- if (!is.null(settings$gap_var)) diff(resolved_times) else NULL
+    build_vis_chunk <- function(c_idx) {
+      n_c <- length(c_idx)
+      vis_df <- newdata_chain[rep(c_idx, each = T_tr), , drop = FALSE]
+      tv_idx <- rep(seq.int(2L, n_times), times = n_c)
+      vis_df[[settings$time_var]] <- if (isTRUE(time_info$is_factor)) {
+        factor(
+          as.character(resolved_times[tv_idx]),
+          levels = time_info$levels,
+          ordered = isTRUE(time_info$ordered)
+        )
+      } else {
+        resolved_times[tv_idx]
+      }
+      if (!is.null(gaps)) {
+        vis_df[[settings$gap_var]] <- rep(gaps, times = n_c)
+      }
+      build_full_X(vis_df)
+    }
+    X_vis_full <- if (length(vis_chunks) == 1L) {
+      build_vis_chunk(vis_chunks[[1L]])
+    } else {
+      do.call(rbind, lapply(vis_chunks, build_vis_chunk))
+    }
+    X_vis_po <- if (length(vis_po_idx) > 0L) {
+      X_vis_full[, po_cols[vis_po_idx], drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = 0L)
+    }
+    X_vis_npo <- if (length(vis_npo_idx) > 0L) {
+      X_vis_full[, npo_cols[vis_npo_idx], drop = FALSE]
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = 0L)
+    }
+  } else {
+    X_vis_po <- matrix(numeric(), nrow = 0L, ncol = 0L)
+    X_vis_npo <- matrix(numeric(), nrow = 0L, ncol = 0L)
+    vis_po_idx <- integer(0)
+    vis_npo_idx <- integer(0)
+  }
+
+  structure(
+    list(
+      engine = engine,
+      times = resolved_times,
+      time_info = time_info,
+      y_levels = ylevel_names,
+      n_states = n_states,
+      M = M,
+      non_absorb_idx = non_absorb_idx,
+      absorb_idx = absorb_idx,
+      U_init = U_init,
+      U_chain = U_chain,
+      intercept_col = as.integer(intercept_col),
+      col_names = col_names,
+      po_col_names = if (length(po_cols) > 0L) col_names[po_cols] else character(0),
+      npo_col_names = if (length(npo_cols) > 0L) col_names[npo_cols] else character(0),
+      X_init_po = X_init_po,
+      X_init_npo = X_init_npo,
+      X_pat_po = X_pat_po,
+      X_pat_npo = X_pat_npo,
+      X_stat_po = X_stat_po,
+      X_stat_npo = X_stat_npo,
+      X_vis_po = X_vis_po,
+      X_vis_npo = X_vis_npo,
+      pat_po_idx = as.integer(pat_po_idx),
+      pat_npo_idx = as.integer(pat_npo_idx),
+      stat_po_idx = as.integer(stat_po_idx),
+      stat_npo_idx = as.integer(stat_npo_idx),
+      vis_po_idx = as.integer(vis_po_idx),
+      vis_npo_idx = as.integer(vis_npo_idx),
+      init_to_chain = as.integer(init_to_chain),
+      init_weights = as.double(init_weights),
+      chain_first_init = as.integer(chain_first_init),
+      design_bytes = split_bytes
+    ),
+    class = "markov_sop_split_plan"
+  )
+}
+
+# Map point estimates (`Gamma`), MVN coefficient draws (`beta_draws`), or
+# `borm` posterior draws (`draw_indices`) into `(cutpoints, po_coefs, npo_coefs)`
+# aligned with `split_plan`.
+map_draws_to_split_coefs <- function(
+  model,
+  split_plan,
+  beta_draws = NULL,
+  draw_indices = NULL,
+  Gamma = NULL
+) {
+  engine <- split_plan$engine
+  M <- split_plan$M
+  p_po <- length(split_plan$po_col_names)
+  p_npo <- length(split_plan$npo_col_names)
+  fit <- sops_model_fit(model)
+
+  if (identical(engine, "borm")) {
+    fit <- unwrap_borm_fit(fit)
+    blocks <- borm_draw_blocks(fit)
+    if (is.null(draw_indices)) {
+      draw_indices <- seq_len(nrow(fit$draws))
+    }
+    draws <- fit$draws[draw_indices, , drop = FALSE]
+    D <- nrow(draws)
+    cutpoints <- t(draws[, blocks$alpha_cols, drop = FALSE])
+    po_coefs <- if (length(blocks$beta_cols) > 0L) {
+      t(draws[, blocks$beta_cols, drop = FALSE])
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = D)
+    }
+    npo_coefs <- if (blocks$has_yde) {
+      yde_tau_draws_to_npo_coefs(
+        draws[, blocks$tau_cols, drop = FALSE],
+        blocks$H,
+        blocks$q
+      )
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = D)
+    }
+    return(list(
+      cutpoints = cutpoints,
+      po_coefs = po_coefs,
+      npo_coefs = npo_coefs
+    ))
+  }
+
+  # Frequentist point / bootstrap refit Gamma path (D = 1).
+  if (!is.null(Gamma) || is.null(beta_draws)) {
+    Gamma_mat <- (Gamma %||% model_gamma_matrix(fit))[,
+      split_plan$col_names,
+      drop = FALSE
+    ]
+    cutpoints <- matrix(
+      as.double(Gamma_mat[, split_plan$intercept_col]),
+      nrow = M,
+      ncol = 1L
+    )
+    po_coefs <- if (p_po > 0L) {
+      matrix(
+        as.double(Gamma_mat[1L, split_plan$po_col_names]),
+        nrow = p_po,
+        ncol = 1L
+      )
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = 1L)
+    }
+    npo_coefs <- if (p_npo > 0L) {
+      matrix(
+        as.double(Gamma_mat[, split_plan$npo_col_names, drop = FALSE]),
+        nrow = M * p_npo,
+        ncol = 1L
+      )
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = 1L)
+    }
+    return(list(
+      cutpoints = cutpoints,
+      po_coefs = po_coefs,
+      npo_coefs = npo_coefs
+    ))
+  }
+
+  D <- nrow(beta_draws)
+  if (identical(engine, "orm")) {
+    cutpoints <- t(beta_draws[, seq_len(M), drop = FALSE])
+    if (!orm_has_yde(fit)) {
+      po_coefs <- if (p_po > 0L) {
+        t(beta_draws[, M + seq_len(p_po), drop = FALSE])
+      } else {
+        matrix(numeric(), nrow = 0L, ncol = D)
+      }
+      npo_coefs <- matrix(numeric(), nrow = 0L, ncol = D)
+      return(list(
+        cutpoints = cutpoints,
+        po_coefs = po_coefs,
+        npo_coefs = npo_coefs
+      ))
+    }
+    H <- orm_ytrans_cut_matrix(fit)
+    myde <- ncol(H)
+    q <- as.integer(fit$qyde)
+    expected_coef <- M + p_po + q * myde
+    if (ncol(beta_draws) != expected_coef) {
+      mostr_abort(
+        "Simulated `orm` coefficient draws (",
+        ncol(beta_draws),
+        ") do not match expected parameter count (",
+        expected_coef,
+        ")."
+      )
+    }
+    po_coefs <- if (p_po > 0L) {
+      t(beta_draws[, M + seq_len(p_po), drop = FALSE])
+    } else {
+      matrix(numeric(), nrow = 0L, ncol = D)
+    }
+    tau_draws <- beta_draws[,
+      seq.int(M + p_po + 1L, expected_coef),
+      drop = FALSE
+    ]
+    npo_coefs <- yde_tau_draws_to_npo_coefs(tau_draws, H, q)
+    return(list(
+      cutpoints = cutpoints,
+      po_coefs = po_coefs,
+      npo_coefs = npo_coefs
+    ))
+  }
+
+  # vglm MVN draws
+  C_list <- VGAM::constraints(fit)
+  P <- length(C_list)
+  coef_slices <- vector("list", P)
+  cursor <- 1L
+  for (j in seq_len(P)) {
+    k <- ncol(C_list[[j]])
+    coef_slices[[j]] <- cursor:(cursor + k - 1L)
+    cursor <- cursor + k
+  }
+  perm <- match(split_plan$col_names, names(C_list))
+  if (anyNA(perm)) {
+    mostr_abort(
+      "Could not align `vglm` constraint terms with prediction design columns."
+    )
+  }
+  C_ordered <- C_list[perm]
+  slices_ordered <- coef_slices[perm]
+
+  int_pos <- split_plan$intercept_col
+  cutpoints <- C_ordered[[int_pos]] %*%
+    t(beta_draws[, slices_ordered[[int_pos]], drop = FALSE])
+
+  po_pos <- match(split_plan$po_col_names, split_plan$col_names)
+  po_coefs <- matrix(0, nrow = p_po, ncol = D)
+  for (idx in seq_len(p_po)) {
+    j <- po_pos[idx]
+    po_coefs[idx, ] <- drop(
+      beta_draws[, slices_ordered[[j]], drop = FALSE] %*% C_ordered[[j]][1L, ]
+    )
+  }
+
+  npo_pos <- match(split_plan$npo_col_names, split_plan$col_names)
+  npo_coefs <- matrix(0, nrow = M * p_npo, ncol = D)
+  for (idx in seq_len(p_npo)) {
+    j <- npo_pos[idx]
+    npo_coefs[(idx - 1L) * M + seq_len(M), ] <- C_ordered[[j]] %*%
+      t(beta_draws[, slices_ordered[[j]], drop = FALSE])
+  }
+
+  list(
+    cutpoints = cutpoints,
+    po_coefs = po_coefs,
+    npo_coefs = npo_coefs
+  )
+}
+
+# Execute a compiled first-order split plan for point (D = 1), MVN, bootstrap,
+# or `borm` posterior draws via `run_sop_split_draws_native()`.
+run_sop_split_plan <- function(
+  split_plan,
+  coefs = NULL,
+  model = NULL,
+  Gamma = NULL,
+  beta_draws = NULL,
+  draw_indices = NULL,
+  re_offset_init = matrix(numeric(), nrow = 0L, ncol = 0L),
+  re_offset_chain = matrix(numeric(), nrow = 0L, ncol = 0L),
+  n_groups = 0L,
+  chain_group = integer(),
+  chain_weights = numeric(),
+  n_threads = mostr_resolve_threads(use_option = TRUE)
+) {
+  if (!inherits(split_plan, "markov_sop_split_plan")) {
+    mostr_abort("Invalid or unsupported split SOP execution plan.")
+  }
+  if (is.null(coefs)) {
+    if (is.null(model)) {
+      mostr_abort("`model` is required when `coefs` is not supplied.")
+    }
+    coefs <- map_draws_to_split_coefs(
+      model = model,
+      split_plan = split_plan,
+      beta_draws = beta_draws,
+      draw_indices = draw_indices,
+      Gamma = Gamma
+    )
+  }
+  run_sop_split_draws_native(
+    X_init_po = split_plan$X_init_po,
+    X_init_npo = split_plan$X_init_npo,
+    X_pat_po = split_plan$X_pat_po,
+    X_pat_npo = split_plan$X_pat_npo,
+    X_stat_po = split_plan$X_stat_po,
+    X_stat_npo = split_plan$X_stat_npo,
+    X_vis_po = split_plan$X_vis_po,
+    X_vis_npo = split_plan$X_vis_npo,
+    pat_po_idx = split_plan$pat_po_idx,
+    pat_npo_idx = split_plan$pat_npo_idx,
+    stat_po_idx = split_plan$stat_po_idx,
+    stat_npo_idx = split_plan$stat_npo_idx,
+    vis_po_idx = split_plan$vis_po_idx,
+    vis_npo_idx = split_plan$vis_npo_idx,
+    cutpoints = coefs$cutpoints,
+    po_coefs = coefs$po_coefs,
+    npo_coefs = coefs$npo_coefs,
+    re_offset_init = re_offset_init,
+    re_offset_chain = re_offset_chain,
+    non_absorb = split_plan$non_absorb_idx,
+    absorb = split_plan$absorb_idx,
+    n_times = length(split_plan$times),
+    init_to_chain = split_plan$init_to_chain,
+    init_weights = split_plan$init_weights,
+    n_groups = as.integer(n_groups),
+    chain_group = as.integer(chain_group),
+    chain_weights = as.double(chain_weights),
+    n_threads = as.integer(n_threads)
+  )
+}

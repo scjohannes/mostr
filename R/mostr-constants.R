@@ -106,6 +106,25 @@ validate_option_positive_finite_number <- function(value, option_name) {
   as.double(value)
 }
 
+validate_option_positive_integer <- function(value, option_name) {
+  if (
+    length(value) != 1L ||
+      !is.numeric(value) ||
+      is.na(value) ||
+      !is.finite(value) ||
+      value < 1 ||
+      value != trunc(value) ||
+      value > .Machine$integer.max
+  ) {
+    mostr_abort(
+      "Option `",
+      option_name,
+      "` must be a positive whole number."
+    )
+  }
+  as.integer(value)
+}
+
 validate_option_positive_integer_or_null <- function(value, option_name) {
   if (is.null(value)) {
     return(NULL)
@@ -175,6 +194,10 @@ validate_option_logical_flag <- function(value, option_name) {
   use_r_engine = list(
     default = FALSE,
     validate = validate_option_logical_flag
+  ),
+  threads = list(
+    default = 1L,
+    validate = validate_option_positive_integer
   )
 )
 
