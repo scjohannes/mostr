@@ -10,6 +10,7 @@
 
 * Local: Windows 11, R 4.6.2 (`R CMD check --as-cran --run-donttest` on the
   built tarball `mostr_0.4.5.tar.gz`, including building `vignettes/mostr.Rmd`).
+* win-builder: R-devel (2026-12-18 r91115) and R-release (4.6.2).
 * GitHub Actions: Ubuntu (R-release and R-devel), Windows (R-release) and
   macOS (R-release), with `--as-cran`; the compiled code's tests (including
   the Sobol' RQMC kernel and SOP parity tests) under the address and
