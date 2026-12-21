@@ -18,7 +18,9 @@
 #'   usually the participant ID column (`id_var` of [mostm()]); the value must be
 #'   one that was in the fitted data. Only `borm` fits have random effects, so
 #'   `TRUE` gives an error for other fits.
-#' @param n_draws Number of `borm` posterior draws, or `NULL` for all draws.
+#' @param n_draws Number of `borm` posterior draws. `NULL` (the default) uses
+#'   all stored posterior draws; pass a positive whole number to subsample a
+#'   large posterior (for example, more than 4,000 draws).
 #' @param seed Optional seed used when selecting posterior draws.
 #' @param ... Additional arguments (currently unused).
 #' @return An array of state probabilities. Frequentist fits return
@@ -54,7 +56,7 @@ soprob_markov <- function(
   newdata,
   times = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   ...
 ) {
@@ -121,7 +123,7 @@ predict_markov_sops <- function(
   times,
   settings,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   ...
 ) {
@@ -408,6 +410,41 @@ deduplicate_sop_profiles <- function(
     n_orig = n_orig,
     key_cols = key_cols
   )
+}
+
+# Deduplicate prediction/baseline profiles for per-profile chunked draws (both
+# frequentist MVN and Bayesian `borm`), returning unique rows `data_u`,
+# representative indices `first_idx`, full-to-unique map `map`, and count `n_u`.
+dedup_profile_rows <- function(
+  model,
+  data,
+  settings,
+  exclude_cols = character(),
+  include_re = FALSE
+) {
+  n <- nrow(data)
+  dedup <- deduplicate_sop_profiles(
+    model = model,
+    data = data,
+    settings = settings,
+    exclude_cols = exclude_cols,
+    include_re = include_re
+  )
+  if (!is.null(dedup) && dedup$n_unique < n) {
+    list(
+      first_idx = dedup$first_idx,
+      map = dedup$map,
+      data_u = data[dedup$first_idx, , drop = FALSE],
+      n_u = dedup$n_unique
+    )
+  } else {
+    list(
+      first_idx = seq_len(n),
+      map = seq_len(n),
+      data_u = data,
+      n_u = n
+    )
+  }
 }
 
 # The rows the engines predict from, checked and with their previous states

@@ -215,7 +215,6 @@ test_that("mostm() warns with mostr_warning_subset_na when subset evaluates to N
 test_that("inferences() defaults to method = 'mvn' and keeps method = 'delta' public", {
   skip_on_cran() # The pass depends on the seed.
   skip_if_not_installed("rms")
-  skip_if_not_installed("mvtnorm")
 
   data <- make_test_data(n_patients = 40, times = 1:6, seed = 9103)
   fit <- mostm(
@@ -224,7 +223,7 @@ test_that("inferences() defaults to method = 'mvn' and keeps method = 'delta' pu
     id_var = "id",
     absorb = 6
   )
-  point <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3)
+  point <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3, ci = FALSE)
 
   default_ci <- inferences(point, n_draws = 10, seed = 42)
   explicit_mvn <- inferences(point, method = "mvn", n_draws = 10, seed = 42)

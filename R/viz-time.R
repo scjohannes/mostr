@@ -75,9 +75,10 @@
 #'
 #' # Expected days in each state over days 1 to 14, with all participants under
 #' # control and then all under treatment
-#' days <- inferences(
-#'   avg_state_time(fit, variables = list(tx = c(0, 1)), times = 1:14),
-#'   method = "mvn",
+#' days <- avg_state_time(
+#'   fit,
+#'   variables = list(tx = c(0, 1)),
+#'   times = 1:14,
 #'   n_draws = 50,
 #'   seed = 1
 #' )

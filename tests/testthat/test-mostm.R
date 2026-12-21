@@ -399,7 +399,7 @@ test_that("a patient column with another name gives the same results as `id`", {
   fit_pid <- fit_model(renamed, "pid")
   expect_equal(stats::vcov(fit_pid), stats::vcov(fit_id))
 
-  args <- list(times = 1:3, variables = list(tx = c(0, 1)))
+  args <- list(times = 1:3, variables = list(tx = c(0, 1)), ci = FALSE)
   profiles_id <- data[data$time == 1, , drop = FALSE]
   profiles_pid <- renamed[renamed$time == 1, , drop = FALSE]
   for (fun in c("avg_sops", "avg_comparisons")) {
@@ -467,7 +467,8 @@ test_that("orm refits keep the fit's na.action and penalty", {
   out <- avg_sops(
     fit,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   withr::local_seed(6113)
   inferred <- inferences(out, method = "bootstrap", n_draws = 2)
@@ -588,7 +589,7 @@ test_that("mostm() refuses factor() written inside the formula unless the engine
   )
   expect_s3_class(fit, "mostm_vglm")
   expect_contains(names(stats::coef(fit)), paste0("factor(time)", 2:6))
-  out <- sops(fit, times = 1:2)
+  out <- sops(fit, times = 1:2, ci = FALSE)
   totals <- tapply(out$estimate, list(out$rowid, out$time), sum)
   expect_equal(dim(totals), c(length(unique(data$id)), 2L))
   expect_equal(as.vector(totals), rep(1, length(totals)), tolerance = 1e-10)

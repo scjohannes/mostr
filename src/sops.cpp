@@ -2272,14 +2272,20 @@ doubles logits_to_probs_draws_impl(
           double total = 0.0;
           const double min_p =
             cumulative_to_categories_ptr(cum.data(), probs.data(), K, total);
-          if (min_p < -kCrossedTolerance) {
+          const bool crossed_row = min_p < -kCrossedTolerance;
+          if (crossed_row) {
             visit_crossed_cnt[0] += 1;
             if (min_p < visit_min_p[0]) {
               visit_min_p[0] = min_p;
             }
           }
           if (!std::isfinite(total) || total <= 0.0) {
-            record_na(1);
+            // Saturated crossed thresholds (total <= 0) are already tracked via
+            // `visit_crossed_cnt`; avoid flagging `has_na` so callers dropping
+            // crossed MVN draws do not re-run the entire batch via non-split.
+            if (!crossed_row || !std::isfinite(total)) {
+              record_na(1);
+            }
             std::fill(probs.begin(), probs.end(), NA_REAL);
           } else {
             const double inv_total = 1.0 / total;
@@ -2496,7 +2502,8 @@ doubles logits_to_probs_draws_impl(
               double total = 0.0;
               const double min_p =
                 cumulative_to_categories_ptr(cum.data(), probs.data(), K, total);
-              if (min_p < -kCrossedTolerance) {
+              const bool crossed_row = min_p < -kCrossedTolerance;
+              if (crossed_row) {
                 if (!crossed_this_c_tv) {
                   visit_crossed_cnt[static_cast<size_t>(visit_0)] += 1;
                   crossed_this_c_tv = true;
@@ -2510,7 +2517,9 @@ doubles logits_to_probs_draws_impl(
                 continue;
               }
               if (!std::isfinite(total) || total <= 0.0) {
-                record_na(visit_1);
+                if (!crossed_row || !std::isfinite(total)) {
+                  record_na(visit_1);
+                }
                 std::fill(p_next.begin(), p_next.end(), NA_REAL);
                 continue;
               }

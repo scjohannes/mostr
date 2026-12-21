@@ -15,7 +15,9 @@ test_that("state_time() totals each profile's SOPs under each value", {
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
     state_sets = list(alive = c("1", "2")),
-    times = 1:4
+    times = 1:4,
+    n_draws = 32,
+    seed = 1
   )
   expect_s3_class(out, "markov_state_time")
   expect_identical(nrow(out), 2L * n)
@@ -32,9 +34,20 @@ test_that("state_time() totals each profile's SOPs under each value", {
   }
   expect_false(any(startsWith(names(out), ".markov_")))
   expect_false("time" %in% names(out))
-  expect_identical(names(out)[ncol(out)], "estimate")
+  expect_contains(names(out), c("estimate", "std.error", "conf.low", "conf.high"))
+  expect_identical(names(out)[ncol(out)], "conf.high")
 
-  plain <- state_time(case$model, times = 1:4)
+  point_only <- state_time(
+    case$model,
+    newdata = case$profiles,
+    variables = list(tx = c(0, 1)),
+    state_sets = list(alive = c("1", "2")),
+    times = 1:4,
+    ci = FALSE
+  )
+  expect_identical(names(point_only)[ncol(point_only)], "estimate")
+
+  plain <- state_time(case$model, times = 1:4, ci = FALSE)
   expect_false("rowidcf" %in% names(plain))
   expect_setequal(plain$state_set, as.character(1:3))
 })

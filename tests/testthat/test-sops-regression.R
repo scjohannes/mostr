@@ -134,7 +134,6 @@ describe("SOP regression baselines", {
     skip_on_cran() # The pass depends on the seed.
     skip_if_not_installed("VGAM")
     skip_if_not_installed("rms")
-    skip_if_not_installed("mvtnorm")
 
     case <- build_generic_markov_case()
     model <- suppressWarnings(fit_inline_spline_model(case$data, case$absorb))
@@ -149,7 +148,8 @@ describe("SOP regression baselines", {
       model = model,
       newdata = case$baseline,
       variables = "tx",
-      times = 1:10
+      times = 1:10,
+      ci = FALSE
     )
 
     withr::local_seed(5001)
@@ -168,11 +168,10 @@ describe("SOP regression baselines", {
       ),
       style = "json2",
       cran = TRUE,
-      # The MVN draw goes through the vglm robust covariance, which is computed
-      # by finite differences and differs between platforms in its last
-      # digits. A covariance change of about 1e-10 relative moved one draw,
-      # rounded to 8 digits, from 0.31761297 to 0.31761296 on macOS only.
-      # 1e-6 allows such a last-digit flip; a real change is far larger.
+      # The MVN draw depends on the vglm robust covariance and its
+      # eigendecomposition, which can differ in the last digits across
+      # platforms (BLAS/LAPACK and FMA rounding). A 1e-6 tolerance absorbs
+      # cross-platform last-digit flips while catching any real change.
       tolerance = 1e-6
     )
   })
@@ -201,7 +200,8 @@ describe("SOP regression baselines", {
       model = model,
       newdata = case$baseline,
       variables = "tx",
-      times = 1:10
+      times = 1:10,
+      ci = FALSE
     )
 
     expect_snapshot_value(

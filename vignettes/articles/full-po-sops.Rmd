@@ -185,33 +185,37 @@ The main arguments are:
 - `variables = list(tx = c(0, 1))`: the treatment values to compare;
 - `times`: the days for which to report SOPs.
 
-`inferences()` then adds standard errors and 95% confidence intervals.
-`method = "delta"` computes them analytically, which is fast and needs no
-random draws. `vcov = "unconditional"` makes the intervals account both for
-uncertainty in the model coefficients and for the particular participants who
-happened to enroll. See [the analytical confidence intervals article](analytical-confidence-intervals.html) for
-details and alternatives.
+By default (`ci = TRUE`), `avg_sops()` (and the other prediction and comparison
+functions) computes standard errors and 95% confidence intervals via
+quasi-Monte Carlo multivariate-normal simulation of the model coefficients
+(`4,096` draws by default).
+On averaged results, these default MVN intervals measure **conditional
+variance** — uncertainty in the estimated model coefficients while treating the
+participants' starting states and covariates as given. (Pass `ci = FALSE` for
+fast point estimates only, especially on large per-participant tables.) Passing
+`seed` makes the simulation draws reproducible. If you instead want
+**unconditional variance** — which also accounts for which participants were
+sampled and their role in estimating the coefficients — pass `ci = FALSE` and
+pipe the result to `inferences(method = "delta")` (which defaults to
+`vcov = "unconditional"` on averages) or to `inferences(method = "bootstrap")`
+or `inferences(method = "fwb")`; see
+[the analytical confidence intervals article](analytical-confidence-intervals.html) and
+[the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html).
 
 ```{r compute-sops}
 sop_vglm <- avg_sops(
   fit_vglm,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(
-    method = "delta",
-    vcov = "unconditional"
-  )
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 sop_orm <- avg_sops(
   fit_orm,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(
-    method = "delta",
-    vcov = "unconditional"
-  )
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 combined_sops <- rbind(
   data.frame(engine = "VGAM vglm", as.data.frame(sop_vglm)),

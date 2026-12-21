@@ -72,13 +72,14 @@ start_row_cases <- function() {
 
 start_row_intervals <- function(case, method, estimand) {
   result <- if (identical(estimand, "sops")) {
-    avg_sops(case$model, variables = list(tx = c(0, 1)), times = case$times)
+    avg_sops(case$model, variables = list(tx = c(0, 1)), times = case$times, ci = FALSE)
   } else {
     avg_comparisons(
       case$model,
       variables = list(tx = c(0, 1)),
       estimand = "time_benefit",
-      times = case$times
+      times = case$times,
+      ci = FALSE
     )
   }
   result <- inferences(

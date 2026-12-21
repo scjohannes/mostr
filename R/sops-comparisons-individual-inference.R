@@ -30,7 +30,8 @@ inferences_profile_results <- function(
   conf_level,
   conf_type,
   return_draws,
-  use_coefstart
+  use_coefstart,
+  skip_replay_check = FALSE
 ) {
   if (identical(method, "bootstrap")) {
     mostr_abort(
@@ -46,7 +47,17 @@ inferences_profile_results <- function(
   if (is.null(model)) {
     mostr_abort("Model not stored in object. Cannot perform inference.")
   }
-  validate_comparison_draw_cells(n_draws, nrow(object))
+  from_inferences <- !isTRUE(skip_replay_check)
+  # Per-profile MVN with `return_draws = FALSE` deduplicates and chunks
+  # profiles within `mostr.posterior_working_bytes`; `mostr.max_sops_draw_cells`
+  # guards materialized draw storage (`return_draws = TRUE` or `method = "fwb"`).
+  if (!identical(method, "mvn") || isTRUE(return_draws)) {
+    validate_comparison_draw_cells(
+      n_draws,
+      nrow(object),
+      from_inferences = from_inferences
+    )
+  }
   setup <- setup_from_avg_comparison_object(object)
   args <- attr(object, "comparison_args")
   plan <- if (can_use_matrix_fast_path(model)) {
@@ -69,7 +80,9 @@ inferences_profile_results <- function(
   } else {
     profile_draw_reducer(object, setup)
   }
-  check_comparison_replay(object, setup, reduce_draw, model)
+  if (!isTRUE(skip_replay_check)) {
+    check_comparison_replay(object, setup, reduce_draw, model)
+  }
 
   draws <- if (identical(method, "fwb")) {
     comparison_fwb_draws(
@@ -86,27 +99,43 @@ inferences_profile_results <- function(
   } else {
     comparison_simulation_draws(
       model = model,
+      object = object,
       setup = setup,
       reduce_draw = reduce_draw,
       plan = plan,
       n_draws = n_draws,
       vcov = vcov,
-      workers = workers
+      workers = workers,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws,
+      from_inferences = from_inferences
     )
   }
 
-  summary_stats <- summarize_sop_draw_matrix(
-    draw_values = draws$values,
-    conf_level = conf_level,
-    conf_type = conf_type,
-    point_estimates = object$estimate
-  )
-  result <- clear_comparison_inference(object)
+  summary_stats <- draws$summary %||%
+    summarize_sop_draw_matrix(
+      draw_values = draws$values,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      point_estimates = object$estimate
+    )
+  result <- clear_inference_results(object)
   result$conf.low <- summary_stats$conf.low
   result$conf.high <- summary_stats$conf.high
   result$std.error <- summary_stats$std.error
+  if (!is.null(draws$mvn_res)) {
+    result <- attach_mvn_result_attrs(
+      result,
+      draws$mvn_res,
+      conf_level = conf_level,
+      conf_type = conf_type
+    )
+  }
   for (name in names(draws$metadata)) {
-    attr(result, name) <- draws$metadata[[name]]
+    if (!is.null(draws$metadata[[name]])) {
+      attr(result, name) <- draws$metadata[[name]]
+    }
   }
   if (isTRUE(return_draws)) {
     keys <- as.data.frame(object)[,
@@ -132,21 +161,17 @@ inferences_profile_results <- function(
 
 # The draw values are held as a draws x result-rows matrix, and returned
 # draws expand it further, so the size is checked before any draw is run.
-validate_comparison_draw_cells <- function(n_draws, n_rows) {
-  max_cells <- mostr_option("max_sops_draw_cells")
-  n_cells <- as.double(n_draws) * n_rows
-  if (n_cells > max_cells) {
-    mostr_abort(
-      "Inference for one row per profile would keep ",
-      format(n_cells, scientific = FALSE),
-      " draw values (draws x result rows), above the current limit of ",
-      format(max_cells, scientific = FALSE),
-      ". Lower `n_draws`; request fewer `times`, state sets, or profiles; ",
-      "average over the profiles (`by = TRUE`); or increase option ",
-      "`mostr.max_sops_draw_cells` if this allocation is intentional."
-    )
-  }
-  invisible(NULL)
+validate_comparison_draw_cells <- function(
+  n_draws,
+  n_rows,
+  from_inferences = TRUE
+) {
+  check_mvn_draw_cells(
+    n_draws_needed = as.double(n_draws),
+    n_cells = n_rows,
+    max_draw_cells = mostr_option("max_sops_draw_cells"),
+    from_inferences = from_inferences
+  )
 }
 
 comparison_key_columns <- function(object) {
@@ -166,32 +191,6 @@ comparison_key_columns <- function(object) {
     ),
     names(object)
   )
-}
-
-clear_comparison_inference <- function(object) {
-  result <- object
-  for (col in setdiff(inference_columns(), "estimate")) {
-    result[[col]] <- NULL
-  }
-  for (name in c(
-    "draws",
-    "null",
-    "analytical",
-    "target",
-    "covariance_source",
-    "covariance_metadata",
-    "n_successful",
-    "engine",
-    "fwb_weight_type",
-    "fwb_weight_scale",
-    "draw_weights_attached",
-    "draw_weight_col",
-    "draw_weight_omission_reason",
-    "baseline_anchor_draws"
-  )) {
-    attr(result, name) <- NULL
-  }
-  result
 }
 
 # Returns a function that reduces one stacked SOP array
@@ -283,51 +282,157 @@ check_comparison_replay <- function(object, setup, reduce_draw, model) {
 
 comparison_simulation_draws <- function(
   model,
+  object,
   setup,
   reduce_draw,
   plan = NULL,
   n_draws,
   vcov,
-  workers
+  workers,
+  conf_level,
+  conf_type,
+  return_draws = FALSE,
+  from_inferences = TRUE
 ) {
-  beta_draws <- generate_sop_coefficient_draws(
+  n_rows <- nrow(object)
+  n_each <- as.integer(setup$n_each)
+  if (n_each < 1L || n_rows %% n_each != 0L) {
+    mostr_abort(
+      "Stored profile rows are not aligned with the comparison profiles."
+    )
+  }
+
+  # Deduplicate baseline profiles on model covariates + starting states
+  # (excluding variables overwritten by the counterfactual grid) and route
+  # both `return_draws = FALSE` and `return_draws = TRUE` through the single
+  # profile-chunked runner (`mostr.posterior_working_bytes`).
+  n_blocks <- n_rows %/% n_each
+  dp <- dedup_profile_rows(
+    model = model,
+    data = setup$baseline_data,
+    settings = setup$settings,
+    exclude_cols = names(setup$variables)
+  )
+  first_idx <- dp$first_idx
+  prof_map <- dp$map
+  base_u <- dp$data_u
+  n_u <- dp$n_u
+  kind <- profile_result_kind(object)
+  args <- attr(object, "comparison_args")
+
+  profile_chunks <- build_profile_draw_chunks(
+    n_profiles = n_u,
+    cells_per_profile = n_blocks,
+    n_draws = n_draws
+  )
+  cell_indices_by_chunk <- lapply(profile_chunks, function(u_idx) {
+    rep(u_idx, times = n_blocks) +
+      rep((seq_len(n_blocks) - 1L) * n_u, each = length(u_idx))
+  })
+  rep_orig_rows <- rep(first_idx, times = n_blocks) +
+    rep((seq_len(n_blocks) - 1L) * n_each, each = n_u)
+  point_estimates_u <- object$estimate[rep_orig_rows]
+
+  n_cf <- as.integer(setup$n_cf)
+  chunk_specs <- lapply(profile_chunks, function(u_idx) {
+    n_chunk <- length(u_idx)
+    chunk_setup <- setup
+    chunk_setup$baseline_data <- base_u[u_idx, , drop = FALSE]
+    chunk_setup$n_each <- n_chunk
+    pred_rows <- rep(first_idx[u_idx], times = n_cf) +
+      rep((seq_len(n_cf) - 1L) * n_each, each = n_chunk)
+    chunk_pred <- setup$newdata_pred[pred_rows, , drop = FALSE]
+    chunk_pred$rowid <- seq_len(nrow(chunk_pred))
+    chunk_setup$newdata_pred <- chunk_pred
+    chunk_plan <- if (!is.null(plan)) {
+      build_profile_matrix_plan(
+        kind = kind,
+        setup = chunk_setup,
+        args = args,
+        resolved_times = chunk_setup$times
+      )
+    } else {
+      NULL
+    }
+    n_rows_chunk <- n_chunk * n_blocks
+    chunk_reducer <- if (!is.null(chunk_plan)) {
+      function(arr, ids, pos) {
+        reduce_profile_sops_draw_array(arr, chunk_plan)
+      }
+    } else {
+      chunk_reduce_draw <- profile_draw_reducer(object, chunk_setup)
+      function(arr, ids, pos) {
+        n_c <- dim(arr)[1L]
+        mat <- matrix(NA_real_, nrow = n_c, ncol = n_rows_chunk)
+        for (b in seq_len(n_c)) {
+          if (anyNA(arr[b, , , ])) {
+            next
+          }
+          mat[b, ] <- chunk_reduce_draw(slice_draw_3d(arr, b))
+        }
+        mat
+      }
+    }
+    stop_absorbing_start(chunk_pred, setup$settings, source = "rows")
+    newdata_prep <- prepare_prediction_rows(model, chunk_pred, setup$settings)
+    list(
+      newdata_prep = newdata_prep,
+      chunk_reducer = chunk_reducer,
+      n_rows = n_rows_chunk
+    )
+  })
+
+  eval_chunk_batch <- function(chunk_idx, beta_batch) {
+    spec <- chunk_specs[[chunk_idx]]
+    draw_res <- predict_markov_sops_draws(
+      model = model,
+      newdata = spec$newdata_prep,
+      times = setup$times,
+      settings = setup$settings,
+      beta_draws = beta_batch,
+      workers = workers,
+      rows_prepared = TRUE,
+      chunk_reducer = spec$chunk_reducer,
+      drop_crossed = TRUE
+    )
+    unpack_mvn_draw_chunks(draw_res, nrow(beta_batch), spec$n_rows)
+  }
+
+  mvn_res <- run_mvn_chunked_profile_draws(
     model = model,
     n_draws = n_draws,
-    vcov = vcov
-  )
-
-  chunk_reducer <- if (!is.null(plan)) {
-    function(arr, ids, pos) {
-      reduce_profile_sops_draw_array(arr, plan)
-    }
-  } else {
-    function(arr, ids, pos) {
-      n_c <- dim(arr)[1L]
-      rows <- vector("list", n_c)
-      for (b in seq_len(n_c)) {
-        rows[[b]] <- reduce_draw(slice_draw_3d(arr, b))
-      }
-      do.call(rbind, rows)
-    }
-  }
-
-  draw_res <- predict_markov_sops_draws(
-    model = model,
-    newdata = setup$newdata_pred,
-    times = setup$times,
-    settings = setup$settings,
-    beta_draws = beta_draws,
+    vcov = vcov,
+    conf_level = conf_level,
+    conf_type = conf_type,
+    profile_chunks = profile_chunks,
+    cell_indices_by_chunk = cell_indices_by_chunk,
+    point_estimates = point_estimates_u,
+    eval_chunk_batch_fn = eval_chunk_batch,
     workers = workers,
-    chunk_reducer = chunk_reducer
+    keep_draws = isTRUE(return_draws),
+    max_draw_cells = if (isTRUE(return_draws)) {
+      mostr_option("max_sops_draw_cells")
+    } else {
+      NULL
+    },
+    from_inferences = from_inferences
   )
-  successful <- draw_res$draw_ids
-  if (length(successful) == 0L) {
-    mostr_abort("All simulation draws failed.")
+  full_idx <- rep(prof_map, times = n_blocks) +
+    rep((seq_len(n_blocks) - 1L) * n_u, each = n_each)
+  summary_full <- mvn_res$summary[full_idx, , drop = FALSE]
+  rownames(summary_full) <- NULL
+  values_full <- if (isTRUE(return_draws)) {
+    mvn_res$draw_values[, full_idx, drop = FALSE]
+  } else {
+    NULL
   }
+
   list(
-    values = do.call(rbind, draw_res$chunks),
-    draw_ids = successful,
-    metadata = list(n_successful = length(successful))
+    values = values_full,
+    draw_ids = mvn_res$draw_ids,
+    summary = summary_full,
+    mvn_res = mvn_res,
+    metadata = list()
   )
 }
 

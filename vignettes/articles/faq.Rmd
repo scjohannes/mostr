@@ -205,27 +205,37 @@ visit; see [the article on time as a factor](factor-time-orm-sops.html).
 
 Pass the grouping column to `by` in `avg_sops()`, `avg_state_time()` or
 `avg_comparisons()`, for example `by = "sex"`. Each group's estimate is the
-average over that group's participants. Analytical confidence intervals are not
-yet available with `by`; use `method = "mvn"` or `method = "fwb"` in
-`inferences()`. [The fractional weighted bootstrap article](fractional-weighted-bootstrap-sops.html) shows an
+average over that group's participants, with 95% MVN confidence intervals
+computed automatically by default. Analytical confidence intervals are not yet
+available with `by`; if you want bootstrap intervals instead, pass `ci = FALSE`
+and call `inferences(method = "fwb")`. [The fractional weighted bootstrap article](fractional-weighted-bootstrap-sops.html) shows an
 example.
 
 ## Confidence intervals
 
-### Which method should I use in `inferences()`?
+### Which confidence interval method should I use?
+
+By default (`ci = TRUE`), all six prediction and comparison functions
+(`sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
+and `avg_comparisons()`) compute 95% **conditional-variance** confidence
+intervals automatically via quasi-Monte Carlo multivariate-normal simulation
+(`4,096` draws by default when `n_draws = NULL`). Pass `ci = FALSE` to skip
+confidence intervals and return fast point estimates only (especially for large
+per-participant tables when intervals are not needed, or before piping to
+`inferences()`):
 
 | `method` | What it does | Use it for |
 |---|---|---|
+| `"mvn"` (default in prediction functions and `inferences()`) | Draws coefficients from a multivariate normal distribution using hash-based Owen-scrambled Sobol' sampling and recalculates the results for each draw (conditional variance) | Any frequentist model |
 | `"delta"` | Calculates intervals from formulas, without random draws | First-order, full proportional-odds models from the `"orm"` or `"vglm"` engine |
-| `"mvn"` (default) | Draws coefficients from a multivariate normal distribution and recalculates the results for each draw | Any frequentist model |
 | `"bootstrap"` | Refits the model to participants resampled with replacement | Averages from `avg_sops()`, `avg_state_time()` and `avg_comparisons()` |
 | `"fwb"` | Refits the model with a random positive weight for each participant | Averages, and results for each participant |
 
 `"delta"` is the fastest and gives the same answer every time.
 [The analytical confidence intervals article](analytical-confidence-intervals.html) explains it, and
-[the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html) compares the other methods. Models
-fitted with `engine = "borm"` already carry posterior intervals, so
-`inferences()` is not needed for them.
+[the article comparing MVN simulation and the bootstrap](mvn-vs-bootstrap-orm-sops.html) explains how MVN draws are sampled and compares the methods. Models
+fitted with `engine = "borm"` summarize posterior draws directly, so
+`inferences()` is not needed and `ci = FALSE` is not allowed for them.
 
 ### Why does `inferences(method = "delta")` stop with an error?
 
@@ -247,11 +257,15 @@ same estimates with different intervals.
 - **Conditional variance** (`vcov = "conditional"`) accounts for the
   uncertainty in the estimated model coefficients, and treats the participants'
   starting states and covariates as given. It describes the average for these
-  particular participants.
+  particular participants. This is also what the default MVN simulation
+  intervals on `avg_sops()`, `avg_state_time()`, and `avg_comparisons()`
+  measure.
 - **Unconditional variance** (`vcov = "unconditional"`) also accounts for
   which participants happened to be sampled, and for their role in estimating the
   coefficients. It describes the average in the population the participants come
-  from. It is the default for averages.
+  from. It is the default in `inferences(method = "delta")` for averages (and
+  `method = "bootstrap"` and `"fwb"` likewise include participant-sampling
+  uncertainty).
 
 Results for each participant, from `sops()`, `state_time()` and `comparisons()`,
 support only conditional variance, because they do not average over sampled
@@ -265,7 +279,7 @@ available when you average over your own `newdata`:
 ```{r newdata-unconditional, error = TRUE}
 starting_rows <- model_data[model_data$time == 1, ]
 avg_sops(fit, newdata = starting_rows, variables = list(tx = c(0, 1)),
-         times = 1:14) |>
+         times = 1:14, ci = FALSE) |>
   inferences(method = "delta")
 ```
 
@@ -290,9 +304,26 @@ There are two common reasons.
 
 ### Why do my simulation or bootstrap intervals change every time?
 
-They are based on random draws. Pass `seed` to `inferences()` to get the same
-draws, and the same intervals, every time. Increasing `n_draws` makes the
-intervals less variable from run to run.
+They are based on random draws (even quasi-Monte Carlo MVN simulation draws
+fresh 31-bit hash-based Owen scramble keys from R's RNG on each call so
+repeated calls in a simulation study stay independent). Pass `seed = <integer>`
+to the prediction function or to `inferences()` to get the exact same draws
+while restoring R's global `.Random.seed` afterwards, or call `set.seed()`
+beforehand to reproduce the draws while advancing R's global RNG state
+normally.
+
+For MVN simulation, the default `n_draws = NULL` runs a single hash-based
+Owen-scrambled Sobol' sequence of 4,096 draws (for `method = "bootstrap"` and
+`"fwb"`, `n_draws = NULL` defaults to 1,000 draws; for Bayesian `borm` models,
+`n_draws = NULL` uses all stored posterior draws, and you can pass an explicit
+integer to subsample very large posteriors). With the default `return_draws = FALSE`,
+per-participant calls (`sops()`, `state_time()`, `comparisons()`) on both
+frequentist MVN and Bayesian `borm` models deduplicate identical profiles and
+evaluate them in chunks within `mostr.posterior_working_bytes`, so
+`mostr.max_sops_draw_cells` applies only when `return_draws = TRUE` (and
+unchunked bootstrap/FWB storage). Passing a larger power-of-two
+`n_draws` (for example `n_draws = 8192`) reduces run-to-run simulation
+variation further; see `?mostr_options`.
 
 ### Why does the ordinary bootstrap stop with an error?
 
@@ -306,9 +337,11 @@ it is not available for results for each participant from `sops()`,
 
 ### How can I use the draws for my own summaries?
 
-`inferences()` stores the simulation or bootstrap draws by default
-(`return_draws = TRUE`). `get_draws()` returns them as a data frame with one
-row per draw and estimate; the `draw` column holds the value in that draw.
+Pass `return_draws = TRUE` to `sops()`, `avg_sops()`, `state_time()`,
+`avg_state_time()`, `comparisons()`, `avg_comparisons()`, or `inferences()`
+(by default `return_draws = FALSE` everywhere to save memory). `get_draws()`
+returns the stored draws as a data frame with one row per draw and estimate;
+the `draw` column holds the value in that draw.
 
 ### How can I make the bootstrap faster?
 

@@ -11,7 +11,8 @@ test_that("analytical averaging checks scenario and starting-profile order", {
     model,
     newdata = baseline,
     variables = variables,
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   inferred <- inferences(average, method = "delta", vcov = stats::vcov(model))
   newdata <- attr(average, "newdata_pred")
@@ -87,7 +88,7 @@ test_that("vcov() of delta results whose profiles have a matrix column has one r
   profiles$metadata <- I(cbind(first = 1:4, second = 4:1))
 
   individual <- inferences(
-    sops(model, newdata = profiles, times = 1:3),
+    sops(model, newdata = profiles, times = 1:3, ci = FALSE),
     method = "delta"
   )
   covariance <- mostr:::delta_vcov(individual)
@@ -96,7 +97,7 @@ test_that("vcov() of delta results whose profiles have a matrix column has one r
   expect_false(anyDuplicated(rownames(covariance)) > 0)
 
   contrast <- inferences(
-    comparisons(model, newdata = profiles, variables = "tx", times = 1:3),
+    comparisons(model, newdata = profiles, variables = "tx", times = 1:3, ci = FALSE),
     method = "delta"
   )
   covariance <- mostr:::delta_vcov(contrast)

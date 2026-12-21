@@ -11,10 +11,12 @@ sops(
   variables = NULL,
   by = FALSE,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
   return_draws = FALSE,
   ...
 )
@@ -70,19 +72,39 @@ estimated random effect of its value of that variable, so with
 row gets that of its site. Values that were not in the fitted data have
 no estimated random effect and give an error.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
-\code{NULL} to use all stored draws. Defaults to 100.}
+\item{ci}{Logical. For frequentist models (\code{orm}, \code{vglm}), compute
+conditional-variance confidence intervals directly by multivariate-normal
+coefficient simulation (\code{TRUE}, the default), or return point estimates
+only (\code{FALSE}, faster and lower-memory for large per-profile tables).
+Applies only to frequentist models; passing \code{ci = FALSE} for a \code{borm} fit
+is an error because Bayesian point estimates are summarized from posterior
+draws.}
 
-\item{seed}{Optional random seed for reproducible random draw sampling.}
+\item{n_draws}{Number of simulation or posterior draws. \code{NULL} (the default)
+uses \code{4096} low-discrepancy multivariate normal draws for frequentist
+models and all stored posterior draws for \code{borm}. Pass a single whole
+number of at least 2 to choose another draw count for frequentist models,
+or a positive whole number to subsample a large \code{borm} posterior (for
+example, more than 4,000 draws).}
+
+\item{seed}{Optional random seed for reproducible draw sampling. Restores
+the caller's RNG state on exit.}
 
 \item{posterior_summary}{Summary used for \code{borm} posterior SOP draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
+\item{conf_level}{Confidence level for frequentist confidence intervals or
+\code{borm} posterior intervals (default \code{0.95}).}
 
-\item{return_draws}{Logical. For \code{borm}, store posterior SOP draws for
-extraction with \code{get_draws()}. Large draw objects are guarded to protect
-memory.}
+\item{conf_type}{Type of frequentist confidence interval when \code{ci = TRUE}:
+\code{"auto"} (default, uses percentile intervals \code{"perc"}), \code{"perc"}, or
+\code{"wald"}. Logit-scale intervals (\code{"logit"}) are available only through
+\code{inferences(..., method = "delta")}. Ignored with a warning for \code{borm}
+models.}
+
+\item{return_draws}{Logical. If \code{TRUE}, store individual simulation or
+posterior SOP draws for extraction with \code{\link[=get_draws]{get_draws()}}. Defaults to \code{FALSE}.
+Large per-profile draw objects are guarded by \code{mostr.max_sops_draw_cells}.}
 
 \item{...}{Additional arguments (currently unused). The column names and
 states recorded by \code{\link[=mostm]{mostm()}} can't be given here; see the section
@@ -98,10 +120,13 @@ per-profile result contains:
 \item{time}{Time point}
 \item{state}{State name}
 \item{estimate}{Probability that the profile is in the state.}
-\item{conf.low, conf.high, std.error}{For \code{borm} fits, posterior
-uncertainty summaries computed directly from SOP draws}
+\item{conf.low, conf.high, std.error}{When \code{ci = TRUE} (or for \code{borm}
+fits), simulation or posterior uncertainty summaries.}
 Plus all profile columns, with the \code{variables} columns holding the value
-used for the row.
+used for the row. For frequentist models with \code{ci = TRUE}, the returned
+object also carries attributes \code{n_draws} (total simulation draws evaluated),
+\code{n_successful} (draws kept), and \code{n_crossed_draws} (draws dropped because
+predicted cut-points crossed).
 }
 \description{
 Computes state occupancy probabilities (SOPs) for each prediction profile,
@@ -110,12 +135,16 @@ by default each fitted participant's starting state and covariates. With
 \code{\link[=avg_sops]{avg_sops()}} averages these SOPs over the profiles.
 }
 \details{
-For frequentist models, pass the result to \code{\link[=inferences]{inferences()}} for confidence
-intervals (\code{method = "mvn"}, \code{"delta"}, or \code{"fwb"}). Because each profile's
-starting state and covariates are held as given, these intervals reflect
-uncertainty in the estimated model coefficients (conditional variance);
-\code{sops()} does not support unconditional analytical variance. See
-\code{\link[=inferences]{inferences()}} for model restrictions and details.
+For frequentist models, \code{ci = TRUE} (the default) computes confidence
+intervals directly using multivariate-normal coefficient simulation
+(\code{method = "mvn"} in \code{\link[=inferences]{inferences()}}). Because each profile's starting state
+and covariates are held as given, these intervals reflect uncertainty in the
+estimated model coefficients (conditional variance). Set \code{ci = FALSE} for
+point estimates only, or pass the result to \code{\link[=inferences]{inferences()}} to replace the
+intervals with analytical (\code{method = "delta"}) or fractional weighted
+bootstrap (\code{method = "fwb"}) intervals; \code{sops()} does not support
+unconditional analytical variance. See \code{\link[=inferences]{inferences()}} for model restrictions
+and details.
 
 This function wraps \code{soprob_markov()} and converts its array output to a tidy
 data frame. The output contains one row per profile (and value of
@@ -226,22 +255,19 @@ fit <- mostm(
 participants <- model_data[model_data$time == 1, ][1:3, ]
 participants[, c("id", "yprev", "tx")]
 
-# Probability of each state on days 1 to 14 for each participant
-participant_sops <- sops(fit, newdata = participants, times = 1:14)
+# Probability of each state on days 1 to 14 for each participant (point
+# estimates only with ci = FALSE)
+participant_sops <- sops(fit, newdata = participants, times = 1:14, ci = FALSE)
 participant_sops[participant_sops$time == 14, ]
 
-# Each participant under control and under treatment, with confidence
-# intervals from 20 draws of the coefficients; use 1000 or more in an
-# analysis
+# Each participant under control and under treatment, with default
+# multivariate-normal confidence intervals (20 draws here for speed; leave
+# n_draws = NULL for the default 4096 draws in an analysis)
 sops_by_arm <- sops(
   fit,
   newdata = participants,
   variables = list(tx = c(0, 1)),
-  times = 1:14
-)
-sops_by_arm <- inferences(
-  sops_by_arm,
-  method = "mvn",
+  times = 1:14,
   n_draws = 20,
   seed = 1
 )
@@ -249,7 +275,7 @@ sops_by_arm[sops_by_arm$time == 14 & sops_by_arm$state == "1", ]
 
 # SOPs of all fitted participants, averaged within each treatment arm; the same
 # as avg_sops(fit, by = "tx", times = 1:14)
-arm_sops <- sops(fit, times = 1:14, by = "tx")
+arm_sops <- sops(fit, times = 1:14, by = "tx", n_draws = 20, seed = 1)
 arm_sops[arm_sops$time == 14, ]
 
 }

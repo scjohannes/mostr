@@ -79,10 +79,11 @@
 #' plot_sops(trajectories, geom = "bar")
 #'
 #' # Probabilities from the model, with all participants under control and then
-#' # all under treatment, and 95% confidence bands
-#' sops_by_arm <- inferences(
-#'   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
-#'   method = "mvn",
+#' # all under treatment, and default 95% confidence bands
+#' sops_by_arm <- avg_sops(
+#'   fit,
+#'   variables = list(tx = c(0, 1)),
+#'   times = 1:14,
 #'   n_draws = 50,
 #'   seed = 1
 #' )
@@ -276,9 +277,16 @@ plot_sops_summary <- function(
         inherits(data, "markov_avg_sops") &&
         is.null(draw_data)
     ) {
+      method <- attr(data, "method")
+      rerun_hint <- missing_draws_hint(
+        method = method,
+        prediction_fns = "`avg_sops()`",
+        capitalize = TRUE
+      )
       warning(
-        "No stored draws found. Run inferences(..., return_draws = TRUE) ",
-        "to overlay uncertainty on model-derived stacked bar plots.",
+        "No stored draws found. ",
+        rerun_hint,
+        " to overlay uncertainty on model-derived stacked bar plots.",
         call. = FALSE
       )
     }

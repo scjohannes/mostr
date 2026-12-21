@@ -16,7 +16,7 @@ plot_correlation(
   p2_var = NULL,
   facet_var = NULL,
   seed = NULL,
-  n_draws = 100L,
+  n_draws = NULL,
   triangle = c("upper", "full"),
   show_values = TRUE,
   digits = 2,
@@ -71,8 +71,9 @@ their own stratum.}
 
 \item{seed}{Optional random seed for \code{borm} posterior draw selection.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
-\code{NULL} to use all stored draws. Defaults to 100.}
+\item{n_draws}{Number of posterior draws to sample for \code{borm}. \code{NULL} (the
+default) uses all stored posterior draws; pass a positive whole number to
+subsample a large posterior (for example, more than 4,000 draws).}
 
 \item{triangle}{\code{"upper"} to show one triangle or \code{"full"} to show both
 off-diagonal triangles.}

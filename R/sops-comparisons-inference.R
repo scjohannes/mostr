@@ -70,139 +70,210 @@ inferences_avg_comparisons_linear <- function(
   args <- attr(object, "comparison_args")
   avg_args <- attr(object, "avg_args")
   model <- attr(object, "model")
-  newdata_pred <- attr(object, "newdata_pred")
-  newdata_orig <- attr(object, "newdata_orig")
 
-  # Direct matrix reduction for MVN: avoids replaying point SOPs and
-  # materializing `[D * G * T * K]` tidy draw tables.
-  if (
-    identical(method, "mvn") &&
-      can_use_matrix_fast_path(model) &&
-      !is.null(args) &&
-      !is.null(avg_args) &&
-      !is.null(newdata_pred) &&
-      !is.null(newdata_orig)
-  ) {
-    settings <- markov_result_settings(object)
-    rt <- if (identical(args$estimand, "time_in_state")) {
-      compile_real_time_integration_weights(
-        times = avg_args$times,
-        time_map = args$time_map,
-        baseline_time = args$baseline_time,
-        target_times = args$target_times
-      )
-    } else {
-      list(real_time = FALSE)
+  if (identical(method, "mvn")) {
+    if (is.null(args) || is.null(avg_args)) {
+      mostr_abort("Stored comparison arguments are required for inference.")
     }
-    if (!is.null(rt)) {
-      grid <- create_counterfactual_grid(avg_args$variables)
-      baseline_data <- if (isTRUE(attr(object, "newdata_supplied"))) {
-        newdata_orig
+    newdata_pred <- attr(object, "newdata_pred")
+    newdata_orig <- attr(object, "newdata_orig")
+    newdata_supplied <- isTRUE(attr(object, "newdata_supplied"))
+    settings <- markov_result_settings(object)
+    avg_replay <- NULL
+    if (is.null(newdata_pred) || is.null(newdata_orig)) {
+      avg_replay <- replay_result_avg_sops(object, args, conf_level)
+      newdata_pred <- attr(avg_replay, "newdata_pred")
+      newdata_orig <- attr(avg_replay, "newdata_orig")
+      newdata_supplied <- isTRUE(attr(avg_replay, "newdata_supplied"))
+      avg_args <- attr(avg_replay, "avg_args")
+      settings <- markov_result_settings(avg_replay)
+    }
+
+    grid <- create_counterfactual_grid(avg_args$variables)
+    baseline_data <- if (newdata_supplied) {
+      newdata_orig
+    } else {
+      resolve_markov_prediction_data(
+        newdata_orig,
+        id_var = markov_require_id_var(model, settings$id_var),
+        time_var = settings$time_var
+      )
+    }
+    use_real_time <- identical(args$estimand, "time_in_state") &&
+      !is.null(args$time_map)
+    state_sets <- normalize_comparison_state_sets(
+      args$state_sets,
+      summary_state_labels_from_inputs(
+        settings,
+        avg_args$variables,
+        baseline_data,
+        if (use_real_time) args$time_map else NULL,
+        args$baseline_time
+      )
+    )
+
+    can_fast <- can_use_matrix_fast_path(model)
+    rt <- if (can_fast) {
+      if (identical(args$estimand, "time_in_state")) {
+        compile_real_time_integration_weights(
+          times = avg_args$times,
+          time_map = args$time_map,
+          baseline_time = args$baseline_time,
+          target_times = args$target_times
+        )
       } else {
-        resolve_markov_prediction_data(
-          newdata_orig,
-          id_var = markov_require_id_var(model, settings$id_var),
-          time_var = settings$time_var
-        )
+        list(real_time = FALSE)
       }
-      state_sets <- normalize_comparison_state_sets(
-        args$state_sets,
-        summary_state_labels_from_inputs(
-          settings,
-          avg_args$variables,
-          baseline_data,
-          if (identical(args$estimand, "time_in_state")) args$time_map else NULL,
-          args$baseline_time
-        )
-      )
-      beta_draws <- generate_sop_coefficient_draws(
-        model = model,
-        n_draws = n_draws,
-        vcov = vcov
-      )
-      avg_res <- predict_avg_sops_draws_matrix(
-        model = model,
-        newdata_expanded = newdata_pred,
-        grid = grid,
-        variables = avg_args$variables,
-        by = avg_args$by,
-        times = avg_args$times,
-        settings = settings,
-        beta_draws = beta_draws,
-        workers = workers
-      )
-      if (length(avg_res$draw_ids) == 0L) {
-        mostr_abort("All simulation draws failed.")
-      }
-      red <- reduce_avg_sops_draw_matrix(
-        draw_values = avg_res$draw_values,
-        group_setup = avg_res$group_setup,
-        times = avg_res$times,
-        y_levels = avg_res$y_levels,
-        baseline_data = baseline_data,
-        variables = avg_args$variables,
-        by = avg_args$by,
-        settings = settings,
-        mode = "comparison",
-        estimand = args$estimand,
-        state_sets = state_sets,
-        comparison = args$comparison,
-        time_map = if (identical(args$estimand, "time_in_state")) {
-          args$time_map
-        } else {
-          NULL
-        },
-        baseline_time = args$baseline_time,
-        target_times = args$target_times,
-        time_unit = args$time_unit
-      )
-      if (!is.null(red)) {
-        keys <- names(red$cells)
-        idx <- match(
-          sop_draw_cell_key(object, keys),
-          sop_draw_cell_key(red$cells, keys)
-        )
-        if (!anyNA(idx)) {
-          draw_mat <- if (identical(idx, seq_len(ncol(red$draw_values)))) {
-            red$draw_values
-          } else {
-            red$draw_values[, idx, drop = FALSE]
-          }
-          stats <- summarize_sop_draw_matrix(
-            draw_values = draw_mat,
-            conf_level = conf_level,
-            conf_type = conf_type,
-            point_estimates = object$estimate
+    } else {
+      NULL
+    }
+    use_fast_reduce <- can_fast && !is.null(rt)
+
+    key_cols <- setdiff(names(object), inference_columns())
+    object_cells <- as.data.frame(object)[, key_cols, drop = FALSE]
+    object_keys <- sop_draw_cell_key(object_cells, key_cols)
+
+    idx_cache <- NULL
+    cells_cache <- NULL
+    interp_plan <- NULL
+    interp_ready <- FALSE
+
+    eval_batch <- make_avg_sops_mvn_batch_evaluator(
+      model = model,
+      newdata_pred = newdata_pred,
+      grid = grid,
+      variables = avg_args$variables,
+      by = avg_args$by,
+      times = avg_args$times,
+      settings = settings,
+      workers = workers,
+      reduce_batch_fn = function(avg_res) {
+        if (use_fast_reduce) {
+          red <- reduce_avg_sops_draw_matrix(
+            draw_values = avg_res$draw_values,
+            group_setup = avg_res$group_setup,
+            times = avg_res$times,
+            y_levels = avg_res$y_levels,
+            baseline_data = baseline_data,
+            variables = avg_args$variables,
+            by = avg_args$by,
+            settings = settings,
+            mode = "comparison",
+            estimand = args$estimand,
+            state_sets = state_sets,
+            comparison = args$comparison,
+            time_map = if (use_real_time) args$time_map else NULL,
+            baseline_time = args$baseline_time,
+            target_times = args$target_times,
+            time_unit = args$time_unit
           )
-          result <- as.data.frame(object)
-          result$conf.low <- stats$conf.low
-          result$conf.high <- stats$conf.high
-          result$std.error <- stats$std.error
-          for (a in names(attributes(object))) {
-            if (!a %in% c("names", "row.names", "class")) {
-              attr(result, a) <- attr(object, a)
+          if (!is.null(red)) {
+            if (is.null(idx_cache)) {
+              keys <- names(red$cells)
+              idx <- match(
+                sop_draw_cell_key(object, keys),
+                sop_draw_cell_key(red$cells, keys)
+              )
+              if (!anyNA(idx)) {
+                idx_cache <<- idx
+                cells_cache <<- red$cells[idx, , drop = FALSE]
+              }
+            }
+            if (!is.null(idx_cache)) {
+              return(
+                if (identical(idx_cache, seq_len(ncol(red$draw_values)))) {
+                  red$draw_values
+                } else {
+                  red$draw_values[, idx_cache, drop = FALSE]
+                }
+              )
             }
           }
-          attr(result, "n_draws") <- n_draws
-          attr(result, "n_successful") <- length(avg_res$draw_ids)
-          attr(result, "conf_level") <- conf_level
-          attr(result, "conf_type") <- conf_type
-          attr(result, "method") <- "mvn"
-          attr(result, "engine") <- "mvn"
-          if (isTRUE(return_draws)) {
-            attr(result, "draws") <- posterior_draw_matrix_to_df(
-              draw_mat,
-              red$cells[idx, , drop = FALSE],
-              avg_res$draw_ids
-            )
-          } else {
-            attr(result, "draws") <- NULL
-          }
-          class(result) <- class(object)
-          return(result)
+          use_fast_reduce <<- FALSE
         }
+
+        # Tidy fallback reducer: runs inside `run_mvn_rqmc_draws()` directly
+        # on the reduced contrasts.
+        n_batch <- nrow(avg_res$draw_values)
+        ok_idx <- which(!avg_res$crossed_draws & !avg_res$failed_draws)
+        if (length(ok_idx) == 0L) {
+          return(matrix(NA_real_, nrow = n_batch, ncol = nrow(object)))
+        }
+        draws_df <- tidy_avg_sops_batch_draws(avg_res, ok_idx)
+        if (use_real_time) {
+          if (!interp_ready) {
+            if (is.null(avg_replay)) {
+              avg_replay <<- replay_result_avg_sops(object, args, conf_level)
+            }
+            interp_plan <<- prepare_sop_draw_interpolation(
+              avg_replay,
+              time_map = args$time_map,
+              target_times = args$target_times,
+              baseline_time = args$baseline_time
+            )
+            interp_ready <<- TRUE
+          }
+          draws_df <- interpolate_sop_draws(
+            draws = draws_df,
+            time_map = interp_plan$time_map,
+            target_times = interp_plan$target_times,
+            anchor = interp_plan$anchor,
+            normalize = TRUE,
+            extra_states = interp_plan$extra_states,
+            anchor_states = interp_plan$anchor_states
+          )
+        }
+        reduced <- reduce_avg_sop_metric_df(
+          data = draws_df,
+          estimand = args$estimand,
+          state_sets = state_sets,
+          variables = avg_args$variables,
+          by = avg_args$by,
+          comparison = args$comparison,
+          value_col = "estimate",
+          real_time = use_real_time,
+          time_unit = args$time_unit
+        )
+        reduced <- restore_observed_by_names(reduced, avg_args$variables)
+        pack_tidy_draw_matrix(
+          reduced = reduced,
+          object_keys = object_keys,
+          key_cols = key_cols,
+          ok_idx = ok_idx,
+          n_batch = n_batch
+        )
       }
-    }
+    )
+
+    mvn_res <- run_mvn_rqmc_draws(
+      model = model,
+      n_draws = n_draws,
+      vcov = vcov,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      point_estimates = object$estimate,
+      eval_batch_fn = eval_batch,
+      n_cells = nrow(object),
+      workers = workers,
+      keep_draws = isTRUE(return_draws)
+    )
+    res <- finalize_avg_comparison_matrix_inference(
+      object = object,
+      draw_mat = mvn_res$draw_values,
+      cells = cells_cache %||% object_cells,
+      draw_ids = mvn_res$draw_ids,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      return_draws = return_draws,
+      summary_stats = mvn_res$summary,
+      metadata = list(engine = "mvn")
+    )
+    return(attach_mvn_result_attrs(
+      res,
+      mvn_res,
+      conf_level = conf_level,
+      conf_type = conf_type
+    ))
   }
 
   avg <- replay_result_avg_sops(object, args, conf_level)
@@ -246,14 +317,11 @@ inferences_avg_comparisons_linear <- function(
 }
 
 restore_avg_comparison_inference_attrs <- function(result, object, inferred) {
-  for (a in names(attributes(object))) {
-    if (!a %in% c("names", "row.names", "class")) {
-      attr(result, a) <- attr(object, a)
-    }
-  }
+  result <- restore_sops_attrs(result, object)
   for (a in c(
     "n_draws",
     "n_successful",
+    "n_crossed_draws",
     "conf_level",
     "conf_type",
     "method",
@@ -307,82 +375,72 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
         sop_draw_cell_key(tb_plan$cells, keys)
       )
       if (!anyNA(idx)) {
-        beta_draws <- generate_sop_coefficient_draws(
-          model = model,
-          n_draws = n_draws,
-          vcov = vcov
-        )
-        run_mvn_tb <- function(plan) {
-          predict_markov_sops_draws(
+        n_cells_tb <- length(idx)
+        eval_batch <- function(beta_batch) {
+          draw_res <- predict_markov_sops_draws(
             model = model,
-            newdata = plan$newdata_u_pred,
-            times = plan$times,
+            newdata = tb_plan$newdata_u_pred,
+            times = tb_plan$times,
             settings = setup$settings,
-            beta_draws = beta_draws,
+            beta_draws = beta_batch,
             workers = workers,
+            drop_crossed = TRUE,
             chunk_reducer = function(arr, ids, pos) {
-              reduce_time_benefit_chunk_matrix(arr, plan)
+              mat <- reduce_time_benefit_chunk_matrix(arr, tb_plan)
+              if (identical(idx, seq_len(ncol(mat)))) {
+                mat
+              } else {
+                mat[, idx, drop = FALSE]
+              }
             }
           )
+          unpack_mvn_draw_chunks(draw_res, nrow(beta_batch), n_cells_tb)
         }
-        draw_res <- tryCatch(
-          run_mvn_tb(tb_plan),
-          mostr_crossed_thresholds = function(e) {
-            if (tb_plan$U_base < nrow(setup$baseline_data)) {
-              full_plan <- build_time_benefit_plan(
-                model = model,
-                setup = setup,
-                comparison = args$comparison,
-                time_map = args$time_map,
-                baseline_time = args$baseline_time,
-                target_times = args$target_times,
-                time_unit = args$time_unit,
-                include_re = FALSE,
-                deduplicate_baseline = FALSE
-              )
-              return(run_mvn_tb(full_plan))
-            }
-            mostr_abort(e)
-          }
+        mvn_res <- run_mvn_rqmc_draws(
+          model = model,
+          n_draws = n_draws,
+          vcov = vcov,
+          conf_level = conf_level,
+          conf_type = conf_type,
+          point_estimates = object$estimate,
+          eval_batch_fn = eval_batch,
+          n_cells = n_cells_tb,
+          workers = workers,
+          keep_draws = isTRUE(return_draws)
         )
-        if (draw_res$n_successful == 0L) {
-          mostr_abort("All simulation draws failed.")
-        }
-        draw_mat <- do.call(rbind, draw_res$chunks)
-        if (!identical(idx, seq_len(ncol(draw_mat)))) {
-          draw_mat <- draw_mat[, idx, drop = FALSE]
-        }
-        return(finalize_avg_comparison_matrix_inference(
+        res <- finalize_avg_comparison_matrix_inference(
           object = object,
-          draw_mat = draw_mat,
+          draw_mat = mvn_res$draw_values,
           cells = tb_plan$cells[idx, , drop = FALSE],
-          draw_ids = draw_res$draw_ids,
+          draw_ids = mvn_res$draw_ids,
           conf_level = conf_level,
           conf_type = conf_type,
           return_draws = return_draws,
-          metadata = list(
-            n_draws = n_draws,
-            n_successful = draw_res$n_successful,
-            conf_level = conf_level,
-            conf_type = conf_type,
-            method = "mvn",
-            engine = "mvn"
-          )
+          summary_stats = mvn_res$summary,
+          metadata = list(engine = "mvn")
+        )
+        return(attach_mvn_result_attrs(
+          res,
+          mvn_res,
+          conf_level = conf_level,
+          conf_type = conf_type
         ))
       }
     }
   }
 
-  beta_draws <- generate_sop_coefficient_draws(
-    model = model,
-    n_draws = n_draws,
-    vcov = vcov
-  )
+  key_cols <- setdiff(names(object), inference_columns())
+  object_cells <- as.data.frame(object)[, key_cols, drop = FALSE]
+  object_keys <- sop_draw_cell_key(object_cells, key_cols)
+  n_rows_tb <- nrow(object)
 
   chunk_reducer <- function(arr, ids, pos) {
     n_c <- dim(arr)[1L]
-    pieces <- vector("list", n_c)
+    mat <- matrix(NA_real_, nrow = n_c, ncol = n_rows_tb)
     for (b in seq_len(n_c)) {
+      if (anyNA(arr[b, , , ])) {
+        next
+      }
       draw_b <- reduce_time_benefit_array_for_setup(
         sops_array = slice_draw_3d(arr, b),
         setup = setup,
@@ -393,40 +451,60 @@ inferences_avg_comparisons_time_benefit_simulation <- function(
         baseline_time = args$baseline_time,
         target_times = args$target_times
       )
-      draw_b$draw_id <- ids[b]
-      pieces[[b]] <- draw_b
+      idx_b <- match(object_keys, sop_draw_cell_key(draw_b, key_cols))
+      if (anyNA(idx_b)) {
+        mostr_abort(
+          "A simulation draw did not return every requested comparison cell."
+        )
+      }
+      mat[b, ] <- draw_b$estimate[idx_b]
     }
-    bind_rows_fill(pieces)
+    mat
   }
 
-  draw_res <- predict_markov_sops_draws(
+  eval_batch <- function(beta_batch) {
+    draw_res <- predict_markov_sops_draws(
+      model = model,
+      newdata = setup$newdata_pred,
+      times = setup$times,
+      settings = setup$settings,
+      beta_draws = beta_batch,
+      workers = workers,
+      chunk_reducer = chunk_reducer,
+      drop_crossed = TRUE
+    )
+    unpack_mvn_draw_chunks(draw_res, nrow(beta_batch), n_rows_tb)
+  }
+
+  mvn_res <- run_mvn_rqmc_draws(
     model = model,
-    newdata = setup$newdata_pred,
-    times = setup$times,
-    settings = setup$settings,
-    beta_draws = beta_draws,
+    n_draws = n_draws,
+    vcov = vcov,
+    conf_level = conf_level,
+    conf_type = conf_type,
+    point_estimates = object$estimate,
+    eval_batch_fn = eval_batch,
+    n_cells = n_rows_tb,
     workers = workers,
-    chunk_reducer = chunk_reducer
+    keep_draws = isTRUE(return_draws)
   )
 
-  if (draw_res$n_successful == 0L) {
-    mostr_abort("All simulation draws failed.")
-  }
-  draws_df <- bind_rows_fill(draw_res$chunks)
-  finalize_avg_comparison_draw_inference(
+  res <- finalize_avg_comparison_matrix_inference(
     object = object,
-    draws_df = draws_df,
+    draw_mat = mvn_res$draw_values,
+    cells = object_cells,
+    draw_ids = mvn_res$draw_ids,
     conf_level = conf_level,
     conf_type = conf_type,
     return_draws = return_draws,
-    metadata = list(
-      n_draws = n_draws,
-      n_successful = draw_res$n_successful,
-      conf_level = conf_level,
-      conf_type = conf_type,
-      method = "mvn",
-      engine = "mvn"
-    )
+    summary_stats = mvn_res$summary,
+    metadata = list(engine = "mvn")
+  )
+  attach_mvn_result_attrs(
+    res,
+    mvn_res,
+    conf_level = conf_level,
+    conf_type = conf_type
   )
 }
 
@@ -869,7 +947,6 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
             n_boot = n_boot,
             n_successful = nrow(draw_mat),
             conf_level = conf_level,
-            method = "bootstrap",
             engine = "fwb",
             fwb_weight_type = "exponential",
             fwb_weight_scale = "cluster_mean_1"
@@ -1154,7 +1231,6 @@ inferences_avg_comparisons_time_benefit_bootstrap <- function(
       n_boot = n_boot,
       n_successful = length(boot_results),
       conf_level = conf_level,
-      method = "bootstrap",
       # The stored name of the resampling scheme.
       engine = if (method == "fwb") "fwb" else "standard",
       fwb_weight_type = if (method == "fwb") "exponential" else NULL,
@@ -1275,23 +1351,21 @@ finalize_avg_comparison_matrix_inference <- function(
   conf_level,
   conf_type,
   return_draws,
-  metadata
+  metadata,
+  summary_stats = NULL
 ) {
-  stats <- summarize_sop_draw_matrix(
-    draw_values = draw_mat,
-    conf_level = conf_level,
-    conf_type = conf_type,
-    point_estimates = object$estimate
-  )
+  stats <- summary_stats %||%
+    summarize_sop_draw_matrix(
+      draw_values = draw_mat,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      point_estimates = object$estimate
+    )
   result <- as.data.frame(object)
   result$conf.low <- stats$conf.low
   result$conf.high <- stats$conf.high
   result$std.error <- stats$std.error
-  for (a in names(attributes(object))) {
-    if (!a %in% c("names", "row.names", "class")) {
-      attr(result, a) <- attr(object, a)
-    }
-  }
+  result <- restore_sops_attrs(result, object)
   for (nm in names(metadata)) {
     if (!is.null(metadata[[nm]])) {
       attr(result, nm) <- metadata[[nm]]
@@ -1306,7 +1380,6 @@ finalize_avg_comparison_matrix_inference <- function(
   } else {
     attr(result, "draws") <- NULL
   }
-  class(result) <- class(object)
   result
 }
 
@@ -1327,11 +1400,7 @@ finalize_avg_comparison_draw_inference <- function(
     point_estimates = as.data.frame(object)
   )
   result <- merge_comparison_ci(as.data.frame(object), ci, group_cols)
-  for (a in names(attributes(object))) {
-    if (!a %in% c("names", "row.names", "class")) {
-      attr(result, a) <- attr(object, a)
-    }
-  }
+  result <- restore_sops_attrs(result, object)
   for (nm in names(metadata)) {
     if (!is.null(metadata[[nm]])) {
       attr(result, nm) <- metadata[[nm]]
@@ -1339,7 +1408,8 @@ finalize_avg_comparison_draw_inference <- function(
   }
   if (isTRUE(return_draws)) {
     attr(result, "draws") <- draws_df
+  } else {
+    attr(result, "draws") <- NULL
   }
-  class(result) <- class(object)
   result
 }

@@ -61,13 +61,15 @@ fit <- mostm(
   absorb = "8"
 )
 
-# Average SOPs under control and under treatment, with 20 draws of the
-# coefficients; use 1000 or more in an analysis
-sops_by_arm <- inferences(
-  avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
-  method = "mvn",
+# Average SOPs under control and under treatment, retaining 20 draws of the
+# coefficients (leave n_draws = NULL for the default 4096 draws in an analysis)
+sops_by_arm <- avg_sops(
+  fit,
+  variables = list(tx = c(0, 1)),
+  times = 1:14,
   n_draws = 20,
-  seed = 1
+  seed = 1,
+  return_draws = TRUE
 )
 
 # One row per draw and result row; the column draw holds the draw's value

@@ -154,7 +154,8 @@ test_that("factor visit orm SOP interpolation uses absorbing state", {
   sop_visit <- avg_sops(
     fit,
     variables = list(tx = c(0, 1)),
-    times = names(case$visit_days)
+    times = names(case$visit_days),
+    ci = FALSE
   )
   expect_equal(
     as.character(attr(sop_visit, "avg_args")$times),

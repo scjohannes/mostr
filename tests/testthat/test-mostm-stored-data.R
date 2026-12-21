@@ -388,10 +388,10 @@ test_that("missing values leave complete starting profiles of the fitted patient
     case$check(fit, data, profiles)
 
     # The SOP functions predict from exactly these profiles.
-    individual <- do.call(sops, c(list(fit), sop_args))
+    individual <- do.call(sops, c(list(fit, ci = FALSE), sop_args))
     average <- do.call(
       avg_sops,
-      c(list(fit, variables = list(tx = c(0, 1))), sop_args)
+      c(list(fit, variables = list(tx = c(0, 1)), ci = FALSE), sop_args)
     )
     comparison <- do.call(
       avg_comparisons,
@@ -400,7 +400,8 @@ test_that("missing values leave complete starting profiles of the fitted patient
           fit,
           variables = list(tx = c(0, 1)),
           estimand = "sop",
-          state_sets = list(low = 1:2)
+          state_sets = list(low = 1:2),
+          ci = FALSE
         ),
         sop_args
       )
@@ -579,7 +580,7 @@ test_that("SOP functions keep the stored refit data and number supplied newdata 
     list(
       label = "avg_sops() on the stored starting profiles",
       run = function() {
-        do.call(avg_sops, c(list(fit, variables = list(tx = c(0, 1))), sop_args))
+        do.call(avg_sops, c(list(fit, variables = list(tx = c(0, 1)), ci = FALSE), sop_args))
       },
       rowid = NULL,
       warning = NULL
@@ -587,7 +588,7 @@ test_that("SOP functions keep the stored refit data and number supplied newdata 
     list(
       label = "sops() on newdata, fixed prediction profiles",
       run = function() {
-        do.call(sops, c(list(fit, newdata = profiles_without_id(3, 99)), sop_args))
+        do.call(sops, c(list(fit, newdata = profiles_without_id(3, 99), ci = FALSE), sop_args))
       },
       rowid = seq_len(3),
       warning = "fixed prediction profiles",
@@ -603,7 +604,8 @@ test_that("SOP functions keep the stored refit data and number supplied newdata 
             list(
               fit,
               newdata = profiles_without_id(4, 100 + seq_len(4)),
-              variables = list(tx = c(0, 1))
+              variables = list(tx = c(0, 1)),
+              ci = FALSE
             ),
             sop_args
           )
@@ -702,7 +704,7 @@ test_that("FWB inference on SOPs for each profile works with every frequentist e
 
   for (engine in names(fits)) {
     fit <- fits[[engine]]
-    individual <- do.call(sops, c(list(fit), sop_args[[engine]]))
+    individual <- do.call(sops, c(list(fit, ci = FALSE), sop_args[[engine]]))
     withr::with_seed(10041, {
       individual_ci <- do.call(
         inferences,
@@ -731,7 +733,8 @@ test_that("FWB inference on SOPs for each profile works with every frequentist e
   grouped <- sops(
     fits$orm,
     by = "sex",
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   withr::local_seed(10061)
   grouped_ci <- inferences(
@@ -752,7 +755,10 @@ test_that("FWB inference on SOPs for each profile works with every frequentist e
 
 test_that("sops() on the stored patients returns no internal bookkeeping columns", {
   cell <- grid_cell("orm")
-  result <- do.call(sops, c(list(grid_fit(cell)), grid_public_args(cell)))
+  result <- do.call(
+    sops,
+    c(list(grid_fit(cell), ci = FALSE), grid_public_args(cell))
+  )
   expect_false(any(startsWith(names(result), ".markov_")))
   inferred <- inferences(result, method = "delta", vcov = "conditional")
   expect_false(any(startsWith(names(inferred), ".markov_")))

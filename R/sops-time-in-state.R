@@ -203,21 +203,23 @@ time_in_state_without_draws <- function(result, source) {
   if (length(columns) == 0L) {
     return(result)
   }
-  rerun <- if (identical(attr(source, "method"), "posterior")) {
-    paste0(
-      "rerun `sops()` or `avg_sops()` with `return_draws = TRUE`, or use ",
-      "`state_time()` or `avg_state_time()`."
-    )
-  } else {
-    "rerun `inferences()` with `return_draws = TRUE`."
+  method <- attr(source, "method")
+  rerun <- missing_draws_hint(
+    method = method,
+    prediction_fns = "`sops()` or `avg_sops()`",
+    capitalize = FALSE
+  )
+  if (method %in% c("posterior", "mvn")) {
+    rerun <- paste0(rerun, ", or use `state_time()` or `avg_state_time()`")
   }
   warning(
-    "`time_in_state()` found uncertainty columns but no stored draws, and ",
+    "Found uncertainty columns but no stored draws, and ",
     "the limits of a total cannot be computed from the limits of its SOPs. ",
     "The totals have NA `",
     paste(columns, collapse = "`, `"),
     "`. To compute them, ",
     rerun,
+    ".",
     call. = FALSE
   )
   for (column in columns) {

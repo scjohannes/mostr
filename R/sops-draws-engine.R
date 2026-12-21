@@ -303,12 +303,13 @@ predict_markov_sops_draws <- function(
   beta_draws = NULL,
   draw_indices = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   draw_chunk_size = NULL,
   workers = NULL,
   rows_prepared = FALSE,
-  chunk_reducer = NULL
+  chunk_reducer = NULL,
+  drop_crossed = FALSE
 ) {
   if (!rows_prepared) {
     stop_absorbing_start(newdata, settings, source = "rows")
@@ -349,7 +350,8 @@ predict_markov_sops_draws <- function(
       beta_draws = beta_draws,
       draw_chunk_size = draw_chunk_size,
       workers = workers,
-      chunk_reducer = chunk_reducer
+      chunk_reducer = chunk_reducer,
+      drop_crossed = drop_crossed
     ))
   }
 
@@ -361,7 +363,8 @@ predict_markov_sops_draws <- function(
     beta_draws = beta_draws,
     draw_chunk_size = draw_chunk_size,
     workers = workers,
-    chunk_reducer = chunk_reducer
+    chunk_reducer = chunk_reducer,
+    drop_crossed = drop_crossed
   )
 }
 
@@ -426,7 +429,7 @@ predict_borm_sops_draws <- function(
   settings,
   draw_indices = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   draw_chunk_size = NULL,
   workers = NULL,
@@ -1115,7 +1118,8 @@ predict_mvn_sops_draws_native <- function(
   workers = NULL,
   chunk_reducer = NULL,
   allow_split = TRUE,
-  allow_dedup = TRUE
+  allow_dedup = TRUE,
+  drop_crossed = FALSE
 ) {
   validate_fast_previous_state_support(model, settings)
   n_threads <- mostr_resolve_threads(
@@ -1159,6 +1163,7 @@ predict_mvn_sops_draws_native <- function(
         draw_chunk_size = draw_chunk_size
       )
       split_failed <- FALSE
+      crossed_flags <- logical(n_total_draws)
       chunk_values <- vector("list", length(pos_chunks))
       for (ci in seq_along(pos_chunks)) {
         pos <- pos_chunks[[ci]]
@@ -1169,9 +1174,13 @@ predict_mvn_sops_draws_native <- function(
           beta_draws = beta_draws[pos, , drop = FALSE],
           n_threads = n_threads
         )
-        if (any(res$has_na) || any(res$crossed_draws)) {
+        if (any(res$has_na) || (!isTRUE(drop_crossed) && any(res$crossed_draws))) {
           split_failed <- TRUE
           break
+        }
+        if (isTRUE(drop_crossed) && any(res$crossed_draws)) {
+          crossed_flags[pos] <- as.logical(res$crossed_draws)
+          res$values[res$crossed_draws, , , ] <- NA_real_
         }
         P_chunk <- if (is_reduced) {
           res$values[, dedup$map, , , drop = FALSE]
@@ -1195,11 +1204,12 @@ predict_mvn_sops_draws_native <- function(
           return(list(
             chunks = chunk_values,
             draw_ids = draw_ids,
-            n_successful = n_total_draws,
+            n_successful = sum(!crossed_flags),
+            crossed_draws = crossed_flags,
             times = split_plan$times
           ))
         }
-        return(assemble_4d_chunks(
+        out_arr <- assemble_4d_chunks(
           chunk_values,
           pos_chunks,
           n_total_draws,
@@ -1207,7 +1217,11 @@ predict_mvn_sops_draws_native <- function(
           n_times_s,
           n_states_s,
           list(draw_ids, rownames(newdata), split_plan$times, split_plan$y_levels)
-        ))
+        )
+        if (isTRUE(drop_crossed)) {
+          attr(out_arr, "crossed_draws") <- crossed_flags
+        }
+        return(out_arr)
       }
       return(predict_mvn_sops_draws_native(
         model = model,
@@ -1219,7 +1233,8 @@ predict_mvn_sops_draws_native <- function(
         workers = workers,
         chunk_reducer = chunk_reducer,
         allow_split = FALSE,
-        allow_dedup = FALSE
+        allow_dedup = FALSE,
+        drop_crossed = drop_crossed
       ))
     }
   }
@@ -1463,8 +1478,11 @@ predict_mvn_sops_draws_native <- function(
       }
     }
 
-    if (any(acc$crossed_draws)) {
+    if (any(acc$crossed_draws) && !isTRUE(drop_crossed)) {
       return(list(value = NULL, accumulator = acc))
+    }
+    if (isTRUE(drop_crossed) && any(acc$crossed_draws[pos])) {
+      P_chunk_u[acc$crossed_draws[pos], , , ] <- NA_real_
     }
     P_chunk <- if (is_reduced) {
       P_chunk_u[, dedup$map, , , drop = FALSE]
@@ -1490,7 +1508,7 @@ predict_mvn_sops_draws_native <- function(
   merged_acc <- merge_crossed_draw_accumulators(
     lapply(chunk_outputs, `[[`, "accumulator")
   )
-  if (any(merged_acc$crossed_draws)) {
+  if (any(merged_acc$crossed_draws) && !isTRUE(drop_crossed)) {
     if (is_reduced) {
       return(predict_mvn_sops_draws_native(
         model = model,
@@ -1513,11 +1531,12 @@ predict_mvn_sops_draws_native <- function(
     return(list(
       chunks = chunk_values,
       draw_ids = draw_ids,
-      n_successful = n_total_draws,
+      n_successful = sum(!merged_acc$crossed_draws),
+      crossed_draws = merged_acc$crossed_draws,
       times = setup$times
     ))
   }
-  assemble_4d_chunks(
+  out_arr <- assemble_4d_chunks(
     chunk_values,
     pos_chunks,
     n_total_draws,
@@ -1526,6 +1545,10 @@ predict_mvn_sops_draws_native <- function(
     n_states,
     list(draw_ids, rownames(newdata), setup$times, setup$y_levels)
   )
+  if (isTRUE(drop_crossed)) {
+    attr(out_arr, "crossed_draws") <- merged_acc$crossed_draws
+  }
+  out_arr
 }
 
 # --- Track 2: Pure-R Frequentist MVN Draws (`use_r_engine = TRUE` or custom) -
@@ -1538,7 +1561,8 @@ predict_mvn_sops_draws_pure_r <- function(
   beta_draws,
   draw_chunk_size = NULL,
   workers = NULL,
-  chunk_reducer = NULL
+  chunk_reducer = NULL,
+  drop_crossed = FALSE
 ) {
   n_total_draws <- nrow(beta_draws)
   draw_ids <- seq_len(n_total_draws)
@@ -1604,7 +1628,7 @@ predict_mvn_sops_draws_pure_r <- function(
       }
     }
 
-    if (any(vapply(crossed_list, Negate(is.null), logical(1)))) {
+    if (!isTRUE(drop_crossed) && any(vapply(crossed_list, Negate(is.null), logical(1)))) {
       return(list(
         value = NULL,
         ok_ids = integer(),
@@ -1645,19 +1669,24 @@ predict_mvn_sops_draws_pure_r <- function(
     workers = workers
   )
 
-  # Report crossed cut-points across all draws if any draw crossed.
+  # Report crossed cut-points across all draws if any draw crossed (unless
+  # caller requested dropping crossed MVN draws).
   all_crossed <- vector("list", n_total_draws)
+  crossed_flags <- logical(n_total_draws)
   for (out in chunk_outputs) {
     for (k in seq_along(out$pos)) {
       if (!is.null(out$crossed[[k]])) {
         all_crossed[[out$pos[k]]] <- out$crossed[[k]]
+        crossed_flags[out$pos[k]] <- TRUE
       }
     }
   }
-  stop_crossed_threshold_draws(all_crossed, "simulation draws", "draw")
+  if (!isTRUE(drop_crossed)) {
+    stop_crossed_threshold_draws(all_crossed, "simulation draws", "draw")
+  }
 
   ok_ids <- unlist(lapply(chunk_outputs, `[[`, "ok_ids"), use.names = FALSE)
-  if (length(ok_ids) == 0L) {
+  if (length(ok_ids) == 0L && (!isTRUE(drop_crossed) || !any(crossed_flags))) {
     mostr_abort("All simulation draws failed.")
   }
 
@@ -1670,6 +1699,7 @@ predict_mvn_sops_draws_pure_r <- function(
       chunks = non_null_chunks,
       draw_ids = ok_ids,
       n_successful = length(ok_ids),
+      crossed_draws = crossed_flags,
       times = resolved_times
     ))
   }
@@ -1684,6 +1714,9 @@ predict_mvn_sops_draws_pure_r <- function(
     n_c <- dim(chunk_arr)[1L]
     out_arr[cursor:(cursor + n_c - 1L), , , ] <- chunk_arr
     cursor <- cursor + n_c
+  }
+  if (isTRUE(drop_crossed)) {
+    attr(out_arr, "crossed_draws") <- crossed_flags
   }
   out_arr
 }
@@ -1942,7 +1975,8 @@ run_collapsed_freq_avg_draws <- function(
   beta_draws = NULL,
   Gamma = NULL,
   draw_chunk_size = NULL,
-  n_threads = 1L
+  n_threads = 1L,
+  drop_crossed = FALSE
 ) {
   validate_fast_previous_state_support(model, settings)
   is_point <- is.null(beta_draws)
@@ -2234,8 +2268,11 @@ run_collapsed_freq_avg_draws <- function(
       }
     }
 
-    if (any(acc$crossed_draws)) {
+    if (any(acc$crossed_draws) && !isTRUE(drop_crossed)) {
       return(list(value = NULL, accumulator = acc))
+    }
+    if (isTRUE(drop_crossed) && any(acc$crossed_draws[pos])) {
+      P_chunk[acc$crossed_draws[pos], , , ] <- NA_real_
     }
     value <- reduce_chain_draw_array_weighted(
       P_chunk,
@@ -2250,7 +2287,7 @@ run_collapsed_freq_avg_draws <- function(
   merged_acc <- merge_crossed_draw_accumulators(
     lapply(chunk_outputs, `[[`, "accumulator")
   )
-  if (any(merged_acc$crossed_draws)) {
+  if (any(merged_acc$crossed_draws) && !isTRUE(drop_crossed)) {
     abort_if_crossed_draws(merged_acc)
   }
   chunk_values <- lapply(chunk_outputs, `[[`, "value")
@@ -2263,7 +2300,8 @@ run_collapsed_freq_avg_draws <- function(
   list(
     draw_values = draw_values,
     times = setup_init$times,
-    draw_ids = draw_ids
+    draw_ids = draw_ids,
+    crossed_draws = merged_acc$crossed_draws
   )
 }
 
@@ -2736,10 +2774,11 @@ predict_avg_sops_draws_matrix <- function(
   include_re = FALSE,
   workers = NULL,
   Gamma = NULL,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   draw_chunk_size = NULL,
-  weights = NULL
+  weights = NULL,
+  drop_crossed = FALSE
 ) {
   y_levels <- settings$y_levels
   time_res <- resolve_sop_times(
@@ -2854,7 +2893,9 @@ predict_avg_sops_draws_matrix <- function(
         times = resolved_times,
         y_levels = y_levels,
         draw_ids = 1L,
-        n_successful = 1L
+        n_successful = 1L,
+        crossed_draws = FALSE,
+        failed_draws = FALSE
       ))
     }
 
@@ -2892,7 +2933,8 @@ predict_avg_sops_draws_matrix <- function(
         beta_draws = beta_draws,
         draw_chunk_size = draw_chunk_size,
         workers = workers,
-        chunk_reducer = chunk_reducer
+        chunk_reducer = chunk_reducer,
+        drop_crossed = drop_crossed
       )
     } else {
       predict_mvn_sops_draws_native(
@@ -2905,18 +2947,39 @@ predict_avg_sops_draws_matrix <- function(
         workers = workers,
         chunk_reducer = chunk_reducer,
         allow_split = allow_split,
-        allow_dedup = allow_dedup
+        allow_dedup = allow_dedup,
+        drop_crossed = drop_crossed
       )
+    }
+    n_cells_out <- group_setup$n_groups * length(draw_res$times) * length(y_levels)
+    if (isTRUE(drop_crossed) && !is_borm && !is_point) {
+      n_tot <- nrow(beta_draws)
+      unpacked <- unpack_mvn_draw_chunks(draw_res, n_tot, n_cells_out)
+      dv <- unpacked$draw_values
+      rownames(dv) <- seq_len(n_tot)
+      return(list(
+        draw_values = dv,
+        group_setup = group_setup,
+        times = draw_res$times,
+        y_levels = y_levels,
+        draw_ids = seq_len(n_tot),
+        n_successful = sum(!unpacked$crossed & !unpacked$failed),
+        crossed_draws = unpacked$crossed,
+        failed_draws = unpacked$failed
+      ))
     }
     dv <- do.call(rbind, draw_res$chunks)
     rownames(dv) <- draw_res$draw_ids
+    n_out_draws <- length(draw_res$draw_ids)
     list(
       draw_values = dv,
       group_setup = group_setup,
       times = draw_res$times,
       y_levels = y_levels,
       draw_ids = draw_res$draw_ids,
-      n_successful = draw_res$n_successful
+      n_successful = draw_res$n_successful,
+      crossed_draws = draw_res$crossed_draws %||% rep(FALSE, n_out_draws),
+      failed_draws = rep(FALSE, n_out_draws)
     )
   }
 
@@ -3001,6 +3064,7 @@ predict_avg_sops_draws_matrix <- function(
       }
 
       split_failed <- FALSE
+      crossed_flags <- logical(n_total_draws)
       chunk_mats <- vector("list", length(pos_chunks))
       for (ci in seq_along(pos_chunks)) {
         pos <- pos_chunks[[ci]]
@@ -3031,12 +3095,21 @@ predict_avg_sops_draws_matrix <- function(
           chain_weights = collapse$chain_weights,
           n_threads = if (is_point) 1L else n_threads
         )
-        if (any(res$has_na) || any(res$crossed_draws)) {
+        if (
+          any(res$has_na) ||
+            (!(isTRUE(drop_crossed) && !is_borm && !is_point) &&
+              any(res$crossed_draws))
+        ) {
           split_failed <- TRUE
           break
         }
         arr_perm <- aperm(res$values, c(1L, 3L, 4L, 2L))
-        chunk_mats[[ci]] <- matrix(as.numeric(arr_perm), nrow = length(pos))
+        mat_ci <- matrix(as.numeric(arr_perm), nrow = length(pos))
+        if (isTRUE(drop_crossed) && !is_borm && !is_point && any(res$crossed_draws)) {
+          crossed_flags[pos] <- as.logical(res$crossed_draws)
+          mat_ci[res$crossed_draws, ] <- NA_real_
+        }
+        chunk_mats[[ci]] <- mat_ci
       }
       if (!split_failed) {
         dv <- if (length(chunk_mats) == 1L) {
@@ -3051,7 +3124,9 @@ predict_avg_sops_draws_matrix <- function(
           times = split_plan$times,
           y_levels = y_levels,
           draw_ids = draw_ids,
-          n_successful = n_total_draws
+          n_successful = sum(!crossed_flags),
+          crossed_draws = crossed_flags,
+          failed_draws = rep(FALSE, n_total_draws)
         ))
       }
       return(run_uncollapsed_fallback(allow_split = FALSE, allow_dedup = FALSE))
@@ -3085,19 +3160,23 @@ predict_avg_sops_draws_matrix <- function(
           beta_draws = beta_draws,
           Gamma = Gamma,
           draw_chunk_size = draw_chunk_size,
-          n_threads = if (is_point) 1L else n_threads
+          n_threads = if (is_point) 1L else n_threads,
+          drop_crossed = isTRUE(drop_crossed) && !is_point
         )
       },
       mostr_crossed_thresholds = function(e) NULL
     )
     if (!is.null(res)) {
+      crossed_out <- res$crossed_draws %||% rep(FALSE, length(res$draw_ids))
       return(list(
         draw_values = res$draw_values,
         group_setup = group_setup,
         times = res$times,
         y_levels = y_levels,
         draw_ids = res$draw_ids,
-        n_successful = length(res$draw_ids)
+        n_successful = sum(!crossed_out),
+        crossed_draws = crossed_out,
+        failed_draws = rep(FALSE, length(res$draw_ids))
       ))
     }
   }

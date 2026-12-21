@@ -120,7 +120,7 @@ test_that("draw-based intervals by the compared variable match each group's own 
 
 test_that("avg_sops() grouped by a copy of the variable it sets uses the observed values", {
   case <- make_comparisons_case()
-  args <- list(times = 1:4, variables = list(tx = c(0, 1)))
+  args <- list(times = 1:4, variables = list(tx = c(0, 1)), ci = FALSE)
   # `by = "tx"` itself is refused (row P25 of test-refusals.R), and the message
   # suggests this workaround: group by a copy of the observed treatment.
   profiles <- case$profiles
@@ -142,12 +142,13 @@ test_that("avg_sops() grouped by a copy of the variable it sets uses the observe
 
 test_that("avg_sops() by treatment without `variables` still groups by observed value", {
   case <- make_comparisons_case()
-  out <- avg_sops(case$model, newdata = case$profiles, times = 1:4, by = "tx")
+  out <- avg_sops(case$model, newdata = case$profiles, times = 1:4, by = "tx", ci = FALSE)
   for (value in c(0, 1)) {
     expected <- avg_sops(
       case$model,
       newdata = case$profiles[case$profiles$tx == value, ],
-      times = 1:4
+      times = 1:4,
+      ci = FALSE
     )
     got <- out[out$tx == value, , drop = FALSE]
     key <- function(x) paste(x$time, x$state)
@@ -159,7 +160,7 @@ test_that("`by` with the compared variable and another column, and ratios, use o
   skip_on_cran()
   case <- make_comparisons_case()
   for (estimand in c("sop", "time_in_state")) {
-    args <- c(comparison_estimand_args(estimand), list(comparison = "ratio"))
+    args <- c(comparison_estimand_args(estimand), list(comparison = "ratio", ci = FALSE))
     out <- do.call(
       avg_comparisons,
       c(list(case$model, newdata = case$profiles, by = c("tx", "marker")), args)
@@ -206,7 +207,7 @@ test_that("resampling by the compared variable matches grouping by a copied colu
   )
   args <- c(
     comparison_estimand_args("time_in_state"),
-    list(time_map = case$time_map)
+    list(time_map = case$time_map, ci = FALSE)
   )
   for (method in c("fwb", "bootstrap")) {
     out <- inferences(
@@ -248,7 +249,8 @@ test_that("avg_state_time() refuses `by` on the variable it sets", {
     case$model,
     newdata = case$profiles,
     by = "tx",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   expect_setequal(unique(out$tx), c(0, 1))
 })

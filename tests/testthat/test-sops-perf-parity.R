@@ -567,10 +567,15 @@ test_that("mostr.threads option validation and OMP env clamping work", {
   })
 })
 
-test_that("cpp_summarize_draw_matrix is bit-exact 1T == 4T and matches pure R", {
-  withr::local_envvar(c(OMP_NUM_THREADS = NA, OMP_THREAD_LIMIT = NA))
+test_that("cpp_summarize_draw_matrix is bit-exact across threads and matches pure R", {
+  # On CRAN, respect OpenMP env caps and use at most 2 threads per CRAN policy.
+  on_cran <- !identical(Sys.getenv("NOT_CRAN"), "true")
+  if (!on_cran) {
+    withr::local_envvar(c(OMP_NUM_THREADS = NA, OMP_THREAD_LIMIT = NA))
+  }
+  n_par <- if (on_cran) 2L else 4L
 
-  # Deterministic 19 x 32 matrix (n_cols >= 16 triggers OpenMP loop at 4T).
+  # Deterministic 19 x 32 matrix (n_cols >= 16 triggers OpenMP loop).
   n_d <- 19L
   n_c <- 32L
   idx <- seq_len(n_d * n_c)
@@ -600,17 +605,17 @@ test_that("cpp_summarize_draw_matrix is bit-exact 1T == 4T and matches pure R", 
         1L,
         mode
       )
-      res_4t <- mostr:::cpp_summarize_draw_matrix(
+      res_par <- mostr:::cpp_summarize_draw_matrix(
         mat,
         alpha,
         is_perc,
         crit,
         if (is_perc) numeric() else pts,
-        4L,
+        n_par,
         mode
       )
-      if (!identical(res_4t, res_1t)) {
-        problems <- c(problems, paste0("1T!=4T mode=", mode, " perc=", is_perc))
+      if (!identical(res_par, res_1t)) {
+        problems <- c(problems, paste0("1T!=", n_par, "T mode=", mode, " perc=", is_perc))
       }
 
       res_r <- perf_with_r_engine(mostr:::summarize_draw_matrix_native(
@@ -654,13 +659,13 @@ test_that("orm PO parity against pure-R engine (discrete, base*time, base*yprev,
   for (nm in c("po_disc", "po_cont_vis", "po_cont_yprev", "order2")) {
     m <- orms[[nm]]
     perf_expect_parity(
-      perf_with_compiled(sops(m, newdata = prof, times = times)),
-      perf_with_r_engine(sops(m, newdata = prof, times = times)),
+      perf_with_compiled(sops(m, newdata = prof, times = times, ci = FALSE)),
+      perf_with_r_engine(sops(m, newdata = prof, times = times, ci = FALSE)),
       label = paste(nm, "sops")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_sops(m, newdata = prof, times = times)),
-      perf_with_r_engine(avg_sops(m, newdata = prof, times = times)),
+      perf_with_compiled(avg_sops(m, newdata = prof, times = times, ci = FALSE)),
+      perf_with_r_engine(avg_sops(m, newdata = prof, times = times, ci = FALSE)),
       label = paste(nm, "avg_sops")
     )
     perf_expect_parity(
@@ -669,30 +674,32 @@ test_that("orm PO parity against pure-R engine (discrete, base*time, base*yprev,
         newdata = prof,
         variables = list(tx = c(0, 1)),
         by = "marker",
-        times = times
+        times = times,
+        ci = FALSE
       )),
       perf_with_r_engine(avg_sops(
         m,
         newdata = prof,
         variables = list(tx = c(0, 1)),
         by = "marker",
-        times = times
+        times = times,
+        ci = FALSE
       )),
       label = paste(nm, "avg_sops by+vars")
     )
     perf_expect_parity(
-      perf_with_compiled(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
-      perf_with_r_engine(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
+      perf_with_compiled(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
       label = paste(nm, "state_time")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), by = "marker")),
-      perf_with_r_engine(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), by = "marker")),
+      perf_with_compiled(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), by = "marker", ci = FALSE)),
+      perf_with_r_engine(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), by = "marker", ci = FALSE)),
       label = paste(nm, "avg_state_time")
     )
     perf_expect_parity(
-      perf_with_compiled(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_in_state", state_sets = list(good = 1:2))),
-      perf_with_r_engine(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_in_state", state_sets = list(good = 1:2))),
+      perf_with_compiled(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_in_state", state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_in_state", state_sets = list(good = 1:2), ci = FALSE)),
       label = paste(nm, "comparisons")
     )
     for (est in c("sop", "time_in_state", "time_benefit")) {
@@ -708,7 +715,8 @@ test_that("orm PO parity against pure-R engine (discrete, base*time, base*yprev,
           variables = list(tx = c(0, 1)),
           by = "marker",
           times = times,
-          estimand = est
+          estimand = est,
+          ci = FALSE
         ),
         extra
       )
@@ -720,13 +728,13 @@ test_that("orm PO parity against pure-R engine (discrete, base*time, base*yprev,
     }
 
     # MVN inference parity (perc & wald) on avg_sops and avg_comparisons
-    avg_obj <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), times = times)
+    avg_obj <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(avg_obj, method = "mvn", n_draws = 10L, seed = 101L, conf_type = "perc")),
       perf_with_r_engine(inferences(avg_obj, method = "mvn", n_draws = 10L, seed = 101L, conf_type = "perc")),
       label = paste(nm, "mvn avg_sops perc")
     )
-    cmp_tb <- avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit")
+    cmp_tb <- avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit", ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(cmp_tb, method = "mvn", n_draws = 10L, seed = 102L, conf_type = "wald")),
       perf_with_r_engine(inferences(cmp_tb, method = "mvn", n_draws = 10L, seed = 102L, conf_type = "wald")),
@@ -735,7 +743,7 @@ test_that("orm PO parity against pure-R engine (discrete, base*time, base*yprev,
   }
 
   # FWB & ordinary bootstrap parity on discrete PO + order 2 (stored cohort)
-  avg_disc <- avg_sops(orms$po_disc, variables = list(tx = c(0, 1)), times = times)
+  avg_disc <- avg_sops(orms$po_disc, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
   perf_expect_parity(
     perf_with_compiled(inferences(avg_disc, method = "fwb", n_draws = 4L, seed = 103L, return_draws = TRUE)),
     perf_with_r_engine(inferences(avg_disc, method = "fwb", n_draws = 4L, seed = 103L, return_draws = TRUE)),
@@ -746,7 +754,7 @@ test_that("orm PO parity against pure-R engine (discrete, base*time, base*yprev,
     perf_with_r_engine(inferences(avg_disc, method = "bootstrap", n_draws = 4L, seed = 104L)),
     label = "po_disc bootstrap avg_sops"
   )
-  avg_o2 <- avg_sops(orms$order2, variables = list(tx = c(0, 1)), times = times)
+  avg_o2 <- avg_sops(orms$order2, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
   perf_expect_parity(
     perf_with_compiled(inferences(avg_o2, method = "fwb", n_draws = 4L, seed = 105L)),
     perf_with_r_engine(inferences(avg_o2, method = "fwb", n_draws = 4L, seed = 105L)),
@@ -763,24 +771,24 @@ test_that("orm yde/ytrans parity against pure-R engine (1-col, multi-col, all)",
   for (nm in c("yde_1col", "yde_multi", "yde_all")) {
     m <- orms[[nm]]
     perf_expect_parity(
-      perf_with_compiled(sops(m, newdata = prof, times = times)),
-      perf_with_r_engine(sops(m, newdata = prof, times = times)),
+      perf_with_compiled(sops(m, newdata = prof, times = times, ci = FALSE)),
+      perf_with_r_engine(sops(m, newdata = prof, times = times, ci = FALSE)),
       label = paste(nm, "sops")
     )
-    avg_obj <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times)
+    avg_obj <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times, ci = FALSE)
     perf_expect_parity(
-      perf_with_compiled(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times)),
-      perf_with_r_engine(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times)),
+      perf_with_compiled(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times, ci = FALSE)),
+      perf_with_r_engine(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times, ci = FALSE)),
       label = paste(nm, "avg_sops")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
-      perf_with_r_engine(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
+      perf_with_compiled(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
       label = paste(nm, "avg_state_time")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit")),
-      perf_with_r_engine(avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit")),
+      perf_with_compiled(avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit", ci = FALSE)),
+      perf_with_r_engine(avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit", ci = FALSE)),
       label = paste(nm, "avg_comparisons time_benefit")
     )
     perf_expect_parity(
@@ -788,7 +796,7 @@ test_that("orm yde/ytrans parity against pure-R engine (1-col, multi-col, all)",
       perf_with_r_engine(inferences(avg_obj, method = "mvn", n_draws = 8L, seed = 110L)),
       label = paste(nm, "mvn avg_sops")
     )
-    avg_stored <- avg_sops(m, variables = list(tx = c(0, 1)), times = 1:3)
+    avg_stored <- avg_sops(m, variables = list(tx = c(0, 1)), times = 1:3, ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(avg_stored, method = "fwb", n_draws = 3L, seed = 111L)),
       perf_with_r_engine(inferences(avg_stored, method = "fwb", n_draws = 3L, seed = 111L)),
@@ -807,28 +815,28 @@ test_that("vglm PO and PPO parity against pure-R engine", {
   for (nm in c("po", "ppo_tx", "ppo_time")) {
     m <- vglms[[nm]]
     perf_expect_parity(
-      perf_with_compiled(sops(m, newdata = prof, times = times)),
-      perf_with_r_engine(sops(m, newdata = prof, times = times)),
+      perf_with_compiled(sops(m, newdata = prof, times = times, ci = FALSE)),
+      perf_with_r_engine(sops(m, newdata = prof, times = times, ci = FALSE)),
       label = paste("vglm", nm, "sops")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times)),
-      perf_with_r_engine(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times)),
+      perf_with_compiled(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times, ci = FALSE)),
+      perf_with_r_engine(avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), by = "marker", times = times, ci = FALSE)),
       label = paste("vglm", nm, "avg_sops")
     )
     perf_expect_parity(
-      perf_with_compiled(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
-      perf_with_r_engine(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
+      perf_with_compiled(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
       label = paste("vglm", nm, "state_time")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
-      perf_with_r_engine(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2))),
+      perf_with_compiled(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(avg_state_time(m, newdata = prof, times = times, state_sets = list(good = 1:2), ci = FALSE)),
       label = paste("vglm", nm, "avg_state_time")
     )
     perf_expect_parity(
-      perf_with_compiled(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "sop", state_sets = list(good = 1:2))),
-      perf_with_r_engine(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "sop", state_sets = list(good = 1:2))),
+      perf_with_compiled(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "sop", state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "sop", state_sets = list(good = 1:2), ci = FALSE)),
       label = paste("vglm", nm, "comparisons")
     )
     for (est in c("sop", "time_in_state", "time_benefit")) {
@@ -839,7 +847,8 @@ test_that("vglm PO and PPO parity against pure-R engine", {
           newdata = prof,
           variables = list(tx = c(0, 1)),
           times = times,
-          estimand = est
+          estimand = est,
+          ci = FALSE
         ),
         extra
       )
@@ -850,7 +859,7 @@ test_that("vglm PO and PPO parity against pure-R engine", {
       )
     }
 
-    avg_obj <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), times = times)
+    avg_obj <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(avg_obj, method = "mvn", n_draws = 10L, seed = 120L)),
       perf_with_r_engine(inferences(avg_obj, method = "mvn", n_draws = 10L, seed = 120L)),
@@ -859,7 +868,7 @@ test_that("vglm PO and PPO parity against pure-R engine", {
   }
 
   # FWB with use_coefstart = TRUE on vglm PPO (stored cohort)
-  avg_ppo <- avg_sops(vglms$ppo_tx, variables = list(tx = c(0, 1)), times = 1:3)
+  avg_ppo <- avg_sops(vglms$ppo_tx, variables = list(tx = c(0, 1)), times = 1:3, ci = FALSE)
   perf_expect_parity(
     perf_with_compiled(inferences(avg_ppo, method = "fwb", n_draws = 3L, seed = 121L, use_coefstart = TRUE)),
     perf_with_r_engine(inferences(avg_ppo, method = "fwb", n_draws = 3L, seed = 121L, use_coefstart = TRUE)),
@@ -971,35 +980,35 @@ test_that("starting-state collapse parity for Order 1 & 2 including yprev variab
 
     # by = "yprev": starting state MUST NOT collapse across groups.
     perf_expect_parity(
-      perf_with_compiled(avg_sops(m, newdata = prof, by = "yprev", times = times)),
-      perf_with_r_engine(avg_sops(m, newdata = prof, by = "yprev", times = times)),
+      perf_with_compiled(avg_sops(m, newdata = prof, by = "yprev", times = times, ci = FALSE)),
+      perf_with_r_engine(avg_sops(m, newdata = prof, by = "yprev", times = times, ci = FALSE)),
       label = paste(nm, "by=yprev")
     )
     # variables = list(yprev = ...): starting state MUST NOT collapse.
     perf_expect_parity(
-      perf_with_compiled(avg_sops(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times)),
-      perf_with_r_engine(avg_sops(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times)),
+      perf_with_compiled(avg_sops(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, ci = FALSE)),
+      perf_with_r_engine(avg_sops(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, ci = FALSE)),
       label = paste(nm, "vars=yprev")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_state_time(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, state_sets = list(good = 1:2))),
-      perf_with_r_engine(avg_state_time(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, state_sets = list(good = 1:2))),
+      perf_with_compiled(avg_state_time(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(avg_state_time(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, state_sets = list(good = 1:2), ci = FALSE)),
       label = paste(nm, "avg_state_time vars=yprev")
     )
     perf_expect_parity(
-      perf_with_compiled(avg_comparisons(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, estimand = "time_in_state", state_sets = list(good = 1:2))),
-      perf_with_r_engine(avg_comparisons(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, estimand = "time_in_state", state_sets = list(good = 1:2))),
+      perf_with_compiled(avg_comparisons(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, estimand = "time_in_state", state_sets = list(good = 1:2), ci = FALSE)),
+      perf_with_r_engine(avg_comparisons(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, estimand = "time_in_state", state_sets = list(good = 1:2), ci = FALSE)),
       label = paste(nm, "avg_comparisons vars=yprev")
     )
 
     # MVN inference with by = "yprev" and variables = list(yprev = ...)
-    avg_by_yp <- avg_sops(m, newdata = prof, by = "yprev", times = times)
+    avg_by_yp <- avg_sops(m, newdata = prof, by = "yprev", times = times, ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(avg_by_yp, method = "mvn", n_draws = 10L, seed = 140L)),
       perf_with_r_engine(inferences(avg_by_yp, method = "mvn", n_draws = 10L, seed = 140L)),
       label = paste(nm, "mvn by=yprev")
     )
-    avg_var_yp <- avg_sops(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times)
+    avg_var_yp <- avg_sops(m, newdata = prof, variables = list(yprev = c("1", "2")), times = times, ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(avg_var_yp, method = "mvn", n_draws = 10L, seed = 141L)),
       perf_with_r_engine(inferences(avg_var_yp, method = "mvn", n_draws = 10L, seed = 141L)),
@@ -1009,13 +1018,13 @@ test_that("starting-state collapse parity for Order 1 & 2 including yprev variab
 
   # Order 2 with by = "ypprev" and variables = list(ypprev = ...)
   perf_expect_parity(
-    perf_with_compiled(avg_sops(orms$order2, newdata = prof, by = "ypprev", times = times)),
-    perf_with_r_engine(avg_sops(orms$order2, newdata = prof, by = "ypprev", times = times)),
+    perf_with_compiled(avg_sops(orms$order2, newdata = prof, by = "ypprev", times = times, ci = FALSE)),
+    perf_with_r_engine(avg_sops(orms$order2, newdata = prof, by = "ypprev", times = times, ci = FALSE)),
     label = "order2 by=ypprev"
   )
   perf_expect_parity(
-    perf_with_compiled(avg_sops(orms$order2, newdata = prof, variables = list(ypprev = c("1", "3")), times = times)),
-    perf_with_r_engine(avg_sops(orms$order2, newdata = prof, variables = list(ypprev = c("1", "3")), times = times)),
+    perf_with_compiled(avg_sops(orms$order2, newdata = prof, variables = list(ypprev = c("1", "3")), times = times, ci = FALSE)),
+    perf_with_r_engine(avg_sops(orms$order2, newdata = prof, variables = list(ypprev = c("1", "3")), times = times, ci = FALSE)),
     label = "order2 vars=ypprev"
   )
 })
@@ -1044,19 +1053,19 @@ test_that("1T == 4T bit-exact identical() across MVN, borm, and draw summary ker
   )
   for (nm in names(mvn_models)) {
     m <- mvn_models[[nm]]
-    obj_sops <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), times = times)
+    obj_sops <- avg_sops(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
     expect_identical(
       perf_with_compiled(inferences(obj_sops, method = "mvn", n_draws = 24L, seed = 201L, workers = 1)),
       perf_with_compiled(inferences(obj_sops, method = "mvn", n_draws = 24L, seed = 201L, workers = 4)),
       info = paste("1T==4T MVN avg_sops", nm)
     )
-    obj_time <- avg_state_time(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, state_sets = list(good = 1:2))
+    obj_time <- avg_state_time(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, state_sets = list(good = 1:2), ci = FALSE)
     expect_identical(
       perf_with_compiled(inferences(obj_time, method = "mvn", n_draws = 24L, seed = 202L, workers = 1)),
       perf_with_compiled(inferences(obj_time, method = "mvn", n_draws = 24L, seed = 202L, workers = 4)),
       info = paste("1T==4T MVN avg_state_time", nm)
     )
-    obj_tb <- avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit")
+    obj_tb <- avg_comparisons(m, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit", ci = FALSE)
     expect_identical(
       perf_with_compiled(inferences(obj_tb, method = "mvn", n_draws = 24L, seed = 203L, workers = 1)),
       perf_with_compiled(inferences(obj_tb, method = "mvn", n_draws = 24L, seed = 203L, workers = 4)),
@@ -1106,10 +1115,10 @@ test_that("1T == 4T bit-exact identical() across MVN, borm, and draw summary ker
 })
 
 # ==============================================================================
-# 5. Zero-C++ guarantee under options(mostr.use_r_engine = TRUE)
+# 5. Pure-R SOP/summary guarantee under options(mostr.use_r_engine = TRUE)
 # ==============================================================================
 
-test_that("zero C++ kernels are invoked under options(mostr.use_r_engine = TRUE)", {
+test_that("SOP recursion, deduplication, and draw-summary C++ kernels are bypassed under options(mostr.use_r_engine = TRUE)", {
   skip_on_cran()
   orms <- perf_orm_fixtures()
   vglms <- perf_vglm_fixtures()
@@ -1159,22 +1168,23 @@ test_that("zero C++ kernels are invoked under options(mostr.use_r_engine = TRUE)
     class = "mostr_error"
   )
 
-  # Frequentist orm (PO & yde) end-to-end
-  expect_s3_class(sops(orms$po_disc, newdata = prof, times = times), "markov_sops")
-  avg_po <- avg_sops(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times)
+  # Frequentist orm (PO & yde) end-to-end (SOP recursion & summary stay pure-R;
+  # `cpp_sobol_owen_normal` is intentionally shared so MVN draws match).
+  expect_s3_class(sops(orms$po_disc, newdata = prof, times = times, ci = FALSE), "markov_sops")
+  avg_po <- avg_sops(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
   expect_s3_class(avg_po, "markov_avg_sops")
-  expect_s3_class(state_time(orms$po_disc, newdata = prof, times = times, state_sets = list(g = 1:2)), "markov_state_time")
-  expect_s3_class(avg_state_time(orms$po_disc, newdata = prof, times = times, state_sets = list(g = 1:2)), "markov_avg_state_time")
-  expect_s3_class(comparisons(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times, state_sets = list(g = 1:2)), "markov_comparisons")
-  expect_s3_class(avg_comparisons(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit"), "markov_avg_comparisons")
+  expect_s3_class(state_time(orms$po_disc, newdata = prof, times = times, state_sets = list(g = 1:2), ci = FALSE), "markov_state_time")
+  expect_s3_class(avg_state_time(orms$po_disc, newdata = prof, times = times, state_sets = list(g = 1:2), ci = FALSE), "markov_avg_state_time")
+  expect_s3_class(comparisons(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times, state_sets = list(g = 1:2), ci = FALSE), "markov_comparisons")
+  expect_s3_class(avg_comparisons(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_benefit", ci = FALSE), "markov_avg_comparisons")
   expect_s3_class(inferences(avg_po, method = "mvn", n_draws = 6L, seed = 301L), "markov_avg_sops")
-  avg_po_stored <- avg_sops(orms$po_disc, variables = list(tx = c(0, 1)), times = times)
+  avg_po_stored <- avg_sops(orms$po_disc, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
   expect_s3_class(inferences(avg_po_stored, method = "fwb", n_draws = 3L, seed = 302L), "markov_avg_sops")
-  expect_s3_class(avg_sops(orms$yde_1col, newdata = prof, times = times), "markov_avg_sops")
+  expect_s3_class(avg_sops(orms$yde_1col, newdata = prof, times = times, ci = FALSE), "markov_avg_sops")
 
   # Frequentist vglm PPO
-  expect_s3_class(avg_sops(vglms$ppo_tx, newdata = prof, times = times), "markov_avg_sops")
-  expect_s3_class(avg_comparisons(vglms$ppo_tx, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_in_state", state_sets = list(g = 1:2)), "markov_avg_comparisons")
+  expect_s3_class(avg_sops(vglms$ppo_tx, newdata = prof, times = times, ci = FALSE), "markov_avg_sops")
+  expect_s3_class(avg_comparisons(vglms$ppo_tx, newdata = prof, variables = list(tx = c(0, 1)), times = times, estimand = "time_in_state", state_sets = list(g = 1:2), ci = FALSE), "markov_avg_comparisons")
 
   # Bayesian borm (Order 1 + RE, Order 2)
   expect_s3_class(sops(borms$po_o1, newdata = prof, times = times, include_re = TRUE, n_draws = 6L, seed = 303L), "markov_sops")
@@ -1197,17 +1207,17 @@ test_that("audit regressions: by = time/state consistency, by = estimate refusal
   times <- 1:4
 
   # by = "time" and by = "state" agree between compiled & pure-R and match by = TRUE.
-  base_avg <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, times = times))
+  base_avg <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, times = times, ci = FALSE))
   for (by_col in c("time", "state")) {
-    comp <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, by = by_col, times = times))
-    ref <- perf_with_r_engine(avg_sops(orms$po_disc, newdata = prof, by = by_col, times = times))
+    comp <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, by = by_col, times = times, ci = FALSE))
+    ref <- perf_with_r_engine(avg_sops(orms$po_disc, newdata = prof, by = by_col, times = times, ci = FALSE))
     perf_expect_parity(comp, ref, label = paste("by =", by_col))
     perf_expect_parity(comp, base_avg, label = paste("by =", by_col, "vs by=TRUE"))
   }
 
-  base_m <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, by = "marker", times = times))
-  comp_mt <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, by = c("marker", "time"), times = times))
-  ref_mt <- perf_with_r_engine(avg_sops(orms$po_disc, newdata = prof, by = c("marker", "time"), times = times))
+  base_m <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, by = "marker", times = times, ci = FALSE))
+  comp_mt <- perf_with_compiled(avg_sops(orms$po_disc, newdata = prof, by = c("marker", "time"), times = times, ci = FALSE))
+  ref_mt <- perf_with_r_engine(avg_sops(orms$po_disc, newdata = prof, by = c("marker", "time"), times = times, ci = FALSE))
   perf_expect_parity(comp_mt, ref_mt, label = "by = c(marker, time)")
   perf_expect_parity(comp_mt, base_m, label = "by = c(marker, time) vs by=marker")
 
@@ -1467,27 +1477,27 @@ test_that("edge case: time_map, baseline_time 0/NULL, target_times, admission-on
     }
 
     perf_expect_parity(
-      perf_with_compiled(avg_state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss)),
-      perf_with_r_engine(avg_state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss)),
+      perf_with_compiled(avg_state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss, ci = FALSE)),
+      perf_with_r_engine(avg_state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss, ci = FALSE)),
       label = paste("adm avg_state_time", lbl_bt)
     )
     perf_expect_parity(
-      perf_with_compiled(state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss)),
-      perf_with_r_engine(state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss)),
+      perf_with_compiled(state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss, ci = FALSE)),
+      perf_with_r_engine(state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss, ci = FALSE)),
       label = paste("adm state_time", lbl_bt)
     )
     perf_expect_parity(
-      perf_with_compiled(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_in_state", state_sets = ss)),
-      perf_with_r_engine(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_in_state", state_sets = ss)),
+      perf_with_compiled(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_in_state", state_sets = ss, ci = FALSE)),
+      perf_with_r_engine(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_in_state", state_sets = ss, ci = FALSE)),
       label = paste("adm avg_comparisons tis", lbl_bt)
     )
     perf_expect_parity(
-      perf_with_compiled(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_benefit")),
-      perf_with_r_engine(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_benefit")),
+      perf_with_compiled(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_benefit", ci = FALSE)),
+      perf_with_r_engine(avg_comparisons(m_adm, newdata = prof_adm, variables = list(tx = c(0, 1)), times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, estimand = "time_benefit", ci = FALSE)),
       label = paste("adm avg_comparisons tb", lbl_bt)
     )
 
-    ast_obj <- avg_state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss)
+    ast_obj <- avg_state_time(m_adm, newdata = prof_adm, times = vis, time_map = tmap, target_times = tgt, baseline_time = bt, state_sets = ss, ci = FALSE)
     perf_expect_parity(
       perf_with_compiled(inferences(ast_obj, method = "mvn", n_draws = 8L, seed = 401L)),
       perf_with_r_engine(inferences(ast_obj, method = "mvn", n_draws = 8L, seed = 401L)),
@@ -1571,7 +1581,8 @@ test_that("edge case: ratio 0/0 undefined-draw warnings match between compiled a
     baseline_time = 0,
     estimand = "time_in_state",
     comparison = "ratio",
-    state_sets = list(scr = "3", alive = c("1", "2", "3"))
+    state_sets = list(scr = "3", alive = c("1", "2", "3")),
+    ci = FALSE
   )
   expect_true(is.nan(cmp_obj$estimate[cmp_obj$state_set == "scr"]))
   expect_true(is.finite(cmp_obj$estimate[cmp_obj$state_set == "alive"]))
@@ -1620,11 +1631,11 @@ test_that("edge case: crossed-threshold error class and message parity (with ded
   prof_cross$id <- seq_len(nrow(prof_cross))
 
   calls <- list(
-    sops = function() sops(m_cross, newdata = prof_cross, times = 1:3),
-    avg_sops = function() avg_sops(m_cross, newdata = prof_cross, times = 1:3),
-    state_time = function() state_time(m_cross, newdata = prof_cross, times = 1:3, state_sets = "1"),
-    comparisons = function() comparisons(m_cross, newdata = prof_cross, variables = list(tx = c(0, 1)), times = 1:3, state_sets = "1"),
-    avg_comparisons = function() avg_comparisons(m_cross, newdata = prof_cross, variables = list(tx = c(0, 1)), times = 1:3, state_sets = "1")
+    sops = function() sops(m_cross, newdata = prof_cross, times = 1:3, ci = FALSE),
+    avg_sops = function() avg_sops(m_cross, newdata = prof_cross, times = 1:3, ci = FALSE),
+    state_time = function() state_time(m_cross, newdata = prof_cross, times = 1:3, state_sets = "1", ci = FALSE),
+    comparisons = function() comparisons(m_cross, newdata = prof_cross, variables = list(tx = c(0, 1)), times = 1:3, state_sets = "1", ci = FALSE),
+    avg_comparisons = function() avg_comparisons(m_cross, newdata = prof_cross, variables = list(tx = c(0, 1)), times = 1:3, state_sets = "1", ci = FALSE)
   )
 
   for (nm in names(calls)) {
@@ -1668,7 +1679,7 @@ test_that("edge case: interpolate_sops() on multi-draw objects matches pure-R en
   )
 
   # 2) MVN multi-draw avg_sops
-  m_avg <- avg_sops(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times)
+  m_avg <- avg_sops(orms$po_disc, newdata = prof, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
   mvn_comp <- perf_with_compiled(inferences(m_avg, method = "mvn", n_draws = 10L, seed = 422L, return_draws = TRUE))
   mvn_ref <- perf_with_r_engine(inferences(m_avg, method = "mvn", n_draws = 10L, seed = 422L, return_draws = TRUE))
   perf_expect_parity(

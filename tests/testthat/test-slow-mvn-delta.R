@@ -50,7 +50,6 @@ test_that("MVN draws match conditional delta variance with a scaled covariance",
   skip_unless_slow_tier()
   skip_if_not_installed("rms")
   skip_if_not_installed("VGAM")
-  skip_if_not_installed("mvtnorm")
 
   set_ups <- list(
     list(cell = grid_cell("orm"), estimand = "avg_sops"),

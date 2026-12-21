@@ -43,7 +43,7 @@ diagnostic_plot_sops <- function(fit, times, newdata = NULL) {
 
 # `avg_sops()` as a time-by-state matrix.
 diagnostic_avg_sops <- function(fit, times, newdata = NULL) {
-  result <- as.data.frame(avg_sops(fit, newdata = newdata, times = times))
+  result <- as.data.frame(avg_sops(fit, newdata = newdata, times = times, ci = FALSE))
   states <- unique(as.character(result$state))
   out <- t(vapply(
     as.character(times),

@@ -457,7 +457,6 @@ describe("avg_sops() and inferences() pipeline", {
     skip_on_cran() # The pass depends on the seed.
     skip_if_not_installed("VGAM")
     skip_if_not_installed("rms")
-    skip_if_not_installed("mvtnorm")
 
     case <- pipeline_case()
     model <- pipeline_mostm_fit()
@@ -466,7 +465,8 @@ describe("avg_sops() and inferences() pipeline", {
       model = model,
       newdata = case$baseline,
       variables = "tx",
-      times = 1:8
+      times = 1:8,
+      ci = FALSE
     )
     expect_equal(nrow(attr(avg, "newdata_orig")), nrow(case$baseline))
 
@@ -503,14 +503,14 @@ describe("avg_sops() and inferences() pipeline", {
     skip_on_cran()
     skip_if_not_installed("VGAM")
     skip_if_not_installed("rms")
-    skip_if_not_installed("mvtnorm")
 
     case <- build_numeric_yprev_case()
     model <- fit_numeric_yprev_model(case$data)
     avg <- mostr::avg_sops(
       model = model,
       variables = "tx",
-      times = 1:7
+      times = 1:7,
+      ci = FALSE
     )
 
     cases <- list(
@@ -555,7 +555,8 @@ describe("avg_sops() and inferences() pipeline", {
     avg <- mostr::avg_sops(
       model = model,
       variables = "tx",
-      times = 1:8
+      times = 1:8,
+      ci = FALSE
     )
     expect_equal(nrow(attr(avg, "newdata_orig")), nrow(case$baseline))
     expect_equal(nrow(attr(avg, "refit_data")), nrow(case$data))
@@ -602,7 +603,8 @@ describe("avg_sops() and inferences() pipeline", {
     avg <- mostr::avg_sops(
       model = model,
       variables = "tx",
-      times = 1:8
+      times = 1:8,
+      ci = FALSE
     )
 
     withr::local_seed(4404)
@@ -628,7 +630,6 @@ describe("avg_sops() and inferences() pipeline", {
   test_that("rerunning inference replaces baseline draws", {
     skip_on_cran()
     skip_if_not_installed("rms")
-    skip_if_not_installed("mvtnorm")
 
     data <- suppressWarnings(make_test_data(
       n_patients = 28,
@@ -641,18 +642,19 @@ describe("avg_sops() and inferences() pipeline", {
       id_var = "id",
       absorb = 6
     )
-    avg <- avg_sops(model, variables = "tx", times = 1:3)
+    avg <- avg_sops(model, variables = "tx", times = 1:3, ci = FALSE)
     previous <- inferences(
       avg,
       method = "fwb",
       n_draws = 4,
-      seed = 1
+      seed = 1,
+      return_draws = TRUE
     )
     expect_s3_class(attr(previous, "baseline_anchor_draws"), "data.frame")
 
     for (n_draws in c(4, 6)) {
-      fresh <- inferences(avg, method = "mvn", n_draws = n_draws, seed = 2)
-      rerun <- inferences(previous, method = "mvn", n_draws = n_draws, seed = 2)
+      fresh <- inferences(avg, method = "mvn", n_draws = n_draws, seed = 2, return_draws = TRUE)
+      rerun <- inferences(previous, method = "mvn", n_draws = n_draws, seed = 2, return_draws = TRUE)
       expect_null(attr(rerun, "baseline_anchor_draws"))
       interpolated <- interpolate_sops(
         rerun,
@@ -681,7 +683,8 @@ describe("avg_sops() and inferences() pipeline", {
       previous,
       method = "fwb",
       n_draws = 2,
-      seed = 3
+      seed = 3,
+      return_draws = TRUE
     )
     expect_equal(
       sort(unique(attr(replacement, "baseline_anchor_draws")$draw_id)),
@@ -755,7 +758,6 @@ describe("avg_sops() and inferences() pipeline", {
     skip_on_cran()
     skip_if_not_installed("VGAM")
     skip_if_not_installed("rms")
-    skip_if_not_installed("mvtnorm")
 
     raw_data <- make_markov_trajectories(
       n_patients = 200,
@@ -875,7 +877,7 @@ describe("avg_sops() and inferences() pipeline", {
     # treatment keep the loop quick.
     profiles <- baseline[1:3, , drop = FALSE]
     profiles <- rbind(transform(profiles, tx = 0), transform(profiles, tx = 1))
-    inline_sops <- mostr::sops(inline_fit, newdata = profiles, times = 1:12)
+    inline_sops <- mostr::sops(inline_fit, newdata = profiles, times = 1:12, ci = FALSE)
     basis_table <- time_basis[1:12, , drop = FALSE]
     reference <- lapply(seq_len(nrow(profiles)), function(i) {
       slow_first_order_sops(
@@ -912,7 +914,8 @@ describe("avg_sops() and inferences() pipeline", {
       inline_fit,
       newdata = baseline,
       variables = "tx",
-      times = 1:12
+      times = 1:12,
+      ci = FALSE
     ) |>
       mostr::inferences(method = "mvn", n_draws = 3, workers = 1, seed = 42)
     expect_s3_class(inline_inferred, "markov_avg_sops")

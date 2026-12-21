@@ -1,6 +1,6 @@
 Package: mostr
 Title: Markov Ordinal State Transition Models
-Version: 0.4.0
+Version: 0.4.5
 Authors@R: c(
     person("Johannes", "Schwenke", , "johannes.schwenke@gmail.com", role = c("aut", "cre", "cph"),
            comment = c(ORCID = "0009-0006-9795-6181")),
@@ -16,6 +16,7 @@ Description: Estimate state occupancy probabilities, expected time in
     simulates ordinal trajectories from models based on three clinical
     trials and plots observed and estimated trajectories.
 License: GPL (>= 2)
+Copyright: file inst/COPYRIGHTS
 Encoding: UTF-8
 Roxygen: list(markdown = TRUE)
 Imports: 
@@ -25,7 +26,6 @@ Imports:
     future.callr,
     ggplot2,
     methods,
-    mvtnorm,
     rlang,
     rms (>= 8.3-0),
     stats,
@@ -47,7 +47,6 @@ Suggests:
     rmsb,
     sandwich,
     testthat (>= 3.0.0),
-    tidyr,
     withr
 Config/testthat/edition: 3
 VignetteBuilder: knitr

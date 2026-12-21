@@ -22,7 +22,15 @@
   replay_rel_tol = 1e-10,
   sim_prob_rounding_tol = 1e-12,
   borm_chunk_size_fallback = 10L,
-  borm_avg_chunk_size_fallback = 50L
+  borm_avg_chunk_size_fallback = 50L,
+  # Must stay equal to `kSobolMaxDim` in `src/sobol_jk256.h`.
+  sobol_max_dim = 256L,
+  # Default draw counts when `n_draws = NULL`: 4096 single-replicate RQMC draws
+  # for frequentist MVN, 1000 resamples for bootstrap/FWB (`borm` uses all
+  # stored posterior draws when `n_draws = NULL`).
+  mvn_default_n_draws = 4096L,
+  mvn_psd_neg_rel_tol = 1e-10,
+  bootstrap_default_n_draws = 1000L
 )
 
 validate_mostr_key <- function(name, valid_names, kind, call) {
@@ -129,22 +137,16 @@ validate_option_positive_integer_or_null <- function(value, option_name) {
   if (is.null(value)) {
     return(NULL)
   }
-  if (
-    length(value) != 1L ||
-      !is.numeric(value) ||
-      is.na(value) ||
-      !is.finite(value) ||
-      value < 1 ||
-      value != trunc(value) ||
-      value > .Machine$integer.max
-  ) {
-    mostr_abort(
-      "Option `",
-      option_name,
-      "` must be a positive whole number or NULL."
-    )
-  }
-  as.integer(value)
+  tryCatch(
+    validate_option_positive_integer(value, option_name),
+    mostr_error = function(e) {
+      mostr_abort(
+        "Option `",
+        option_name,
+        "` must be a positive whole number or NULL."
+      )
+    }
+  )
 }
 
 validate_option_logical_flag <- function(value, option_name) {

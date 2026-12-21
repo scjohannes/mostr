@@ -185,22 +185,29 @@ test_that("inferences_simulation() errors when all pure-R simulation draws fail"
     soprob_markov_pure_r = function(...) stop("sop failed")
   )
   withr::local_seed(4)
-  expect_warning(
-    expect_error(
+  warns <- character()
+  expect_error(
+    withCallingHandlers(
       mostr:::inferences_simulation(
         object,
-        n_draws = 1,
+        n_draws = 2,
         vcov = diag(2),
         conf_level = 0.95,
         conf_type = "perc",
         workers = NULL,
         return_draws = FALSE
       ),
-      "All simulation draws failed",
-      fixed = TRUE
+      warning = function(w) {
+        warns <<- c(warns, conditionMessage(w))
+        invokeRestart("muffleWarning")
+      }
     ),
-    "soprob_markov failed"
+    "All simulation draws failed",
+    fixed = TRUE
   )
+  expect_length(warns, 2L)
+  expect_match(warns[1L], "soprob_markov failed in draw 1: sop failed", fixed = TRUE)
+  expect_match(warns[2L], "soprob_markov failed in draw 2: sop failed", fixed = TRUE)
 })
 
 test_that("FWB draw weights are normalized within by groups", {
@@ -782,7 +789,7 @@ test_that("inferences() refuses an n_draws that is not a whole number of at leas
     id_var = "id",
     absorb = 6
   )
-  avg <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:2)
+  avg <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:2, ci = FALSE)
 
   for (bad in list(0, -1, 1, 2.7, "a", NA, c(10, 20))) {
     for (method in c("mvn", "bootstrap", "fwb")) {

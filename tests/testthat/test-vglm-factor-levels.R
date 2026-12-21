@@ -64,27 +64,30 @@ test_that("vglm predictions accept numeric values of factor predictors", {
     fits$vglm,
     newdata = newdata,
     variables = list(txf = factor(c(0, 1))),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   as_number <- avg_sops(
     fits$vglm,
     newdata = newdata,
     variables = list(txf = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   from_orm <- avg_sops(
     fits$orm,
     newdata = newdata,
     variables = list(txf = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   expect_equal(as_number$estimate, as_factor$estimate)
   expect_equal(as_number$estimate, from_orm$estimate, tolerance = 1e-6)
 
   numeric_rows <- transform(newdata, yprev = c(1, 2, 2, 1), txf = c(0, 0, 1, 1))
   expect_equal(
-    sops(fits$vglm, newdata = numeric_rows, times = 1:3)$estimate,
-    sops(fits$vglm, newdata = newdata, times = 1:3)$estimate
+    sops(fits$vglm, newdata = numeric_rows, times = 1:3, ci = FALSE)$estimate,
+    sops(fits$vglm, newdata = newdata, times = 1:3, ci = FALSE)$estimate
   )
 })
 
@@ -116,19 +119,20 @@ test_that("vglm predictions accept numeric or character values of factor time", 
   reference <- sops(
     fits$vglm,
     newdata = rows(factor("1", levels = time_levels)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )$estimate
 
   expect_equal(
-    sops(fits$vglm, newdata = rows(1), times = 1:3)$estimate,
+    sops(fits$vglm, newdata = rows(1), times = 1:3, ci = FALSE)$estimate,
     reference
   )
   expect_equal(
-    sops(fits$vglm, newdata = rows("1"), times = 1:3)$estimate,
+    sops(fits$vglm, newdata = rows("1"), times = 1:3, ci = FALSE)$estimate,
     reference
   )
   expect_equal(
-    sops(fits$orm, newdata = rows(1), times = 1:3)$estimate,
+    sops(fits$orm, newdata = rows(1), times = 1:3, ci = FALSE)$estimate,
     reference,
     tolerance = 1e-6
   )

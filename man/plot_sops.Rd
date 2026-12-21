@@ -110,10 +110,11 @@ plot_sops(trajectories)
 plot_sops(trajectories, geom = "bar")
 
 # Probabilities from the model, with all participants under control and then
-# all under treatment, and 95\% confidence bands
-sops_by_arm <- inferences(
-  avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
-  method = "mvn",
+# all under treatment, and default 95\% confidence bands
+sops_by_arm <- avg_sops(
+  fit,
+  variables = list(tx = c(0, 1)),
+  times = 1:14,
   n_draws = 50,
   seed = 1
 )

@@ -9,7 +9,7 @@ soprob_markov(
   newdata,
   times = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   ...
 )
@@ -33,7 +33,9 @@ usually the participant ID column (\code{id_var} of \code{\link[=mostm]{mostm()}
 one that was in the fitted data. Only \code{borm} fits have random effects, so
 \code{TRUE} gives an error for other fits.}
 
-\item{n_draws}{Number of \code{borm} posterior draws, or \code{NULL} for all draws.}
+\item{n_draws}{Number of \code{borm} posterior draws. \code{NULL} (the default) uses
+all stored posterior draws; pass a positive whole number to subsample a
+large posterior (for example, more than 4,000 draws).}
 
 \item{seed}{Optional seed used when selecting posterior draws.}
 

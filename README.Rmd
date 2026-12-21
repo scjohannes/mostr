@@ -37,7 +37,7 @@ pak::pak("scjohannes/mostr")
 
 ## SOP Workflow
 
-This example simulates ordinal outcomes from a viral respiratory disease trial, fits a proportional-odds Markov transition model with `mostm()`, estimates marginal treatment-arm SOPs, adds uncertainty, and plots the result.
+This example simulates ordinal outcomes from a viral respiratory disease trial, fits a proportional-odds Markov transition model with `mostm()`, estimates marginal treatment-arm SOPs with default confidence intervals, and plots the result.
 
 ```{r sop-workflow, fig.alt = "Line plot of the probability of each of the eight states on days 1 to 28, with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1, at home without limitations, rises from 0 to about 0.64 under control and 0.76 under treatment by day 28, while the hospital states decline."}
 library(mostr)
@@ -70,9 +70,8 @@ fit <- mostm(
 sop <- avg_sops(
   fit,
   variables = list(tx = c(0, 1)),
-  times = 1:28
-) |> inferences(
-  method = "delta"
+  times = 1:28,
+  seed = 20260526
 )
 
 # Probability of being at home without limitations (state 1) and of death
@@ -95,9 +94,19 @@ support partial proportional-odds models (`yde` and `ytrans` for `"orm"` and
 "model"))`, `summary()`, `print()`, `logLik()`, and `formula()` methods. The
 SOP and diagnostic functions need a model fitted with `mostm()`, which stores
 the participant data they use; a model fitted directly with rms, VGAM, or rmsb
-lacks these data. `inferences()` defaults to multivariate-normal simulation
-(`method = "mvn"`) and also supports analytical intervals (`method = "delta"`,
-used above), `method = "bootstrap"`, and `method = "fwb"`.
+lacks these data. By default (`ci = TRUE`), all six prediction and comparison
+functions (`sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`,
+`comparisons()`, and `avg_comparisons()`) compute 95% confidence intervals via
+quasi-Monte Carlo multivariate-normal simulation (`4,096` draws by default). On averaged
+results (`avg_*()`), these default intervals measure **conditional variance**
+(uncertainty in the estimated coefficients while treating the participants'
+starting states and covariates as given). Pass `ci = FALSE` for fast point
+estimates only (recommended for large per-participant tables when intervals are
+not needed, or before piping into `inferences()`), and pipe into
+`inferences(method = "delta")` — which defaults to **unconditional variance**
+on averages, also accounting for which participants were sampled and their role
+in estimating the coefficients — or into `inferences(method = "bootstrap")` or
+`inferences(method = "fwb")`.
 
 
 ## Learn More
@@ -140,9 +149,9 @@ The design of `mostr` is heavily inspired by the philosophy and workflow of
 the [`marginaleffects`](https://marginaleffects.com/) package: fit a model
 first, then compute the quantities you care about from it. Functions such as
 `avg_sops()`, `avg_state_time()`, and `avg_comparisons()` average predictions over
-participants, `inferences()` adds uncertainty in a separate step, and results are
-plain data frames with `estimate`, `std.error`, `conf.low`, and `conf.high`
-columns. If you use `mostr`, please also consider citing `marginaleffects`:
+participants and return plain data frames with `estimate`, `std.error`,
+`conf.low`, and `conf.high` columns by default, while `inferences()` switches
+to analytical or bootstrap uncertainty when needed. If you use `mostr`, please also consider citing `marginaleffects`:
 
 > Arel-Bundock V, Greifer N, Heiss A (2024). "How to Interpret Statistical
 > Models Using marginaleffects for R and Python." *Journal of Statistical

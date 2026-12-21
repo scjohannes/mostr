@@ -95,7 +95,9 @@ inference_attributes <- function() {
     "method",
     "engine",
     "n_draws",
+    "n_boot",
     "n_successful",
+    "n_crossed_draws",
     "conf_level",
     "conf_type",
     "null",
@@ -249,12 +251,49 @@ add_null_test <- function(x, null, warn = TRUE) {
   order_estimate_columns(x)
 }
 
+validate_inference_null_value <- function(null, comparison = NULL) {
+  if (is.character(null) && !identical(null, "auto")) {
+    mostr_abort(
+      "`null` must be \"auto\", NULL, or a single finite numeric value."
+    )
+  }
+  if (
+    !is.null(null) &&
+      !identical(null, "auto") &&
+      (!is.numeric(null) || length(null) != 1L || !is.finite(null))
+  ) {
+    mostr_abort(
+      "`null` must be \"auto\", NULL, or a single finite numeric value."
+    )
+  }
+  if (
+    identical(comparison, "ratio") && is.numeric(null) && isTRUE(null == 0)
+  ) {
+    mostr_abort("Ratio comparisons cannot be tested against `null = 0`.")
+  }
+  invisible(null)
+}
+
+validate_local_seed <- function(seed) {
+  if (is.null(seed)) {
+    return(NULL)
+  }
+  if (
+    !is.numeric(seed) ||
+      length(seed) != 1L ||
+      !is.finite(seed) ||
+      seed != round(seed) ||
+      abs(seed) > .Machine$integer.max
+  ) {
+    mostr_abort("`seed` must be a single whole number or NULL.")
+  }
+  as.integer(seed)
+}
+
 with_local_seed <- function(seed, code) {
+  seed <- validate_local_seed(seed)
   if (is.null(seed)) {
     return(force(code))
-  }
-  if (!is.numeric(seed) || length(seed) != 1L || !is.finite(seed)) {
-    mostr_abort("`seed` must be a single finite number or NULL.")
   }
   had_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
   if (had_seed) {
@@ -270,8 +309,34 @@ with_local_seed <- function(seed, code) {
     },
     add = TRUE
   )
-  set.seed(as.integer(seed))
+  set.seed(seed)
   force(code)
+}
+
+# Build a consistent user-facing instruction phrase (without trailing period)
+# explaining how to rerun a call with `return_draws = TRUE`, tailored to
+# `attr(x, "method")`.
+missing_draws_hint <- function(
+  method,
+  prediction_fns = "the prediction function",
+  capitalize = FALSE
+) {
+  msg <- if (identical(method, "posterior")) {
+    paste0("rerun ", prediction_fns, " with `return_draws = TRUE`")
+  } else if (identical(method, "mvn")) {
+    paste0(
+      "pass `return_draws = TRUE` to ",
+      prediction_fns,
+      ", or rerun `inferences()` with `return_draws = TRUE`"
+    )
+  } else {
+    "rerun `inferences()` with `return_draws = TRUE`"
+  }
+  if (isTRUE(capitalize)) {
+    paste0(toupper(substr(msg, 1L, 1L)), substr(msg, 2L, nchar(msg)))
+  } else {
+    msg
+  }
 }
 
 # `by` as in the marginaleffects package: `FALSE` or `NULL` keeps one row per

@@ -367,11 +367,15 @@
 #' c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm))
 #'
 #' # Probability of each state on day 10 with and without treatment. SOPs are
-#' # calculated one day at a time, so request every day up to day 10.
+#' # calculated one day at a time, so request every day up to day 10 (20 draws
+#' # here for speed; leave n_draws = NULL for the default 4096 draws in an
+#' # analysis).
 #' sops_by_arm <- avg_sops(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
-#'   times = 1:10
+#'   times = 1:10,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
 #' sops_by_arm[sops_by_arm$time == 10, ]
 #'
@@ -948,49 +952,58 @@ mostm_obs_count <- function(object) {
   NA_integer_
 }
 
-#' @rdname mostm-methods
-#' @export
-print.mostm <- function(x, ...) {
-  validate_mostm(x)
+print_mostm_header <- function(call, engine, settings, n_obs, n_clusters) {
   cat("Markov ordinal state transition model (mostm)\n")
-  if (!is.null(x$call)) {
+  if (!is.null(call)) {
     cat("Call:\n")
-    print(x$call)
+    print(call)
     cat("\n")
   }
 
-  cat("Engine: ", mostm_engine_label(x$engine), "\n", sep = "")
-  order_label <- if (identical(x$settings$order, 2L)) {
+  cat("Engine: ", mostm_engine_label(engine), "\n", sep = "")
+  order_label <- if (identical(settings$order, 2L)) {
     "2 (second-order)"
   } else {
     "1 (first-order)"
   }
   cat("Order:  ", order_label, "\n", sep = "")
-  if (!is.null(x$settings$y_levels)) {
+  if (!is.null(settings$y_levels)) {
     cat(
       "States: ",
-      paste(as_state_labels(x$settings$y_levels), collapse = ", "),
+      paste(as_state_labels(settings$y_levels), collapse = ", "),
       "\n",
       sep = ""
     )
   }
-  absorb_label <- if (length(x$settings$absorb)) {
-    paste(as_state_labels(x$settings$absorb), collapse = ", ")
+  absorb_label <- if (length(settings$absorb)) {
+    paste(as_state_labels(settings$absorb), collapse = ", ")
   } else {
     "none"
   }
   cat("Absorbing: ", absorb_label, "\n", sep = "")
 
-  n_obs <- mostm_obs_count(x)
-  n_clusters <- mostm_cluster_count(x)
   if (!is.na(n_obs)) {
     cluster_text <- if (!is.na(n_clusters)) {
-      paste0(" (", n_clusters, " clusters by `", x$settings$id_var, "`)")
+      paste0(" (", n_clusters, " clusters by `", settings$id_var, "`)")
     } else {
       ""
     }
     cat("Observations: ", n_obs, cluster_text, "\n", sep = "")
   }
+  invisible(NULL)
+}
+
+#' @rdname mostm-methods
+#' @export
+print.mostm <- function(x, ...) {
+  validate_mostm(x)
+  print_mostm_header(
+    call = x$call,
+    engine = x$engine,
+    settings = x$settings,
+    n_obs = mostm_obs_count(x),
+    n_clusters = mostm_cluster_count(x)
+  )
   if (identical(x$engine, "borm") && is.matrix(x$fit$draws)) {
     cat("Posterior draws: ", nrow(x$fit$draws), "\n", sep = "")
   } else if (!is.null(x$vcov$info)) {
@@ -1103,42 +1116,13 @@ print.summary.mostm <- function(
   digits = max(3L, getOption("digits") - 3L),
   ...
 ) {
-  cat("Markov ordinal state transition model (mostm)\n")
-  if (!is.null(x$call)) {
-    cat("Call:\n")
-    print(x$call)
-    cat("\n")
-  }
-
-  cat("Engine: ", mostm_engine_label(x$engine), "\n", sep = "")
-  order_label <- if (identical(x$settings$order, 2L)) {
-    "2 (second-order)"
-  } else {
-    "1 (first-order)"
-  }
-  cat("Order:  ", order_label, "\n", sep = "")
-  if (!is.null(x$settings$y_levels)) {
-    cat(
-      "States: ",
-      paste(as_state_labels(x$settings$y_levels), collapse = ", "),
-      "\n",
-      sep = ""
-    )
-  }
-  absorb_label <- if (length(x$settings$absorb)) {
-    paste(as_state_labels(x$settings$absorb), collapse = ", ")
-  } else {
-    "none"
-  }
-  cat("Absorbing: ", absorb_label, "\n", sep = "")
-  if (!is.na(x$n)) {
-    cluster_text <- if (!is.na(x$n_clusters)) {
-      paste0(" (", x$n_clusters, " clusters by `", x$settings$id_var, "`)")
-    } else {
-      ""
-    }
-    cat("Observations: ", x$n, cluster_text, "\n", sep = "")
-  }
+  print_mostm_header(
+    call = x$call,
+    engine = x$engine,
+    settings = x$settings,
+    n_obs = x$n,
+    n_clusters = x$n_clusters
+  )
   if (!is.null(x$n_draws)) {
     cat("Posterior draws: ", x$n_draws, "\n", sep = "")
   }

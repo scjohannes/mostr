@@ -24,8 +24,8 @@ letter_case <- function() {
 test_that("bootstrap results don't depend on whether states are numbers or letters", {
   skip_on_cran()
   cases <- letter_case()
-  numbers <- avg_sops(cases$numbers$model, times = 1:3)
-  letters <- avg_sops(cases$letters$model, times = 1:3)
+  numbers <- avg_sops(cases$numbers$model, times = 1:3, ci = FALSE)
+  letters <- avg_sops(cases$letters$model, times = 1:3, ci = FALSE)
   expect_equal(letters$estimate, numbers$estimate, tolerance = 1e-8)
 
   skip_on_cran()
@@ -208,16 +208,17 @@ test_that("bootstrap and FWB draws of a numeric response can be interpolated", {
   }
   numeric_model <- fit_with(as.integer(as.character(case$data$y)))
   factor_model <- fit_with(factor(case$data$y, ordered = TRUE))
-  expect_true(is.numeric(avg_sops(numeric_model, times = 1:2)$state))
+  expect_true(is.numeric(avg_sops(numeric_model, times = 1:2, ci = FALSE)$state))
 
   for (method in c("bootstrap", "fwb")) {
     by_group <- function(model) {
       interpolate_sops(
         inferences(
-          avg_sops(model, times = 1:4, by = "marker"),
+          avg_sops(model, times = 1:4, by = "marker", ci = FALSE),
           method = method,
           n_draws = 4,
-          seed = 11
+          seed = 11,
+          return_draws = TRUE
         ),
         time_map = case$time_map
       )
@@ -229,7 +230,7 @@ test_that("bootstrap and FWB draws of a numeric response can be interpolated", {
 
     totals <- function(model) {
       inferences(
-        avg_state_time(model, times = 1:4, time_map = case$time_map, by = "marker"),
+        avg_state_time(model, times = 1:4, time_map = case$time_map, by = "marker", ci = FALSE),
         method = method,
         n_draws = 4,
         seed = 11
@@ -245,7 +246,13 @@ test_that("bootstrap and FWB draws of a numeric response can be interpolated", {
 
   individual <- function(model) {
     interpolate_sops(
-      inferences(sops(model, times = 1:4), method = "fwb", n_draws = 4, seed = 11),
+      inferences(
+        sops(model, times = 1:4, ci = FALSE),
+        method = "fwb",
+        n_draws = 4,
+        seed = 11,
+        return_draws = TRUE
+      ),
       time_map = case$time_map
     )
   }

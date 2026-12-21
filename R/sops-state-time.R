@@ -26,8 +26,9 @@
 #'   of [avg_state_time()] with the same arguments. A `by` column must have no
 #'   missing values among the averaged profiles; drop or impute those participants
 #'   first.
-#' @param return_draws Logical. For `borm`, store the posterior draws of each
-#'   total for extraction with [get_draws()].
+#' @param return_draws Logical. If `TRUE`, store individual simulation or
+#'   posterior draws of each total for extraction with [get_draws()]. Defaults
+#'   to `FALSE`.
 #'
 #' @return A data frame of class `markov_state_time` with one row per state
 #'   set, value of `variables`, and profile:
@@ -38,9 +39,11 @@
 #'   \item{(profile columns)}{The profile's covariates and starting state. The
 #'     `variables` columns hold the value used for the row.}
 #'   \item{estimate}{The profile's expected total time in the state set.}
-#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
-#'     summaries of the total.}
-#'   If supplied, `time_unit` is included as a label.
+#'   \item{conf.low, conf.high, std.error}{When `ci = TRUE` (or for `borm`
+#'     fits), simulation or posterior uncertainty summaries of the total.}
+#'   If supplied, `time_unit` is included as a label. For frequentist models
+#'   with `ci = TRUE`, the returned object also carries attributes `n_draws`,
+#'   `n_successful`, and `n_crossed_draws`.
 #'
 #' @details
 #' Totals are calculated as in [avg_state_time()], for one profile at a time:
@@ -54,7 +57,11 @@
 #' visit partly in that state, which then has a total of its own, as
 #' described in [avg_state_time()].
 #'
-#' For frequentist models, pass the result to [inferences()]. Because each
+#' For frequentist models, `ci = TRUE` (the default) adds conditional-variance
+#' confidence intervals via multivariate-normal coefficient simulation
+#' (`method = "mvn"`). Set `ci = FALSE` for point estimates only, or pass the
+#' result to [inferences()] to replace them with analytical (`method = "delta"`)
+#' or fractional weighted bootstrap (`method = "fwb"`) intervals. Because each
 #' profile's starting state and covariates are held as given, every method
 #' reflects uncertainty in the model coefficients only (conditional variance):
 #' `method = "mvn"` (the default) and `method = "fwb"` compute every profile's
@@ -70,9 +77,13 @@
 #' For `rmsb::borm()` models, each posterior draw gives every profile's
 #' totals, and the estimate and interval summarize those draws.
 #'
-#' Interval calculations keep every draw of every row, so [inferences()]
-#' stops before drawing when `n_draws` times the number of rows exceeds the
-#' option `mostr.max_sops_draw_cells` (50 million by default, about 400 MB).
+#' For frequentist MVN and Bayesian `borm` intervals with `return_draws = FALSE`
+#' (the default), identical prediction profiles are deduplicated and processed
+#' in chunks sized to `mostr.posterior_working_bytes` so memory stays bounded.
+#' When `return_draws = TRUE`, or for `method = "fwb"`, every draw of every row
+#' is kept in memory, so the call stops before drawing when `n_draws` times the
+#' number of rows exceeds `mostr.max_sops_draw_cells` (50 million by default,
+#' about 400 MB).
 #'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
@@ -97,16 +108,18 @@
 #' participants <- model_data[model_data$time == 1, ][1:3, ]
 #'
 #' # Each participant's expected days outside hospital over days 1 to 14 under
-#' # control and under treatment, with intervals from 20 draws of the
-#' # coefficients; use 1000 or more in an analysis
-#' days_home <- state_time(
+#' # control and under treatment, with default multivariate-normal intervals
+#' # (20 draws here for speed; leave n_draws = NULL for the default 4096 draws
+#' # in an analysis)
+#' state_time(
 #'   fit,
 #'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   state_sets = list(home = c("1", "2")),
-#'   times = 1:14
+#'   times = 1:14,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
-#' inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' @export
 state_time <- function(
@@ -121,10 +134,12 @@ state_time <- function(
   target_times = NULL,
   time_unit = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
   return_draws = FALSE,
   ...
 ) {
@@ -161,10 +176,12 @@ state_time <- function(
           target_times = target_times,
           time_unit = time_unit,
           include_re = include_re,
+          ci = ci,
           n_draws = n_draws,
           seed = seed,
           posterior_summary = posterior_summary,
           conf_level = conf_level,
+          conf_type = conf_type,
           return_draws = return_draws
         ),
         if (!missing(baseline_time)) list(baseline_time = baseline_time),
@@ -174,6 +191,15 @@ state_time <- function(
   }
 
   validate_markov_model(model)
+  ci_cfg <- validate_prediction_ci_args(
+    model = model,
+    ci = ci,
+    n_draws = n_draws,
+    conf_type = conf_type,
+    seed = seed,
+    return_draws = return_draws
+  )
+  n_draws <- ci_cfg$n_draws
   settings <- resolve_markov_settings(model)
   variables <- resolve_prediction_variables(
     variables,
@@ -260,33 +286,25 @@ state_time <- function(
           n_draws,
           seed
         )
-        validate_comparison_draw_cells(length(draw_indices), nrow(plan$cells))
-        draw_res <- predict_markov_sops_draws(
+        result <- borm_profile_chunked_summary(
           model = model,
-          newdata = setup$newdata_pred,
-          times = resolved_times,
-          settings = setup$settings,
+          kind = "time",
+          setup = setup,
+          args = list(
+            state_sets = state_sets_norm,
+            time_map = time_map,
+            baseline_time = baseline_time,
+            target_times = target_times,
+            time_unit = time_unit
+          ),
+          resolved_times = resolved_times,
+          plan = plan,
           draw_indices = draw_indices,
           include_re = include_re,
-          draw_chunk_size = mostr_option("borm_chunk_size"),
-          chunk_reducer = function(arr, ids, pos) {
-            reduce_profile_sops_draw_array(arr, plan)
-          }
-        )
-        draw_values <- do.call(rbind, draw_res$chunks)
-        stats <- summarize_posterior_draw_matrix(
-          draw_values,
           posterior_summary = posterior_summary,
-          conf_level = conf_level
+          conf_level = conf_level,
+          return_draws = return_draws
         )
-        result <- cbind(plan$cells, stats)
-        if (isTRUE(return_draws)) {
-          attr(result, "draws") <- posterior_draw_matrix_to_df(
-            draw_values,
-            plan$cells,
-            draw_indices
-          )
-        }
         setup$call_args <- sops_call_args(
           resolved_times,
           include_re = include_re,
@@ -359,7 +377,7 @@ state_time <- function(
     cols = profile_cols
   )
 
-  set_avg_comparison_attrs(
+  result <- set_avg_comparison_attrs(
     result = result,
     model = model,
     setup = setup,
@@ -377,5 +395,16 @@ state_time <- function(
     time_unit = time_unit,
     extra_args = extra_args,
     class_name = "markov_state_time"
+  )
+  apply_default_mvn_ci(
+    result = result,
+    model = model,
+    ci = ci_cfg$ci,
+    n_draws = ci_cfg$n_draws,
+    conf_level = conf_level,
+    conf_type = ci_cfg$conf_type,
+    null = NULL,
+    seed = seed,
+    return_draws = return_draws
   )
 }

@@ -15,7 +15,7 @@ test_that("sops() matches the readable loop on every model set-up", {
     profiles <- grid_profiles(cell)
     result <- do.call(
       sops,
-      c(list(fit, newdata = profiles), grid_public_args(cell))
+      c(list(fit, newdata = profiles, ci = FALSE), grid_public_args(cell))
     )
     reference <- grid_slow_sops(cell, fit, profiles, grid_n_states)
 
@@ -35,7 +35,7 @@ test_that("sops() matches the loop with several absorbing states, inner ones inc
     profiles <- grid_profiles(cell)
     result <- do.call(
       sops,
-      c(list(fit, newdata = profiles), grid_public_args(cell))
+      c(list(fit, newdata = profiles, ci = FALSE), grid_public_args(cell))
     )
     reference <- grid_slow_sops(cell, fit, profiles, cell$absorb)
 
@@ -64,7 +64,7 @@ test_that("sops() matches the loop for gaps, log time, numeric states and weight
     profiles <- grid_profiles(cell)
     result <- suppressWarnings(do.call(
       sops,
-      c(list(fit, newdata = profiles), grid_public_args(cell))
+      c(list(fit, newdata = profiles, ci = FALSE), grid_public_args(cell))
     ))
     reference <- grid_slow_sops(cell, fit, profiles, grid_n_states)
 
@@ -100,7 +100,7 @@ test_that("avg_sops() matches averaging the loop, within groups and under each t
       overall <- do.call(
         avg_sops,
         c(
-          list(fit, newdata = profiles, variables = list(tx = tx)),
+          list(fit, newdata = profiles, variables = list(tx = tx), ci = FALSE),
           grid_public_args(cell)
         )
       )
@@ -113,7 +113,7 @@ test_that("avg_sops() matches averaging the loop, within groups and under each t
       grouped <- do.call(
         avg_sops,
         c(
-          list(fit, newdata = treated, by = "marker"),
+          list(fit, newdata = treated, by = "marker", ci = FALSE),
           grid_public_args(cell)
         )
       )
@@ -131,7 +131,7 @@ test_that("sops() on the stored patients matches the loop on their baseline rows
   for (cell in grid_core_cells(times = c("linear", "factor"))) {
     fit <- grid_fit(cell)
     times <- grid_times(cell)
-    result <- do.call(sops, c(list(fit), grid_public_args(cell)))
+    result <- do.call(sops, c(list(fit, ci = FALSE), grid_public_args(cell)))
 
     data <- grid_cell_data(cell)
     baseline <- data[as.character(data$time) == "1", , drop = FALSE]
@@ -159,8 +159,8 @@ test_that("second-order recursion on a first-order fit reproduces first-order SO
     second_fit <- grid_fit_to(cell, grid_cell_data(cell), p2_var = "ypprev")
     profiles <- grid_profiles(cell)
     args <- grid_public_args(cell)
-    first <- do.call(sops, c(list(fit, newdata = profiles), args))
-    second <- do.call(sops, c(list(second_fit, newdata = profiles), args))
+    first <- do.call(sops, c(list(fit, newdata = profiles, ci = FALSE), args))
+    second <- do.call(sops, c(list(second_fit, newdata = profiles, ci = FALSE), args))
     expect_identical(markov_model_settings(second_fit)$order, 2L)
 
     expect_lt(
@@ -189,9 +189,9 @@ test_that("analytical derivatives match numerical differences of public results"
     args <- grid_public_args(cell)
 
     per_profile <- function(model) {
-      do.call(sops, c(list(model, newdata = profiles), args))$estimate
+      do.call(sops, c(list(model, newdata = profiles, ci = FALSE), args))$estimate
     }
-    point <- do.call(sops, c(list(fit, newdata = profiles), args))
+    point <- do.call(sops, c(list(fit, newdata = profiles, ci = FALSE), args))
     inferred <- inferences(point, method = "delta", vcov = "conditional")
     analytical <- get_jacobian(inferred)
     numerical <- numeric_jacobian(fit, per_profile)
@@ -204,12 +204,12 @@ test_that("analytical derivatives match numerical differences of public results"
     averaged <- function(model) {
       do.call(
         avg_sops,
-        c(list(model, newdata = profiles, variables = list(tx = c(0, 1))), args)
+        c(list(model, newdata = profiles, variables = list(tx = c(0, 1)), ci = FALSE), args)
       )$estimate
     }
     point <- do.call(
       avg_sops,
-      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1))), args)
+      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), ci = FALSE), args)
     )
     inferred <- inferences(point, method = "delta", vcov = "conditional")
     analytical <- get_jacobian(inferred)
@@ -245,7 +245,7 @@ test_that("Track 1 compiled plan, chunked C++ streaming, and pure-R engine agree
     expect_no_message(
       fast_sops <- suppressWarnings(do.call(
         sops,
-        c(list(fit, newdata = profiles), args)
+        c(list(fit, newdata = profiles, ci = FALSE), args)
       ))
     )
     # Tight execution-plan budget streams via chunked C++ Track 1 with zero R
@@ -255,7 +255,7 @@ test_that("Track 1 compiled plan, chunked C++ streaming, and pure-R engine agree
         list(mostr.execution_plan_max_bytes = 1),
         suppressWarnings(do.call(
           sops,
-          c(list(fit, newdata = profiles), args)
+          c(list(fit, newdata = profiles, ci = FALSE), args)
         ))
       )
     )
@@ -281,7 +281,7 @@ test_that("Track 1 compiled plan, chunked C++ streaming, and pure-R engine agree
         cpp_reduce_sops_draws = forbid_cpp,
         expect_no_message(suppressWarnings(do.call(
           sops,
-          c(list(fit, newdata = profiles), args)
+          c(list(fit, newdata = profiles, ci = FALSE), args)
         )))
       )
     )
@@ -297,7 +297,8 @@ test_that("Track 1 compiled plan, chunked C++ streaming, and pure-R engine agree
         fit,
         newdata = profiles,
         variables = list(tx = c(0, 1)),
-        by = "marker"
+        by = "marker",
+        ci = FALSE
       ),
       args
     )
@@ -366,7 +367,7 @@ test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and borm to 
     # 1. Individual sops() MVN (chunked draws + streamed designs vs pure-R).
     ind <- suppressWarnings(do.call(
       sops,
-      c(list(fit, newdata = profiles), args)
+      c(list(fit, newdata = profiles, ci = FALSE), args)
     ))
     ind_cpp <- inferences(ind, method = "mvn", n_draws = 5, seed = 41, return_draws = TRUE)
     ind_chunked <- withr::with_options(
@@ -410,7 +411,7 @@ test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and borm to 
     # 2. Averaged avg_sops(..., by = "marker") MVN.
     avg <- suppressWarnings(do.call(
       avg_sops,
-      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), by = "marker"), args)
+      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), by = "marker", ci = FALSE), args)
     ))
     avg_cpp <- inferences(avg, method = "mvn", n_draws = 5, seed = 42, return_draws = TRUE)
     avg_pure <- withr::with_options(
@@ -444,7 +445,7 @@ test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and borm to 
     # 3. Individual comparisons() MVN (comparison_simulation_draws).
     cmp <- suppressWarnings(do.call(
       comparisons,
-      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), state_sets = "1"), args)
+      c(list(fit, newdata = profiles, variables = list(tx = c(0, 1)), state_sets = "1", ci = FALSE), args)
     ))
     cmp_cpp <- inferences(cmp, method = "mvn", n_draws = 5, seed = 43, return_draws = TRUE)
     cmp_pure <- withr::with_options(
@@ -477,7 +478,8 @@ test_that("Track 2 unified multi-draw C++ matches pure-R across MVN and borm to 
           fit,
           newdata = profiles,
           variables = list(tx = c(0, 1)),
-          estimand = "time_benefit"
+          estimand = "time_benefit",
+          ci = FALSE
         ),
         args
       )

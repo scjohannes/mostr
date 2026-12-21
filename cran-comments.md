@@ -9,11 +9,20 @@
 ## Test environments
 
 * Local: Windows 11, R 4.6.2 (`R CMD check --as-cran --run-donttest` on the
-  built tarball).
-* win-builder: R-devel (2026-11-17 r90926) and R-release (4.6.2).
+  built tarball `mostr_0.4.5.tar.gz`, including building `vignettes/mostr.Rmd`).
 * GitHub Actions: Ubuntu (R-release and R-devel), Windows (R-release) and
-  macOS (R-release), with `--as-cran`; the compiled code's tests under the
-  address and undefined-behaviour sanitizers and under Valgrind on Ubuntu.
+  macOS (R-release), with `--as-cran`; the compiled code's tests (including
+  the Sobol' RQMC kernel and SOP parity tests) under the address and
+  undefined-behaviour sanitizers and under Valgrind on Ubuntu.
+
+## Bundled third-party copyright notices
+
+* `src/sobol_jk256.h` contains Joe-Kuo (2008) Sobol' direction numbers
+  (dimensions 2..256, derived from `new-joe-kuo-6.21201`), copyrighted by
+  Frances Y. Kuo and Stephen Joe under the 3-clause BSD license (GPL-compatible).
+  The full copyright notice, conditions, and disclaimer are included in
+  `inst/COPYRIGHTS`, referenced via `Copyright: file inst/COPYRIGHTS` in
+  `DESCRIPTION`.
 
 ## Examples
 

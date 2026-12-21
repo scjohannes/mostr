@@ -105,14 +105,15 @@ test_that("missing `by` values outside the starting rows do not matter", {
     absorb = 3,
     engine = "vglm"
   )
-  out <- avg_sops(model, times = 1:4, by = "grp")
+  out <- avg_sops(model, times = 1:4, by = "grp", ci = FALSE)
   expect_setequal(unique(out$grp), c("a", "b"))
   starts <- data[data$time == 1, , drop = FALSE]
   for (value in c("a", "b")) {
     expected <- avg_sops(
       model,
       newdata = starts[starts$grp == value, , drop = FALSE],
-      times = 1:4
+      times = 1:4,
+      ci = FALSE
     )
     got <- out[out$grp == value, , drop = FALSE]
     key <- function(x) paste(x$time, x$state)
@@ -125,10 +126,10 @@ test_that("complete `by` columns, `by = TRUE`, and missing values in other colum
   profiles <- profiles_with_missing_group(case)
   profiles$grp2 <- ifelse(profiles$id %% 2 == 0, "a", "b")
   expect_no_error(
-    avg_sops(case$model, newdata = profiles, times = 1:4, by = "grp2")
+    avg_sops(case$model, newdata = profiles, times = 1:4, by = "grp2", ci = FALSE)
   )
   expect_no_error(
-    avg_sops(case$model, newdata = profiles, times = 1:4, by = TRUE)
+    avg_sops(case$model, newdata = profiles, times = 1:4, by = TRUE, ci = FALSE)
   )
   expect_no_error(
     avg_comparisons(
@@ -137,7 +138,8 @@ test_that("complete `by` columns, `by = TRUE`, and missing values in other colum
       variables = list(tx = c(0, 1)),
       times = 1:4,
       by = "tx",
-      state_sets = "1"
+      state_sets = "1",
+      ci = FALSE
     )
   )
 })

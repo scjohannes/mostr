@@ -51,7 +51,8 @@ test_that("explicit zero ORM penalties preserve unpenalized inference", {
     avg <- avg_sops(
       model,
       variables = list(tx = c(0, 1)),
-      times = 1:3
+      times = 1:3,
+      ci = FALSE
     )
     inferences(avg, method = "delta", vcov = covariance)
   }
@@ -120,7 +121,8 @@ delta_weighted_refit_oracle <- function(
   point <- avg_sops(
     model,
     variables = variables,
-    times = times
+    times = times,
+    ci = FALSE
   )
   inferred <- inferences(
     point,
@@ -713,7 +715,7 @@ test_that("unconditional delta standard errors ignore later changes to the user'
     absorb = 6
   )
   infer <- function() {
-    avg <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3)
+    avg <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3, ci = FALSE)
     inferences(avg, method = "delta", vcov = "unconditional")
   }
   before <- infer()
@@ -777,7 +779,7 @@ test_that("unconditional standard errors do not depend on a covariate's units", 
   for (engine in c("orm", "vglm")) {
     cell <- grid_cell(engine)
     se <- function(fit) {
-      avg <- avg_sops(fit, variables = grid_treatments, times = 1:2)
+      avg <- avg_sops(fit, variables = grid_treatments, times = 1:2, ci = FALSE)
       inferences(avg, method = "delta", vcov = "unconditional")$std.error
     }
     expected <- se(grid_fit(cell))

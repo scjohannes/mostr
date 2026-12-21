@@ -607,6 +607,30 @@ stop_crossed_threshold_draws <- function(results, unit, unit_one) {
   )
 }
 
+# Abort when fewer than 2 non-crossing MVN draws remain after dropping draws
+# with intersecting linear predictors.
+stop_insufficient_noncrossed_draws <- function(n_crossed, n_total) {
+  n_crossed <- as.integer(n_crossed)
+  n_total <- as.integer(n_total)
+  n_valid <- max(0L, n_total - n_crossed)
+  mostr_abort(
+    "Model cut-points cross (giving negative state probabilities) in ",
+    n_crossed,
+    " of ",
+    n_total,
+    " simulation draws; only ",
+    n_valid,
+    if (n_valid == 1L) " valid draw remains" else " valid draws remain",
+    " (at least 2 are required to form an interval).",
+    class = "mostr_crossed_thresholds",
+    data = list(
+      draws = n_crossed,
+      n_draws = n_total,
+      n_valid = n_valid
+    )
+  )
+}
+
 stop_sop_delta_too_large <- function(required_bytes, max_bytes, purpose) {
   message <- paste0(
     purpose,

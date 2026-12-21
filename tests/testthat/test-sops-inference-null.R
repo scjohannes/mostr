@@ -70,13 +70,13 @@ test_that("default nulls are 0 for differences, 1 for ratios and none for SOPs a
     ),
     list(
       label = "avg_sops(), default null",
-      result = avg_sops(model, times = 1:3) |>
+      result = avg_sops(model, times = 1:3, ci = FALSE) |>
         inferences(method = "delta"),
       null = NULL
     ),
     list(
       label = "avg_state_time(), default null",
-      result = avg_state_time(model, times = 1:3) |>
+      result = avg_state_time(model, times = 1:3, ci = FALSE) |>
         inferences(method = "delta"),
       null = NULL
     )
@@ -205,7 +205,7 @@ test_that("logit intervals are tested on the logit scale", {
 test_that("delta SOPs with the logit interval get a test that agrees with it", {
   skip_on_cran()
   model <- make_null_test_model()
-  result <- avg_sops(model, times = 1:3) |>
+  result <- avg_sops(model, times = 1:3, ci = FALSE) |>
     inferences(method = "delta", null = 0.2)
   expect_identical(attr(result, "conf_type"), "logit")
   tested <- !is.na(result$p.value)

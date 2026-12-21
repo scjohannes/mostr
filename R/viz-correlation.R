@@ -69,8 +69,9 @@
 #'   separately within each observed stratum; rows with a missing value form
 #'   their own stratum.
 #' @param seed Optional random seed for `borm` posterior draw selection.
-#' @param n_draws Integer number of posterior draws to sample for `borm`, or
-#'   `NULL` to use all stored draws. Defaults to 100.
+#' @param n_draws Number of posterior draws to sample for `borm`. `NULL` (the
+#'   default) uses all stored posterior draws; pass a positive whole number to
+#'   subsample a large posterior (for example, more than 4,000 draws).
 #' @param triangle `"upper"` to show one triangle or `"full"` to show both
 #'   off-diagonal triangles.
 #' @param show_values Logical. If `TRUE`, print rounded correlations in tiles.
@@ -114,7 +115,7 @@ plot_correlation <- function(
   p2_var = NULL,
   facet_var = NULL,
   seed = NULL,
-  n_draws = 100L,
+  n_draws = NULL,
   triangle = c("upper", "full"),
   show_values = TRUE,
   digits = 2,
@@ -196,7 +197,7 @@ plot_variogram <- function(
   p2_var = NULL,
   facet_var = NULL,
   seed = NULL,
-  n_draws = 100L,
+  n_draws = NULL,
   smooth = TRUE,
   method = c("spearman", "pearson")
 ) {

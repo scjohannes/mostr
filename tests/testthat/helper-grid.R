@@ -470,6 +470,9 @@ grid_treatments <- list(tx = c(0, 1))
 grid_call <- function(fun, cell, ..., args = grid_public_args(cell)) {
   # The order of named arguments does not matter for the key.
   dots <- list(...)
+  if (!"ci" %in% names(dots)) {
+    dots$ci <- FALSE
+  }
   if (length(dots) > 0L) {
     dots <- dots[order(names(dots))]
   }
@@ -478,7 +481,7 @@ grid_call <- function(fun, cell, ..., args = grid_public_args(cell)) {
     if (is.null(grid_cache$results)) {
       grid_cache$results <- list()
     }
-    grid_cache$results[[key]] <- do.call(fun, c(list(grid_fit(cell), ...), args))
+    grid_cache$results[[key]] <- do.call(fun, c(list(grid_fit(cell)), dots, args))
   }
   grid_cache$results[[key]]
 }

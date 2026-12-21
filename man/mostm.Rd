@@ -417,11 +417,15 @@ fit_vglm <- mostm(
 c(orm = stats::logLik(fit), vglm = stats::logLik(fit_vglm))
 
 # Probability of each state on day 10 with and without treatment. SOPs are
-# calculated one day at a time, so request every day up to day 10.
+# calculated one day at a time, so request every day up to day 10 (20 draws
+# here for speed; leave n_draws = NULL for the default 4096 draws in an
+# analysis).
 sops_by_arm <- avg_sops(
   fit,
   variables = list(tx = c(0, 1)),
-  times = 1:10
+  times = 1:10,
+  n_draws = 20,
+  seed = 1
 )
 sops_by_arm[sops_by_arm$time == 10, ]
 

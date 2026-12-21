@@ -54,8 +54,8 @@ test_that("missing values in columns the model does not use, or that `variables`
 
   for (engine in c("orm", "vglm")) {
     expect_equal(
-      sops(fits[[engine]], newdata = unused, times = 1:3)$estimate,
-      sops(fits[[engine]], newdata = profiles, times = 1:3)$estimate,
+      sops(fits[[engine]], newdata = unused, times = 1:3, ci = FALSE)$estimate,
+      sops(fits[[engine]], newdata = profiles, times = 1:3, ci = FALSE)$estimate,
       info = engine
     )
     expect_equal(
@@ -63,13 +63,15 @@ test_that("missing values in columns the model does not use, or that `variables`
         fits[[engine]],
         newdata = set_by_variables,
         variables = "tx",
-        times = 1:3
+        times = 1:3,
+        ci = FALSE
       )$estimate,
       avg_comparisons(
         fits[[engine]],
         newdata = profiles,
         variables = "tx",
-        times = 1:3
+        times = 1:3,
+        ci = FALSE
       )$estimate,
       info = engine
     )
@@ -162,14 +164,14 @@ test_that("second-order SOPs take the fitted states whatever the levels or type 
   not_a_state$ypprev[1] <- "9"
 
   for (engine in c("orm2", "vglm2")) {
-    expected <- sops(fits[[engine]], newdata = profiles, times = 1:3)$estimate
+    expected <- sops(fits[[engine]], newdata = profiles, times = 1:3, ci = FALSE)$estimate
     expect_equal(
-      sops(fits[[engine]], newdata = own_levels, times = 1:3)$estimate,
+      sops(fits[[engine]], newdata = own_levels, times = 1:3, ci = FALSE)$estimate,
       expected,
       info = engine
     )
     expect_equal(
-      sops(fits[[engine]], newdata = integers, times = 1:3)$estimate,
+      sops(fits[[engine]], newdata = integers, times = 1:3, ci = FALSE)$estimate,
       expected,
       info = engine
     )
@@ -243,9 +245,9 @@ test_that("a profile whose factor `yprev` has only its own levels gives the SOPs
   own_levels$yprev <- factor(c(2, 3))
 
   for (engine in c("orm", "vglm")) {
-    expected <- sops(fits[[engine]], newdata = full, times = 1:3)
+    expected <- sops(fits[[engine]], newdata = full, times = 1:3, ci = FALSE)
     result <- tryCatch(
-      sops(fits[[engine]], newdata = own_levels, times = 1:3),
+      sops(fits[[engine]], newdata = own_levels, times = 1:3, ci = FALSE),
       error = function(e) e
     )
     expect_false(
@@ -270,9 +272,9 @@ test_that("a profile whose `yprev` holds integers gives the SOPs of the fitted f
   integers$yprev <- c(2L, 3L)
 
   for (engine in c("orm", "vglm")) {
-    expected <- sops(fits[[engine]], newdata = full, times = 1:3)
+    expected <- sops(fits[[engine]], newdata = full, times = 1:3, ci = FALSE)
     result <- tryCatch(
-      sops(fits[[engine]], newdata = integers, times = 1:3),
+      sops(fits[[engine]], newdata = integers, times = 1:3, ci = FALSE),
       error = function(e) e
     )
     expect_false(

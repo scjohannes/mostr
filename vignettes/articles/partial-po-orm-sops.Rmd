@@ -81,7 +81,6 @@ library(VGAM)
 
 N_PARTICIPANTS <- 1000
 FOLLOW_UP <- 28
-N_DRAWS <- 100
 SEED <- 20261009
 STATE_LEVELS <- as.character(1:4)
 ABSORB <- "4"
@@ -317,8 +316,8 @@ proportions in the control arm confirms that the linear `ytrans` model removes
 the proportional-odds bias in hospital stay and early mortality:
 
 ```{r sops-vs-observed, fig.width = 8, fig.height = 6}
-sop_po_pt <- avg_sops(fit_po, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
-sop_lin_pt <- avg_sops(fit_lin, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
+sop_po_pt <- avg_sops(fit_po, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP), ci = FALSE)
+sop_lin_pt <- avg_sops(fit_lin, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP), ci = FALSE)
 
 observed <- as.data.frame(
   prop.table(
@@ -395,8 +394,8 @@ Next we check the averaged SOPs across both treatment arms, all 28 days, and
 all four states (224 probabilities in total):
 
 ```{r compare-sops-vglm}
-sop_all_pt <- avg_sops(fit_all, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
-sop_vglm_pt <- avg_sops(fit_vglm, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP))
+sop_all_pt <- avg_sops(fit_all, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP), ci = FALSE)
+sop_vglm_pt <- avg_sops(fit_vglm, variables = list(tx = c(0, 1)), times = seq_len(FOLLOW_UP), ci = FALSE)
 
 max(abs(sop_all_pt$estimate - sop_vglm_pt$estimate))
 ```
@@ -478,19 +477,21 @@ state, and arm-to-arm treatment comparisons.
 
 ### Confidence intervals for partial proportional-odds fits
 
-`inferences()` supports several interval methods, and choosing among them
-comes down to what sources of uncertainty you want to include:
+By default (`ci = TRUE`), `avg_sops()`, `avg_state_time()`, and
+`avg_comparisons()` compute confidence intervals directly via quasi-Monte Carlo
+multivariate-normal simulation (`4,096` draws by default):
 
-- **`method = "mvn"` (the default):** draws coefficient vectors from a
+- **Default MVN simulation (`ci = TRUE`):** draws coefficient vectors from a
   multivariate normal distribution centered on the fitted estimates with the
-  participant-clustered covariance matrix `vcov(fit_lin)`, and recomputes the
-  summary for each draw. This reflects uncertainty from estimating the model
-  coefficients while treating the participants' starting states and covariates
-  as given (conditional variance). It is fast because the model is not refitted.
-- **`method = "bootstrap"` and `method = "fwb"`:** resample or reweight whole
-  participants and refit the model in each draw, accounting for both
-  coefficient estimation and which participants were sampled (unconditional
-  uncertainty). See
+  participant-clustered covariance matrix `vcov(fit_lin)` using correlation-scaled
+  Owen-scrambled Sobol' sampling, and recomputes the summary for each draw. This
+  reflects uncertainty from estimating the model coefficients while treating the
+  participants' starting states and covariates as given (conditional variance).
+  It is fast because the model is not refitted.
+- **`method = "bootstrap"` and `method = "fwb"`:** if you want resampling
+  intervals that also account for which participants were sampled (unconditional
+  uncertainty), pass `ci = FALSE` on the prediction call and pipe the result to
+  `inferences(method = "bootstrap")` or `inferences(method = "fwb")`. See
   [the MVN-versus-bootstrap article](mvn-vs-bootstrap-orm-sops.html) and
   [the fractional weighted bootstrap article](fractional-weighted-bootstrap-sops.html).
 - **`method = "delta"`:** analytical confidence intervals are currently
@@ -498,18 +499,15 @@ comes down to what sources of uncertainty you want to include:
   `inferences(..., method = "delta")` on an `orm` fit with `yde` stops with a
   message directing you to `method = "mvn"` or `method = "bootstrap"`.
 
-We use `N_DRAWS = 100` multivariate-normal draws below so this article builds
-quickly; use 1,000 or more draws in a real analysis for stable interval limits.
-
 ### Daily state occupancy probabilities
 
 ```{r workflow-sops, fig.width = 8, fig.height = 5}
 sop_lin <- avg_sops(
   fit_lin,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 plot_sops(
   sop_lin,
@@ -533,9 +531,9 @@ estimate the expected number of days participants spend in each state:
 state_days <- avg_state_time(
   fit_lin,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 state_days
 ```
@@ -552,9 +550,9 @@ cmp_sop <- avg_comparisons(
   fit_lin,
   variables = list(tx = c(0, 1)),
   estimand = "sop",
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 plot_comparisons(cmp_sop, facet_var = "state_set") +
   labs(
@@ -569,9 +567,9 @@ cmp_days <- avg_comparisons(
   fit_lin,
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(method = "mvn", n_draws = N_DRAWS, seed = SEED)
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 cmp_days
 
@@ -608,11 +606,14 @@ becomes negative, and valid state occupancy probabilities are not defined.
 
 `mostr` never silently clips negative state probabilities to zero (only
 floating-point rounding noise between $-10^{-10}$ and $0$ is rounded to zero).
-Instead, `sops()`, `avg_sops()`, `avg_state_time()`, `avg_comparisons()`, and
+For point estimates, Bayesian `borm` posterior draws, and bootstrap/FWB
+refits, `sops()`, `avg_sops()`, `avg_state_time()`, `avg_comparisons()`, and
 `inferences()` stop with an error (`mostr_crossed_thresholds`) that reports
-for how many profiles and at which visit the crossing occurred, and — during
-`inferences()` — in how many simulation draws or bootstrap samples. If you
-encounter this error:
+for how many profiles and at which visit the crossing occurred. During
+frequentist MVN simulation (including default confidence intervals), draws with
+crossed thresholds are dropped instead, a warning reports how many draws and
+what percentage were dropped, and the call stops with `mostr_crossed_thresholds`
+only if fewer than two valid draws remain. If you encounter crossed thresholds:
 
 1. **Check the prediction profiles and follow-up horizon:** confirm that no
    covariate value in `newdata` or `variables` lies well outside the fitted

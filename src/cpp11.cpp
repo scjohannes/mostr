@@ -5,6 +5,13 @@
 #include "cpp11/declarations.hpp"
 #include <R_ext/Visibility.h>
 
+// sobol_rqmc.cpp
+writable::doubles_matrix<> cpp_sobol_owen_normal(int n, int dim, int key);
+extern "C" SEXP _mostr_cpp_sobol_owen_normal(SEXP n, SEXP dim, SEXP key) {
+  BEGIN_CPP11
+    return cpp11::as_sexp(cpp_sobol_owen_normal(cpp11::as_cpp<cpp11::decay_t<int>>(n), cpp11::as_cpp<cpp11::decay_t<int>>(dim), cpp11::as_cpp<cpp11::decay_t<int>>(key)));
+  END_CPP11
+}
 // sops.cpp
 doubles cpp_markov_update_logits(doubles_matrix<> previous, doubles_matrix<> logits, integers non_absorb, integers absorb);
 extern "C" SEXP _mostr_cpp_markov_update_logits(SEXP previous, SEXP logits, SEXP non_absorb, SEXP absorb) {
@@ -127,6 +134,7 @@ static const R_CallMethodDef CallEntries[] = {
     {"_mostr_cpp_run_sop_delta",                    (DL_FUNC) &_mostr_cpp_run_sop_delta,                    10},
     {"_mostr_cpp_run_sop_split_draws",              (DL_FUNC) &_mostr_cpp_run_sop_split_draws,              28},
     {"_mostr_cpp_sample_categorical_rows",          (DL_FUNC) &_mostr_cpp_sample_categorical_rows,           1},
+    {"_mostr_cpp_sobol_owen_normal",                (DL_FUNC) &_mostr_cpp_sobol_owen_normal,                 3},
     {"_mostr_cpp_summarize_draw_matrix",            (DL_FUNC) &_mostr_cpp_summarize_draw_matrix,             7},
     {NULL, NULL, 0}
 };

@@ -6,7 +6,7 @@ test_that("ordinary bootstrap stops when a resample lacks a `by` group", {
   # include such a resample. The check runs before any refit.
   expect_error(
     inferences(
-      avg_sops(case$model, by = "rare", times = 1:3),
+      avg_sops(case$model, by = "rare", times = 1:3, ci = FALSE),
       method = "bootstrap",
       n_draws = 40,
       seed = 11
@@ -15,7 +15,7 @@ test_that("ordinary bootstrap stops when a resample lacks a `by` group", {
   )
   expect_error(
     inferences(
-      avg_state_time(case$model, by = "rare", times = 1:3),
+      avg_state_time(case$model, by = "rare", times = 1:3, ci = FALSE),
       method = "bootstrap",
       n_draws = 40,
       seed = 11
@@ -30,7 +30,8 @@ test_that("ordinary bootstrap stops when a resample lacks a `by` group", {
           variables = list(tx = c(0, 1)),
           estimand = estimand,
           by = "rare",
-          times = 1:3
+          times = 1:3,
+          ci = FALSE
         ),
         method = "bootstrap",
         n_draws = 40,
@@ -45,7 +46,7 @@ test_that("ordinary bootstrap keeps groups that every resample contains", {
   skip_on_cran()
   case <- make_comparisons_case()
   boot <- inferences(
-    avg_sops(case$model, by = "marker", times = 1:2),
+    avg_sops(case$model, by = "marker", times = 1:2, ci = FALSE),
     method = "bootstrap",
     n_draws = 3,
     seed = 12
@@ -54,7 +55,7 @@ test_that("ordinary bootstrap keeps groups that every resample contains", {
 
   # Fractional weighted bootstrap keeps every patient, so small groups stay.
   fwb <- inferences(
-    avg_sops(case$model, by = "rare", times = 1:2),
+    avg_sops(case$model, by = "rare", times = 1:2, ci = FALSE),
     method = "fwb",
     n_draws = 2,
     seed = 13

@@ -26,11 +26,12 @@
 #'       participant weights.
 #'   }
 #' @param n_draws Number of simulation draws (for `method = "mvn"`) or
-#'   bootstrap iterations (for `"bootstrap"` and `"fwb"`). Default is 1000.
-#'   Must be a single whole number of at least 2; `method = "delta"` does not
-#'   use it. For `borm` SOP objects this
-#'   argument is ignored; rerun `sops()`/`avg_sops()` with `n_draws` and `seed`
-#'   to change posterior draws.
+#'   bootstrap iterations (for `"bootstrap"` and `"fwb"`). `NULL` (the default)
+#'   uses `4096` low-discrepancy multivariate normal draws for `method = "mvn"`
+#'   and `1000` resamples for `"bootstrap"` and `"fwb"`. Pass a single whole
+#'   number of at least 2 to choose another draw count; `method = "delta"` does
+#'   not use it. For `borm` SOP objects this argument is ignored; rerun
+#'   `sops()`/`avg_sops()` with `n_draws` and `seed` to change posterior draws.
 #' @param vcov For `method = "delta"`, `"conditional"` treats prediction or
 #'   standardization covariates as fixed; `"unconditional"` includes their
 #'   sampling variability and its cross-term with coefficient estimation.
@@ -117,7 +118,7 @@
 #'   gives a warning.
 #' @param return_draws Logical. If `TRUE`, stores individual simulation or
 #'   bootstrap draws as an attribute. Extract with [get_draws()]. Delta
-#'   inference never stores draws. Default is `TRUE`.
+#'   inference never stores draws. Default is `FALSE`.
 #' @param use_coefstart Logical. If `TRUE`, each refit of
 #'   `method = "bootstrap"` or `"fwb"` starts from the original fit's
 #'   coefficients, which can speed up convergence. Only models fitted with
@@ -158,6 +159,11 @@
 #'   per-profile results from `sops()`, [state_time()], and [comparisons()]
 #'   evaluated on the stored prediction cohort, FWB draws include the
 #'   draw-specific `fwb_weight` column.
+#'
+#'   For `method = "mvn"`, the returned object also carries attributes
+#'   `n_draws` (total simulation draws evaluated), `n_successful` (draws kept),
+#'   and `n_crossed_draws` (draws dropped because predicted cut-points
+#'   crossed).
 #'
 #' @details
 #' ## Analytical Delta Method
@@ -218,13 +224,24 @@
 #' The simulation method works as follows:
 #' 1. Extract the fitted coefficient vector \eqn{\hat\beta} and its estimated
 #'    covariance matrix \eqn{V_\beta}.
-#' 2. Generate `n_draws` coefficient vectors from the multivariate normal
-#'    distribution \eqn{\mathcal{N}(\hat\beta, V_\beta)} (`method = "mvn"`).
-#' 3. For each draw, replace model coefficients and compute SOPs
-#' 4. Compute confidence intervals from the empirical distribution
+#' 2. Generate `n_draws` (default `4096`) coefficient vectors from the
+#'    multivariate normal distribution \eqn{\mathcal{N}(\hat\beta, V_\beta)}
+#'    (`method = "mvn"`) using a single correlation-scaled PCA-ordered
+#'    hash-scrambled Sobol' sequence, which reduces Monte Carlo variance
+#'    relative to independent pseudo-random draws while remaining unbiased
+#'    across independent calls (`seed = NULL` draws a fresh scramble key from
+#'    R's RNG; pass `seed` or call [set.seed()] for exact reproducibility).
+#' 3. For each draw, compute the requested SOPs, time totals, or comparisons
+#'    and summarize their empirical distribution. Any draw whose predicted
+#'    cut-points cross (yielding negative state probabilities) is dropped with a
+#'    warning reporting the number and percentage of dropped draws; if fewer
+#'    than 2 valid draws remain, the call aborts with an error. For per-profile
+#'    outputs with `return_draws = FALSE`, identical profiles are deduplicated
+#'    and processed in chunks sized to `mostr.posterior_working_bytes` using the
+#'    same coefficient draws across chunks.
 #'
-#' This works for both individual-level (`sops()`) and averaged (`avg_sops()`)
-#' SOPs.
+#' This works for individual-level ([sops()], [state_time()], [comparisons()])
+#' and averaged ([avg_sops()], [avg_state_time()], [avg_comparisons()]) results.
 #'
 #' ## Bootstrap Method
 #'
@@ -386,17 +403,19 @@
 #' )
 #'
 #' # Average effect of treatment on the expected days outside hospital over
-#' # days 1 to 14
+#' # days 1 to 14 (point estimates only with ci = FALSE before choosing an
+#' # inference method explicitly)
 #' days_home <- avg_comparisons(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
 #'   estimand = "time_in_state",
 #'   state_sets = list(home = c("1", "2")),
-#'   times = 1:14
+#'   times = 1:14,
+#'   ci = FALSE
 #' )
 #'
-#' # 20 draws of the coefficients from their multivariate normal
-#' # distribution (the default method); use 1000 or more in an analysis
+#' # 20 draws of the coefficients from their multivariate normal distribution
+#' # (leave n_draws = NULL for the default 4096 draws in an analysis)
 #' inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # Delta method with unconditional variance (the default for averages):
@@ -418,7 +437,7 @@
 inferences <- function(
   x,
   method = "mvn",
-  n_draws = 1000,
+  n_draws = NULL,
   vcov = NULL,
   cluster = NULL,
   workers = NULL,
@@ -426,11 +445,14 @@ inferences <- function(
   conf_level = 0.95,
   conf_type = "auto",
   null = "auto",
-  return_draws = TRUE,
+  return_draws = FALSE,
   use_coefstart = FALSE
 ) {
+  # Force `x` before `with_local_seed()` so nested calls like
+  # `inferences(avg_sops(fit, ...), seed = 1)` do not evaluate `x` inside the
+  # inference seed scope and shift the RNG stream.
+  force(x)
   method <- match.arg(method, choices = inferences_public_methods())
-  check_use_coefstart(use_coefstart, attr(x, "model"), method)
   inferences_internal(
     x = x,
     method = method,
@@ -478,7 +500,7 @@ inferences_delta <- function(
 inferences_internal <- function(
   x,
   method = "mvn",
-  n_draws = 1000,
+  n_draws = NULL,
   vcov = NULL,
   cluster = NULL,
   workers = NULL,
@@ -486,9 +508,11 @@ inferences_internal <- function(
   conf_level = 0.95,
   conf_type = "auto",
   null = "auto",
-  return_draws = TRUE,
-  use_coefstart = FALSE
+  return_draws = FALSE,
+  use_coefstart = FALSE,
+  skip_replay_check = FALSE
 ) {
+  force(x)
   with_local_seed(seed, {
     inferences_impl(
       x = x,
@@ -501,7 +525,8 @@ inferences_internal <- function(
       conf_type = conf_type,
       null = null,
       return_draws = return_draws,
-      use_coefstart = use_coefstart
+      use_coefstart = use_coefstart,
+      skip_replay_check = skip_replay_check
     )
   })
 }
@@ -517,7 +542,8 @@ inferences_impl <- function(
   conf_type,
   null,
   return_draws,
-  use_coefstart
+  use_coefstart,
+  skip_replay_check = FALSE
 ) {
   # --- Input Validation ---
   if (
@@ -563,6 +589,9 @@ inferences_impl <- function(
     )
   }
 
+  if (!is.logical(return_draws) || length(return_draws) != 1L || is.na(return_draws)) {
+    mostr_abort("`return_draws` must be `TRUE` or `FALSE`.")
+  }
   conf_level <- validate_conf_level(conf_level)
   null_requested <- !is.null(null) && !identical(null, "auto")
   null <- resolve_inference_null(null, x)
@@ -570,6 +599,7 @@ inferences_impl <- function(
     method,
     choices = c("mvn", "delta", "bootstrap", "fwb")
   )
+  check_use_coefstart(use_coefstart, attr(x, "model"), method)
 
   conf_type <- match.arg(
     conf_type,
@@ -677,16 +707,44 @@ inferences_impl <- function(
   }
 
   # Every draw-based method (mvn, bootstrap, fwb) passes here; the delta
-  # method and `borm` results returned above and never use `n_draws`. One draw
-  # gives no spread, so the smallest number accepted is 2.
-  if (
-    !is.numeric(n_draws) ||
-      length(n_draws) != 1L ||
-      !is.finite(n_draws) ||
-      n_draws != round(n_draws) ||
-      n_draws < 2
-  ) {
-    mostr_abort("`n_draws` must be a single whole number of at least 2.")
+  # method and `borm` results returned above and never use `n_draws`.
+  # `NULL` resolves to `mostr_const("mvn_default_n_draws")` (4096L) for
+  # `method = "mvn"` and `mostr_const("bootstrap_default_n_draws")` (1000L)
+  # for `"bootstrap"` and `"fwb"`.
+  n_draws <- validate_n_draws(
+    n_draws,
+    min = 2L,
+    default = if (identical(method, "mvn")) {
+      mostr_const("mvn_default_n_draws")
+    } else {
+      mostr_const("bootstrap_default_n_draws")
+    }
+  )
+
+  # Short-circuit unused comparison variables before running MVN simulation
+  # draws: setting a variable absent from the fitted model cannot change any
+  # prediction, so uncertainty columns are `NA` by construction.
+  if (identical(method, "mvn") && comparison_variable_unused(x)) {
+    if (!is.null(vcov)) {
+      prepare_mvn_pca_plan(attr(x, "model"), vcov = vcov)
+    }
+    result <- x
+    result$conf.low <- rep(NA_real_, nrow(result))
+    result$conf.high <- rep(NA_real_, nrow(result))
+    result$std.error <- rep(NA_real_, nrow(result))
+    result <- restore_sops_attrs(result, x)
+    attr(result, "method") <- "mvn"
+    attr(result, "n_draws") <- 0L
+    attr(result, "n_successful") <- 0L
+    attr(result, "n_crossed_draws") <- 0L
+    attr(result, "conf_level") <- conf_level
+    attr(result, "conf_type") <- conf_type
+    attr(result, "draws") <- NULL
+    result <- order_estimate_columns(result)
+    class(result) <- c(class(x)[1L], "data.frame")
+    return(drop_unused_comparison_uncertainty(
+      add_null_test(result, null, warn = null_requested)
+    ))
   }
 
   if (
@@ -719,7 +777,8 @@ inferences_impl <- function(
       conf_level = conf_level,
       conf_type = conf_type,
       return_draws = return_draws,
-      use_coefstart = use_coefstart
+      use_coefstart = use_coefstart,
+      skip_replay_check = skip_replay_check
     )
   } else if (inherits(x, "markov_avg_comparisons")) {
     result <- inferences_avg_comparisons(
@@ -742,7 +801,8 @@ inferences_impl <- function(
       conf_level = conf_level,
       conf_type = conf_type,
       workers = workers,
-      return_draws = return_draws
+      return_draws = return_draws,
+      from_inferences = !isTRUE(skip_replay_check)
     )
   } else {
     result <- inferences_bootstrap(
@@ -759,7 +819,7 @@ inferences_impl <- function(
 
   primary_class <- class(result)[1]
   attr(result, "method") <- method
-  attr(result, "n_draws") <- n_draws
+  attr(result, "n_draws") <- attr(result, "n_draws") %||% n_draws
   attr(result, "conf_level") <- conf_level
   attr(result, "conf_type") <- conf_type
   if (!isTRUE(return_draws)) {
@@ -775,17 +835,13 @@ inferences_impl <- function(
 # `"auto"` tests comparisons against "no effect": 0 for differences, 1 for
 # ratios. Other objects have no natural null, so `"auto"` skips the test.
 resolve_inference_null <- function(null, x) {
-  if (is.character(null) && !identical(null, "auto")) {
-    mostr_abort(
-      "`null` must be \"auto\", NULL, or a single finite numeric value."
-    )
-  }
   comparison <- if (
     inherits(x, c("markov_avg_comparisons", "markov_comparisons"))
   ) {
     attr(x, "comparison_args")$comparison %||%
       unique(as.character(x$comparison))
   }
+  validate_inference_null_value(null, comparison = comparison)
   if (identical(null, "auto")) {
     return(switch(
       comparison %||% "none",
@@ -793,9 +849,6 @@ resolve_inference_null <- function(null, x) {
       ratio = 1,
       NULL
     ))
-  }
-  if (identical(comparison, "ratio") && is.numeric(null) && isTRUE(null == 0)) {
-    mostr_abort("Ratio comparisons cannot be tested against `null = 0`.")
   }
   null
 }
@@ -829,7 +882,8 @@ inferences_simulation <- function(
   conf_level,
   conf_type,
   workers,
-  return_draws
+  return_draws,
+  from_inferences = TRUE
 ) {
   # --- 1. Extract Stored Attributes ---
   model <- attr(object, "model")
@@ -873,13 +927,6 @@ inferences_simulation <- function(
     n_each <- nrow(newdata_pred)
   }
 
-  # --- 3. Generate Coefficient Draws ---
-  beta_draws <- generate_sop_coefficient_draws(
-    model = model,
-    n_draws = n_draws,
-    vcov = vcov
-  )
-
   if (is_avg) {
     group_cols <- c("time", "state", names(variables))
     if (!is.null(by)) {
@@ -890,51 +937,79 @@ inferences_simulation <- function(
   }
   object_keys <- sop_draw_cell_key(object, group_cols)
 
-  # --- 4. Chunked Track 2 multi-draw SOP prediction & reduction ---
+  # --- 3. Build Per-Batch Track 2 Evaluator & Run RQMC MVN Draws ---
   if (is_avg) {
-    avg_res <- predict_avg_sops_draws_matrix(
+    cell_index_cache <- NULL
+    eval_batch <- make_avg_sops_mvn_batch_evaluator(
       model = model,
-      newdata_expanded = newdata_pred,
+      newdata_pred = newdata_pred,
       grid = grid,
       variables = variables,
       by = by,
       times = times,
       settings = settings,
-      beta_draws = beta_draws,
-      workers = workers
+      workers = workers,
+      reduce_batch_fn = function(avg_res) {
+        if (is.null(cell_index_cache)) {
+          cells <- posterior_group_cells(
+            avg_res$group_setup$metadata,
+            avg_res$times,
+            y_levels
+          )
+          idx <- match(object_keys, sop_draw_cell_key(cells, group_cols))
+          if (anyNA(idx)) {
+            mostr_abort(
+              "A simulation draw did not return every requested SOP cell."
+            )
+          }
+          cell_index_cache <<- idx
+        }
+        if (identical(cell_index_cache, seq_len(ncol(avg_res$draw_values)))) {
+          avg_res$draw_values
+        } else {
+          avg_res$draw_values[, cell_index_cache, drop = FALSE]
+        }
+      }
     )
-    successful_ids <- avg_res$draw_ids
-    if (length(successful_ids) == 0L) {
-      mostr_abort("All simulation draws failed.")
-    }
-    cells <- posterior_group_cells(
-      avg_res$group_setup$metadata,
-      avg_res$times,
-      y_levels
+    mvn_res <- run_mvn_rqmc_draws(
+      model = model,
+      n_draws = n_draws,
+      vcov = vcov,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      point_estimates = object$estimate,
+      eval_batch_fn = eval_batch,
+      n_cells = nrow(object),
+      workers = workers,
+      max_draw_cells = NULL,
+      keep_draws = isTRUE(return_draws),
+      from_inferences = from_inferences
     )
-    cell_index <- match(object_keys, sop_draw_cell_key(cells, group_cols))
-    if (anyNA(cell_index)) {
-      mostr_abort("A simulation draw did not return every requested SOP cell.")
-    }
-    draw_values <- if (
-      identical(cell_index, seq_len(ncol(avg_res$draw_values)))
-    ) {
-      avg_res$draw_values
-    } else {
-      avg_res$draw_values[, cell_index, drop = FALSE]
-    }
+    summary_stats <- mvn_res$summary
+    draw_values_out <- mvn_res$draw_values
   } else {
+    # Enforce `mostr.max_sops_draw_cells` on the full returned draw table size
+    # before evaluating deduplicated profiles when `return_draws = TRUE`.
+    if (isTRUE(return_draws)) {
+      check_mvn_draw_cells(
+        n_draws_needed = as.double(n_draws),
+        n_cells = nrow(object),
+        max_draw_cells = mostr_option("max_sops_draw_cells"),
+        from_inferences = from_inferences
+      )
+    }
     prediction_data <- newdata_pred
     n_pat_pred <- nrow(newdata_pred)
     n_times_pred <- length(times)
     n_states_pred <- length(y_levels)
+    n_tk <- n_times_pred * n_states_pred
     rowids <- if ("rowid" %in% names(newdata_pred)) {
       newdata_pred$rowid
     } else {
       seq_len(n_pat_pred)
     }
     cells <- data.frame(
-      rowid = rep(rowids, times = n_times_pred * n_states_pred),
+      rowid = rep(rowids, times = n_tk),
       time = rep(rep(times, each = n_pat_pred), times = n_states_pred),
       state = rep(y_levels, each = n_pat_pred * n_times_pred),
       stringsAsFactors = FALSE
@@ -943,57 +1018,196 @@ inferences_simulation <- function(
     if (anyNA(cell_index)) {
       mostr_abort("A simulation draw did not return every requested SOP cell.")
     }
-    chunk_reducer <- function(arr, ids, pos) {
-      mat <- matrix(as.numeric(arr), nrow = dim(arr)[1L])
-      mat[, cell_index, drop = FALSE]
-    }
 
-    # --- 5. Apply Across All Draws via Unified Track 2 Engine ---
-    draw_res <- predict_markov_sops_draws(
+    # Deduplicate identical prediction profiles and route both
+    # `return_draws = FALSE` and `return_draws = TRUE` through the single
+    # profile-chunked runner (`mostr.posterior_working_bytes`).
+    dp <- dedup_profile_rows(
       model = model,
-      newdata = prediction_data,
-      times = times,
-      settings = settings,
-      beta_draws = beta_draws,
-      workers = workers,
-      chunk_reducer = chunk_reducer
+      data = prediction_data,
+      settings = settings
     )
+    first_idx <- dp$first_idx
+    prof_map <- dp$map
+    newdata_u <- dp$data_u
+    n_u <- dp$n_u
+    stop_absorbing_start(newdata_u, settings, source = "rows")
+    newdata_u <- prepare_prediction_rows(model, newdata_u, settings)
 
-    # --- 6. Combine fixed-order draw cells ---
-    successful_ids <- draw_res$draw_ids
-    if (length(successful_ids) == 0L) {
-      mostr_abort("All simulation draws failed.")
+    pat_r <- ((cell_index - 1L) %% n_pat_pred) + 1L
+    tk_r <- (cell_index - 1L) %/% n_pat_pred
+    u_flat_r <- prof_map[pat_r] + tk_r * n_u
+
+    rep_flat_u <- rep(first_idx, times = n_tk) +
+      rep((seq_len(n_tk) - 1L) * n_pat_pred, each = n_u)
+    idx_u <- match(rep_flat_u, cell_index)
+    point_estimates_u <- ifelse(is.na(idx_u), NA_real_, object$estimate[idx_u])
+
+    profile_chunks <- build_profile_draw_chunks(
+      n_profiles = n_u,
+      cells_per_profile = n_tk,
+      n_draws = n_draws
+    )
+    cell_indices_by_chunk <- lapply(profile_chunks, function(u_idx) {
+      rep(u_idx, times = n_tk) +
+        rep((seq_len(n_tk) - 1L) * n_u, each = length(u_idx))
+    })
+    chunk_data <- lapply(profile_chunks, function(u_idx) {
+      newdata_u[u_idx, , drop = FALSE]
+    })
+    reshape_in_place <- function(arr, ids, pos) {
+      n_d <- dim(arr)[1L]
+      dim(arr) <- c(n_d, length(arr) %/% n_d)
+      arr
     }
-
-    draw_values <- do.call(rbind, draw_res$chunks)
+    eval_chunk_batch <- function(chunk_idx, beta_batch) {
+      n_cols_chunk <- length(cell_indices_by_chunk[[chunk_idx]])
+      draw_res <- predict_markov_sops_draws(
+        model = model,
+        newdata = chunk_data[[chunk_idx]],
+        times = times,
+        settings = settings,
+        beta_draws = beta_batch,
+        workers = workers,
+        rows_prepared = TRUE,
+        chunk_reducer = reshape_in_place,
+        drop_crossed = TRUE
+      )
+      unpack_mvn_draw_chunks(draw_res, nrow(beta_batch), n_cols_chunk)
+    }
+    mvn_res <- run_mvn_chunked_profile_draws(
+      model = model,
+      n_draws = n_draws,
+      vcov = vcov,
+      conf_level = conf_level,
+      conf_type = conf_type,
+      profile_chunks = profile_chunks,
+      cell_indices_by_chunk = cell_indices_by_chunk,
+      point_estimates = point_estimates_u,
+      eval_chunk_batch_fn = eval_chunk_batch,
+      workers = workers,
+      keep_draws = isTRUE(return_draws),
+      max_draw_cells = if (isTRUE(return_draws)) {
+        mostr_option("max_sops_draw_cells")
+      } else {
+        NULL
+      },
+      from_inferences = from_inferences
+    )
+    summary_stats <- mvn_res$summary[u_flat_r, , drop = FALSE]
+    rownames(summary_stats) <- NULL
+    draw_values_out <- if (isTRUE(return_draws)) {
+      mvn_res$draw_values[, u_flat_r, drop = FALSE]
+    } else {
+      NULL
+    }
   }
 
-  # --- 7. Compute Confidence Intervals ---
-  summary_stats <- summarize_sop_draw_matrix(
-    draw_values = draw_values,
-    conf_level = conf_level,
-    conf_type = conf_type,
-    point_estimates = object$estimate
-  )
-
-  # --- 8. Attach summaries by the already-known cell order ---
+  # --- 4. Attach Summaries by the Already-Known Cell Order ---
   final_result <- object
   final_result$conf.low <- summary_stats$conf.low
   final_result$conf.high <- summary_stats$conf.high
   final_result$std.error <- summary_stats$std.error
 
   final_result <- restore_sops_attrs(final_result, object)
-  attr(final_result, "n_successful") <- length(successful_ids)
+  final_result <- attach_mvn_result_attrs(
+    final_result,
+    mvn_res,
+    conf_level = conf_level,
+    conf_type = conf_type
+  )
 
-  if (return_draws) {
+  if (isTRUE(return_draws)) {
     attr(final_result, "draws") <- sop_draw_matrix_to_df(
-      draw_values,
+      draw_values_out,
       object,
-      successful_ids
+      mvn_res$draw_ids
     )
   }
 
   final_result
+}
+
+# Build a per-batch MVN evaluator for averaged SOP outputs (`avg_sops()`,
+# `avg_state_time()`, and linear `avg_comparisons()`). `reduce_batch_fn(avg_res)`
+# maps `predict_avg_sops_draws_matrix()` output to a `[nrow(beta_batch) x n_cells]`
+# numeric matrix aligned with the target object's rows.
+make_avg_sops_mvn_batch_evaluator <- function(
+  model,
+  newdata_pred,
+  grid,
+  variables,
+  by,
+  times,
+  settings,
+  workers,
+  reduce_batch_fn
+) {
+  function(beta_batch) {
+    avg_res <- predict_avg_sops_draws_matrix(
+      model = model,
+      newdata_expanded = newdata_pred,
+      grid = grid,
+      variables = variables,
+      by = by,
+      times = times,
+      settings = settings,
+      beta_draws = beta_batch,
+      workers = workers,
+      drop_crossed = TRUE
+    )
+    list(
+      draw_values = reduce_batch_fn(avg_res),
+      crossed = avg_res$crossed_draws,
+      failed = avg_res$failed_draws
+    )
+  }
+}
+
+# Convert valid rows `ok_idx` of a `predict_avg_sops_draws_matrix()` batch into
+# a tidy SOP draw data frame with sequential `draw_id = seq_along(ok_idx)`.
+tidy_avg_sops_batch_draws <- function(avg_res, ok_idx) {
+  cells <- posterior_group_cells(
+    avg_res$group_setup$metadata,
+    avg_res$times,
+    avg_res$y_levels
+  )
+  posterior_draw_matrix_to_df(
+    avg_res$draw_values[ok_idx, , drop = FALSE],
+    cells,
+    seq_along(ok_idx)
+  )
+}
+
+# Pack a tidy reduced draw batch (with `draw_id` indexing `ok_idx`) into a
+# `[n_batch x length(object_keys)]` numeric matrix aligned with `object_keys`.
+pack_tidy_draw_matrix <- function(
+  reduced,
+  object_keys,
+  key_cols,
+  ok_idx,
+  n_batch
+) {
+  n_cols <- length(object_keys)
+  mat <- matrix(NA_real_, nrow = n_batch, ncol = n_cols)
+  if (length(ok_idx) == 0L) {
+    return(mat)
+  }
+  row_key <- do.call(
+    paste,
+    c(lapply(reduced[, key_cols, drop = FALSE], as.character), sep = "\r")
+  )
+  col_idx <- match(row_key, object_keys)
+  draw_pos <- as.integer(reduced$draw_id)
+  if (
+    anyNA(col_idx) ||
+      anyNA(draw_pos) ||
+      nrow(reduced) != length(ok_idx) * n_cols
+  ) {
+    mostr_abort("A simulation draw did not return every requested cell.")
+  }
+  mat[cbind(ok_idx[draw_pos], col_idx)] <- as.numeric(reduced$estimate)
+  mat
 }
 
 sop_draw_cell_key <- function(data, group_cols) {
@@ -1030,11 +1244,21 @@ summarize_sop_draw_matrix <- function(
   draw_values,
   conf_level,
   conf_type,
-  point_estimates
+  point_estimates,
+  n_threads = mostr_resolve_threads(use_option = TRUE),
+  warn_undefined = TRUE
 ) {
   conf_level <- validate_conf_level(conf_level)
   alpha <- 1 - conf_level
   is_perc <- identical(conf_type, "perc")
+  if (
+    !is_perc &&
+      (is.null(point_estimates) || length(point_estimates) != ncol(draw_values))
+  ) {
+    mostr_abort(
+      "`point_estimates` must match the number of draw columns for Wald intervals."
+    )
+  }
   critical <- abs(stats::qnorm(alpha / 2))
   stats <- summarize_draw_matrix_native(
     draw_values = draw_values,
@@ -1042,19 +1266,22 @@ summarize_sop_draw_matrix <- function(
     is_perc = is_perc,
     critical = critical,
     point_estimates = if (is_perc) numeric() else point_estimates,
+    n_threads = n_threads,
     summary_mode = 0L
   )
-  if (any(stats$n_nan > 0L)) {
+  if (isTRUE(warn_undefined) && any(stats$n_nan > 0L)) {
     warn_undefined_draw_counts(
       stats$n_nan,
       rep.int(nrow(draw_values), ncol(draw_values))
     )
   }
-  data.frame(
+  out <- data.frame(
     conf.low = as.numeric(stats$conf.low),
     conf.high = as.numeric(stats$conf.high),
     std.error = as.numeric(stats$std.error)
   )
+  attr(out, "n_nan") <- stats$n_nan
+  out
 }
 
 sop_draw_matrix_to_df <- function(draw_values, object, draw_ids) {
