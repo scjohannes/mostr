@@ -10,7 +10,8 @@ test_that("sops() returns each profile's SOPs under each value of `variables`", 
     case$model,
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   expect_s3_class(cf, "markov_sops")
   expect_setequal(cf$rowid, seq_len(2L * n))
@@ -26,7 +27,8 @@ test_that("sops() returns each profile's SOPs under each value of `variables`", 
     case$model,
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   means <- stats::aggregate(estimate ~ time + state + tx, cf, mean)
   index <- match(
@@ -36,7 +38,7 @@ test_that("sops() returns each profile's SOPs under each value of `variables`", 
   expect_equal(averaged$estimate, means$estimate[index], tolerance = 1e-12)
 
   # Without `variables`, the rows are the profiles themselves.
-  plain <- sops(case$model, times = 1:3)
+  plain <- sops(case$model, times = 1:3, ci = FALSE)
   expect_false("rowidcf" %in% names(plain))
 })
 
@@ -103,7 +105,9 @@ test_that("per-profile functions and their avg_*() partners hand `by` to each ot
   )
 
   for (row in cases) {
-    call <- function(fun, ...) do.call(fun, c(row$args, list(...)))
+    call <- function(fun, ...) {
+      do.call(fun, c(row$args, list(n_draws = 32, seed = 1), list(...)))
+    }
     averaged <- call(row$average)
     expect_true(inherits(averaged, row$average_class), info = row$label)
     if (!is.null(row$average_rows)) {
@@ -137,7 +141,8 @@ test_that("per-profile functions and their avg_*() partners hand `by` to each ot
         estimand = "time_in_state",
         comparison = "ratio",
         times = 1:4,
-        by = FALSE
+        by = FALSE,
+        ci = FALSE
       ),
       method = "delta",
       vcov = "unconditional"
@@ -210,8 +215,14 @@ test_that("bare variable names choose values like marginaleffects", {
     )
   )
   for (call in calls) {
-    bare <- do.call(call$fun, c(call$args, list(variables = call$bare)))
-    explicit <- do.call(call$fun, c(call$args, list(variables = call$explicit)))
+    bare <- do.call(
+      call$fun,
+      c(call$args, list(variables = call$bare, n_draws = 32, seed = 1))
+    )
+    explicit <- do.call(
+      call$fun,
+      c(call$args, list(variables = call$explicit, n_draws = 32, seed = 1))
+    )
     expect_equal(bare, explicit, info = call$label)
     if (!is.null(call$contrast)) {
       expect_identical(unique(bare$contrast), call$contrast, info = call$label)
@@ -398,7 +409,7 @@ test_that("averaging per-profile results reproduces the avg_*() result", {
   )
 
   for (row in cases) {
-    args <- c(list(case$model, times = 1:4), row$args)
+    args <- c(list(case$model, times = 1:4, ci = FALSE), row$args)
     unit <- do.call(row$unit, args)
     average <- do.call(row$average, args)
     keys <- intersect(row$keys, names(average))
@@ -500,10 +511,11 @@ test_that("draw weights let users average per-profile draws themselves", {
   for (row in cases) {
     infer <- function(fun) {
       inferences(
-        do.call(fun, row$args),
+        do.call(fun, c(row$args, list(ci = FALSE))),
         method = row$method,
         n_draws = row$n_draws,
-        seed = row$seed
+        seed = row$seed,
+        return_draws = TRUE
       )
     }
     unit <- infer(row$unit)

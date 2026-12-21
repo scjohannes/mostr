@@ -189,7 +189,8 @@ test_that("avg_sops() equals manual G-computation over individual SOPs", {
   manual_tx1 <- sops(
     robust_model,
     newdata = baseline_tx1,
-    times = seq_len(follow_up)
+    times = seq_len(follow_up),
+    ci = FALSE
   )
   manual_tx1 <- aggregate(
     estimate ~ time + state,
@@ -203,7 +204,8 @@ test_that("avg_sops() equals manual G-computation over individual SOPs", {
   manual_tx0 <- sops(
     robust_model,
     newdata = baseline_tx0,
-    times = seq_len(follow_up)
+    times = seq_len(follow_up),
+    ci = FALSE
   )
   manual_tx0 <- aggregate(
     estimate ~ time + state,
@@ -219,7 +221,8 @@ test_that("avg_sops() equals manual G-computation over individual SOPs", {
     robust_model,
     newdata = baseline,
     variables = "tx",
-    times = seq_len(follow_up)
+    times = seq_len(follow_up),
+    ci = FALSE
   )
   automated <- as.data.frame(automated)
   automated <- automated[order(automated$tx, automated$state, automated$time), ]

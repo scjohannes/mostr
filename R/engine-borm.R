@@ -436,58 +436,25 @@ borm_design_with_terms <- function(model, newdata, beta_names = NULL) {
   )
 }
 
-select_posterior_draws <- function(model, n_draws = 100L, seed = NULL) {
+select_posterior_draws <- function(
+  model,
+  n_draws = NULL,
+  seed = NULL
+) {
   model <- unwrap_borm_fit(model)
   n_available <- nrow(model$draws)
   if (is.null(n_available) || n_available < 1L) {
     mostr_abort("`borm` model does not contain posterior draws.")
   }
 
-  if (is.null(n_draws)) {
-    n <- n_available
-  } else {
-    if (
-      !is.numeric(n_draws) ||
-        length(n_draws) != 1L ||
-        is.na(n_draws) ||
-        n_draws < 1
-    ) {
-      mostr_abort("`n_draws` must be a positive integer or NULL.")
-    }
-    n <- min(as.integer(n_draws), n_available)
-  }
+  n_req <- validate_n_draws(n_draws, min = 1L, default = NULL)
+  n <- if (is.null(n_req)) n_available else min(n_req, n_available)
 
   if (n == n_available) {
     return(seq_len(n_available))
   }
 
-  if (!is.null(seed)) {
-    old_seed_exists <- exists(
-      ".Random.seed",
-      envir = .GlobalEnv,
-      inherits = FALSE
-    )
-    old_seed <- if (old_seed_exists) {
-      get(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-    } else {
-      NULL
-    }
-    on.exit(
-      {
-        if (old_seed_exists) {
-          assign(".Random.seed", old_seed, envir = .GlobalEnv)
-        } else if (
-          exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
-        ) {
-          rm(".Random.seed", envir = .GlobalEnv)
-        }
-      },
-      add = TRUE
-    )
-    set.seed(seed)
-  }
-
-  sample.int(n_available, n)
+  with_local_seed(seed, sample.int(n_available, n))
 }
 
 # The posterior draws of the random intercepts, one row per requested draw and

@@ -24,17 +24,29 @@ test_that("numbers set a factor previous state by its labels", {
   by_factor <- avg_sops(
     case$model,
     variables = list(yprev = factor(c("1", "2"), levels = levels)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   for (values in list(1:2, c(1, 2), c("1", "2"))) {
-    out <- avg_sops(case$model, variables = list(yprev = values), times = 1:3)
+    out <- avg_sops(
+      case$model,
+      variables = list(yprev = values),
+      times = 1:3,
+      ci = FALSE
+    )
     expect_equal(out$estimate, by_factor$estimate, tolerance = 1e-12, info = class(values))
   }
-  contrast <- avg_comparisons(case$model, variables = list(yprev = 1:2), times = 1:3)
+  contrast <- avg_comparisons(
+    case$model,
+    variables = list(yprev = 1:2),
+    times = 1:3,
+    ci = FALSE
+  )
   expected <- avg_comparisons(
     case$model,
     variables = list(yprev = factor(c("1", "2"), levels = levels)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   expect_equal(contrast$estimate, expected$estimate, tolerance = 1e-12)
 })
@@ -57,12 +69,14 @@ test_that("the state two visits back is matched by label too", {
   by_factor <- avg_sops(
     case$model,
     variables = list(ypprev = factor(c("1", "2"), levels = levels)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   by_number <- avg_sops(
     case$model,
     variables = list(ypprev = 1:2),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   expect_equal(by_number$estimate, by_factor$estimate, tolerance = 1e-12)
 })

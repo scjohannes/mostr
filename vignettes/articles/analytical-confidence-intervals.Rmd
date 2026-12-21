@@ -23,8 +23,14 @@ This article explains
 - how to compare treatments for each participant; and
 - which models and comparisons are supported.
 
-Note that `method = "delta"` must be requested explicitly. The default,
-`method = "mvn"`, simulates model coefficients instead.
+By default (`ci = TRUE`), `sops()`, `avg_sops()`, `state_time()`,
+`avg_state_time()`, `comparisons()`, and `avg_comparisons()` compute
+**conditional-variance** multivariate-normal simulation intervals directly. If
+you want analytical intervals instead (including **unconditional variance** on
+averages, which `inferences(method = "delta")` selects by default), set
+`ci = FALSE` on the prediction call to skip the default simulation draws and
+pass the result to `inferences(method = "delta")`. Setting `ci = FALSE` is also
+recommended for fast point estimates on large per-participant tables.
 
 ## Fit a model
 
@@ -94,10 +100,13 @@ intervals differ. Unconditional intervals are usually wider, most visibly
 early in follow-up, when SOPs depend strongly on the participants' starting
 states.
 
-Averaged SOPs from `avg_sops()` and comparisons from `avg_comparisons()` use
-unconditional variance by default. Participant-level SOPs from `sops()` and
-participant-level comparisons from `comparisons()` support only conditional
-variance, since there is no average over sampled participants.
+In `inferences(method = "delta")`, averaged SOPs from `avg_sops()`, expected
+times from `avg_state_time()`, and comparisons from `avg_comparisons()` use
+unconditional variance by default (unlike the default MVN intervals on
+`avg_*()`, which measure conditional variance). Participant-level SOPs from
+`sops()`, times from `state_time()`, and comparisons from `comparisons()`
+support only conditional variance, since there is no average over sampled
+participants.
 
 ## Conditional variance
 
@@ -143,7 +152,8 @@ t1 <- Sys.time()
 avg_conditional <- avg_sops(
   fit,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |> inferences(
   method = "delta",
   vcov = "conditional",
@@ -156,11 +166,12 @@ t2 - t1
 time_conditional <- avg_state_time(
   fit,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |>
   inferences(
     method = "delta",
-    vcov = "conditional", 
+    vcov = "conditional"
   )
 
 # compute differences in time in state
@@ -169,11 +180,12 @@ comp_conditional <- avg_comparisons(
   variables = list(tx = c(0, 1)),
   times = seq_len(FOLLOW_UP),
   estimand = "time_in_state",
-  comparison = "difference"
+  comparison = "difference",
+  ci = FALSE
 ) |>
   inferences(
     method = "delta",
-    vcov = "conditional", 
+    vcov = "conditional",
     # specify null hypothesis, here no difference on additive scale
     null = 0
   )
@@ -230,7 +242,8 @@ The fitting options `type` and `cadjust` do not change this estimate.
 avg_unconditional <- avg_sops(
   fit,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |> inferences(
   method = "delta",
   vcov = "unconditional",
@@ -241,11 +254,12 @@ avg_unconditional <- avg_sops(
 time_unconditional <- avg_state_time(
   fit,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |>
   inferences(
     method = "delta",
-    vcov = "unconditional", 
+    vcov = "unconditional"
   )
 
 
@@ -254,7 +268,8 @@ comp_unconditional <- avg_comparisons(
   variables = list(tx = c(0, 1)),
   times = seq_len(FOLLOW_UP),
   estimand = "time_in_state",
-  comparison = "difference"
+  comparison = "difference",
+  ci = FALSE
 ) |>
   inferences(
     method = "delta",
@@ -385,7 +400,8 @@ sop_difference <- avg_comparisons(
   estimand = "sop",
   state_sets = c("1", "2"),
   comparison = "difference",
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |>
   inferences(
     method = "delta",
@@ -417,8 +433,9 @@ subtracts. The example compares the expected number of days outside hospital
 A participant's comparison involves only that participant, so no average over
 sampled participants is formed, and analytical intervals use conditional
 variance; `inferences(method = "delta")` selects it automatically. MVN
-simulation and the fractional weighted bootstrap are also available, through
-`method = "mvn"` and `"fwb"`.
+simulation (the default `ci = TRUE` on `comparisons()`, or
+`inferences(method = "mvn")`) and the fractional weighted bootstrap
+(`inferences(method = "fwb")`) are also available.
 
 ```{r participant-comparisons}
 participant_difference <- comparisons(
@@ -426,7 +443,8 @@ participant_difference <- comparisons(
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
   state_sets = c("1", "2"),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |>
   inferences(method = "delta")
 
@@ -447,7 +465,8 @@ averaged <- comparisons(
   estimand = "time_in_state",
   state_sets = c("1", "2"),
   times = seq_len(FOLLOW_UP),
-  by = TRUE
+  by = TRUE,
+  ci = FALSE
 )
 
 c(
@@ -489,7 +508,8 @@ comparisons(
   newdata = oxygen_participant,
   variables = list(tx = c(0, 1)),
   state_sets = c("1", "2"),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 ) |>
   inferences(method = "delta") |>
   plot_comparisons() +

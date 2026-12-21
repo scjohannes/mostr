@@ -92,12 +92,18 @@ treatment value. Because the model was fitted with `mostm()`, the full
 longitudinal data needed for refitting and each participant's starting row are
 stored with the fit, so neither needs to be passed again.
 
+By default, `avg_sops()` and `avg_comparisons()` compute multivariate-normal
+confidence intervals automatically (`ci = TRUE`). Because we want fractional
+weighted bootstrap intervals instead, we pass `ci = FALSE` to skip the default
+MVN draws and then call `inferences(method = "fwb")`.
+
 ```{r avg-sops}
 sop_by_start <- avg_sops(
   fit,
   variables = "tx",
   by = "baseline_state",
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 )
 
 head(sop_by_start)
@@ -147,12 +153,14 @@ tb_fwb <- avg_comparisons(
   times = seq_len(FOLLOW_UP),
   variables = list(tx = c(0, 1)),
   estimand = "time_benefit",
-  by = "baseline_state"
+  by = "baseline_state",
+  ci = FALSE
 ) |>
   inferences(
     method = "fwb",
     n_draws = N_BOOT,
     workers = 1,
+    seed = SEED,
     return_draws = TRUE
   )
 

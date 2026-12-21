@@ -71,7 +71,7 @@ test_that("mostm() fits a starting state that never occurs as an outcome", {
 test_that("interpolated SOPs start from every starting state's share", {
   skip_on_cran() # Slow; the tests below check #50 on CRAN.
   case <- baseline_only_case()
-  avg <- avg_sops(case$fit, times = factor(1:4))
+  avg <- avg_sops(case$fit, times = factor(1:4), ci = FALSE)
   out <- interpolate_sops(
     avg,
     time_map = case$time_map,
@@ -105,7 +105,7 @@ test_that("interpolated SOPs start from every starting state's share", {
 
 test_that("a patient's own SOPs start in a starting state that is not fitted", {
   case <- baseline_only_case()
-  profile_sops <- sops(case$fit, times = factor(1:4))
+  profile_sops <- sops(case$fit, times = factor(1:4), ci = FALSE)
   starts_in_3 <- unique(profile_sops$id[as.character(profile_sops$yprev) == "3"])
   one <- profile_sops[profile_sops$id == starts_in_3[1L], ]
   out <- interpolate_sops(one, time_map = case$time_map, target_times = c(0, 1, 3))
@@ -116,8 +116,8 @@ test_that("a patient's own SOPs start in a starting state that is not fitted", {
 
 test_that("average time in states counts the time in a starting state that is not fitted", {
   case <- baseline_only_case()
-  avg <- avg_sops(case$fit, times = factor(1:4))
-  totals <- avg_state_time(case$fit, times = factor(1:4), time_map = case$time_map)
+  avg <- avg_sops(case$fit, times = factor(1:4), ci = FALSE)
+  totals <- avg_state_time(case$fit, times = factor(1:4), time_map = case$time_map, ci = FALSE)
   hand <- baseline_only_hand_totals(avg, case$share, case$time_map, c(0, 3, 7, 14, 28))
   hand <- hand[hand > 0 | names(hand) %in% as.character(totals$state_set)]
   expect_setequal(as.character(totals$state_set), names(hand))
@@ -135,12 +135,13 @@ test_that("average time in states counts the time in a starting state that is no
     case$fit,
     state_sets = list(early = c("3", "4")),
     times = factor(1:4),
-    time_map = case$time_map
+    time_map = case$time_map,
+    ci = FALSE
   )
   expect_equal(pooled$estimate, unname(hand[["3"]] + hand[["4"]]), tolerance = 1e-10)
 
   # Each patient's totals cover the whole follow-up.
-  per_patient <- state_time(case$fit, times = factor(1:4), time_map = case$time_map)
+  per_patient <- state_time(case$fit, times = factor(1:4), time_map = case$time_map, ci = FALSE)
   expect_equal(
     as.numeric(tapply(per_patient$estimate, per_patient$id, sum)),
     rep(28, length(unique(per_patient$id)))
@@ -150,7 +151,7 @@ test_that("average time in states counts the time in a starting state that is no
 test_that("delta inference works for real-time totals with a starting state that is not fitted", {
   skip_on_cran() # Slow; the tests above check #50 on CRAN.
   case <- baseline_only_case()
-  totals <- avg_state_time(case$fit, times = factor(1:4), time_map = case$time_map)
+  totals <- avg_state_time(case$fit, times = factor(1:4), time_map = case$time_map, ci = FALSE)
   delta <- inferences(totals, method = "delta")
   expect_equal(delta$estimate, totals$estimate)
   expect_true(all(is.finite(delta$std.error)))
@@ -165,9 +166,10 @@ test_that("delta inference works for real-time totals with a starting state that
     times = factor(1:4),
     estimand = "time_in_state",
     time_map = case$time_map,
-    target_times = grid
+    target_times = grid,
+    ci = FALSE
   )
-  arms <- avg_sops(case$fit, variables = list(tx = c(0, 1)), times = factor(1:4))
+  arms <- avg_sops(case$fit, variables = list(tx = c(0, 1)), times = factor(1:4), ci = FALSE)
   hand <- baseline_only_hand_totals(arms[arms$tx == 1, ], case$share, case$time_map, grid) -
     baseline_only_hand_totals(arms[arms$tx == 0, ], case$share, case$time_map, grid)
   expect_equal(

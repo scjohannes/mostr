@@ -48,7 +48,8 @@ test_that("its standard error, test and interval are NA for every method", {
     newdata = profiles,
     variables = list(note = c(0, 1)),
     times = 1:4,
-    state_sets = "1"
+    state_sets = "1",
+    ci = FALSE
   )
   expect_unreported_uncertainty(
     inferences(contrast, method = "delta", vcov = "conditional"),
@@ -73,7 +74,8 @@ test_that("its standard error, test and interval are NA for every method", {
     case$model,
     variables = list(marker = c(0, 1)),
     times = 1:4,
-    estimand = "time_benefit"
+    estimand = "time_benefit",
+    ci = FALSE
   )
   # `marker` is in this model, so this is an ordinary comparison with an SE.
   expect_true(all(is.finite(
@@ -85,7 +87,8 @@ test_that("its standard error, test and interval are NA for every method", {
     variables = list(note = c(0, 1)),
     newdata = profiles,
     times = 1:4,
-    state_sets = "1"
+    state_sets = "1",
+    ci = FALSE
   )
   expect_unreported_uncertainty(
     inferences(stored, method = "bootstrap", n_draws = 3, seed = 1),
@@ -100,7 +103,8 @@ test_that("predictions under a variable the model doesn't use keep their standar
     case$model,
     newdata = profiles,
     variables = list(note = c(0, 1)),
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   # That the estimates are equal for every value is checked in every grid
   # set-up; this checks that they keep finite standard errors.

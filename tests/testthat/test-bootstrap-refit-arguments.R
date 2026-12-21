@@ -27,7 +27,8 @@ expect_refits_succeed <- function(fit, method) {
   out <- avg_sops(
     fit,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   warnings <- character()
   inferred <- withCallingHandlers(
@@ -209,7 +210,8 @@ test_that("FWB never falls back to unweighted refits for mostm() fits", {
   out <- avg_sops(
     fit,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
 
   withr::local_seed(5702)
@@ -237,7 +239,7 @@ test_that("stored row weights stay out of starting profiles and SOP output", {
   expect_false(
     weight_column %in% names(fit$data$starting_profiles)
   )
-  out <- sops(fit, times = 1:2)
+  out <- sops(fit, times = 1:2, ci = FALSE)
   expect_false(weight_column %in% names(out))
 })
 

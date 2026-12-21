@@ -149,7 +149,8 @@ replay_public_sops <- function(object, model) {
   sops(
     model = model,
     newdata = attr(object, "newdata_pred"),
-    times = args$times
+    times = args$times,
+    ci = FALSE
   )
 }
 
@@ -424,7 +425,8 @@ test_that("delta_vcov() of filtered public ORM delta SOPs matches their errors",
       case$model,
       newdata = case$baseline,
       variables = list(tx = c(0, 1)),
-      times = 1:3
+      times = 1:3,
+      ci = FALSE
     ),
     method = "delta",
     vcov = case$covariance
@@ -454,7 +456,8 @@ test_that("delta replay rejects stale estimates even when cell keys align", {
     case$model,
     newdata = case$baseline,
     variables = list(tx = c(0, 1)),
-    times = 1
+    times = 1,
+    ci = FALSE
   )
   point$estimate[1] <- point$estimate[1] + 1e-8
 
@@ -477,7 +480,8 @@ test_that("public delta workflow returns bounded SOP and Wald comparison interva
     case$model,
     newdata = case$baseline,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   inferred <- inferences(
     avg,
@@ -528,7 +532,8 @@ test_that("public delta workflow returns bounded SOP and Wald comparison interva
     variables = list(tx = c(0, 1)),
     estimand = "sop",
     state_sets = list(low = c(1, 2)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   comparison <- inferences(
     comparison,
@@ -553,7 +558,8 @@ test_that("public fixed VGLM Jacobians match coefficient replay", {
   point <- sops(
     case$model,
     newdata = case$baseline[1:4, , drop = FALSE],
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
 
   set.seed(8111)
@@ -594,7 +600,8 @@ test_that("public fixed ORM Jacobians match coefficient replay", {
   point <- sops(
     case$model,
     newdata = case$baseline[1:3, , drop = FALSE],
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   inferred <- inferences(
     point,
@@ -615,7 +622,8 @@ test_that("public empirical ORM averages use complete named covariance", {
     case$model,
     newdata = case$baseline,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   inferred <- inferences(
     avg,
@@ -641,7 +649,8 @@ test_that("fitted-cohort unconditional averages expose stacked influence", {
   avg <- avg_sops(
     case$model,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   inferred <- inferences(avg, method = "delta", vcov = "unconditional")
 
@@ -757,12 +766,14 @@ test_that("backend HC settings affect empirical but not unconditional inference"
   point_hc0 <- avg_sops(
     hc0,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   point_hc1 <- avg_sops(
     hc1,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   empirical_hc0 <- inferences(point_hc0, method = "delta", vcov = "conditional")
   empirical_hc1 <- inferences(point_hc1, method = "delta", vcov = "conditional")
@@ -805,7 +816,8 @@ test_that("public delta scope enforces fixed targets and patient clustering", {
   fixed <- sops(
     case$model,
     newdata = case$baseline[1:3, , drop = FALSE],
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
 
   expect_snapshot(
@@ -834,7 +846,8 @@ test_that("public delta scope enforces fixed targets and patient clustering", {
   avg <- avg_sops(
     unconditional_case$model,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   expect_snapshot(
     inferences(
@@ -852,7 +865,8 @@ test_that("delta vcov choices preserve calculations and select class defaults", 
   args <- list(
     model = case$model,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   objects <- list(
     do.call(sops, args),

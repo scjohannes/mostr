@@ -95,19 +95,21 @@ fit_second
 ## Estimate state occupancy probabilities
 
 Because the fit records `p2_var`, `avg_sops()` uses the second-order
-calculation described [below](#how-the-probabilities-are-calculated).
-Analytical confidence intervals are available only for first-order models, so
-we use simulation from the coefficients' multivariate normal distribution
-(`method = "mvn"`, the default). We use only 50 draws to keep the example
-fast; use more, such as 1,000, in a real analysis.
+calculation described [below](#how-the-probabilities-are-calculated) and
+computes 95% confidence intervals automatically via quasi-Monte Carlo
+multivariate-normal simulation (`4,096` draws by default). Analytical
+confidence intervals are available
+only for first-order models; if you want bootstrap intervals instead, set
+`ci = FALSE` and pass the result to `inferences(method = "bootstrap")` or
+`inferences(method = "fwb")`.
 
 ```{r avg-sops}
 sop_second <- avg_sops(
   fit_second,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(n_draws = 50)
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 head(sop_second)
 ```
@@ -138,9 +140,9 @@ tis_second <- avg_comparisons(
   estimand = "time_in_state",
   state_sets = list(1:2, 3:5, 6:7, 8),
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(n_draws = 100)
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 
 plot_comparisons(tis_second)
 ```

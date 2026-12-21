@@ -39,7 +39,8 @@ test_that("average-time conditional variance agrees with numerical derivatives",
         times = case$times,
         state_sets = list(lower = c("1", "2"), all = as.character(1:6)),
         time_map = if (real_time) case$time_map else NULL,
-        target_times = if (real_time) c(0, 1, 4, 9, 14) else NULL
+        target_times = if (real_time) c(0, 1, 4, 9, 14) else NULL,
+        ci = FALSE
       )
     }
     raw <- point(case$fit)
@@ -94,13 +95,15 @@ test_that("unconditional average time includes baseline sampling and joint covar
     times = case$times,
     state_sets = states,
     time_map = case$time_map,
-    target_times = target_times
+    target_times = target_times,
+    ci = FALSE
   )
   inferred <- inferences(point, method = "delta")
   avg <- avg_sops(
     case$fit,
     variables = variables,
-    times = case$times
+    times = case$times,
+    ci = FALSE
   ) |>
     inferences(method = "delta", conf_type = "wald")
   source <- attr(avg, "analytical")
@@ -176,14 +179,16 @@ test_that("real-time covariance respects omitted anchors and zero-length interva
     case$fit,
     times = case$times,
     time_map = case$time_map,
-    target_times = unname(case$time_map)
+    target_times = unname(case$time_map),
+    ci = FALSE
   ) |>
     inferences(method = "delta")
   unanchored <- avg_state_time(
     case$fit,
     times = case$times,
     time_map = case$time_map,
-    baseline_time = NULL
+    baseline_time = NULL,
+    ci = FALSE
   ) |>
     inferences(method = "delta")
   expect_equal(anchored$estimate, unanchored$estimate, tolerance = 1e-12)
@@ -197,7 +202,8 @@ test_that("real-time covariance respects omitted anchors and zero-length interva
     case$fit,
     times = case$times,
     time_map = case$time_map,
-    target_times = 7
+    target_times = 7,
+    ci = FALSE
   )
   for (variance in c("conditional", "unconditional")) {
     inferred <- inferences(point, method = "delta", vcov = variance)
@@ -214,7 +220,8 @@ test_that("unconditional observed-cohort times agree with patient-weight refits"
     times = case$times,
     state_sets = list(lower = c("1", "2")),
     time_map = case$time_map,
-    target_times = 0:14
+    target_times = 0:14,
+    ci = FALSE
   )
   inferred <- inferences(point, method = "delta")
   analytical <- attr(inferred, "analytical")
@@ -243,7 +250,8 @@ test_that("unconditional observed-cohort times agree with patient-weight refits"
         individual <- sops(
           mostr:::set_coef(case$fit, stats::coef(fitted)),
           newdata = baseline,
-          times = case$times
+          times = case$times,
+          ci = FALSE
         )
         total <- mostr:::time_in_state(
           individual,
@@ -269,7 +277,7 @@ test_that("unconditional observed-cohort times agree with patient-weight refits"
 test_that("average-time analytical inference preserves restrictions and row alignment", {
   skip_on_cran()
   case <- delta_avg_time_case()
-  point <- avg_state_time(case$fit, times = case$times)
+  point <- avg_state_time(case$fit, times = case$times, ci = FALSE)
   inferred <- inferences(point, method = "delta")
   reordered <- point[nrow(point):1L, , drop = FALSE]
   result <- inferences(reordered, method = "delta")
@@ -278,24 +286,26 @@ test_that("average-time analytical inference preserves restrictions and row alig
   supplied <- avg_state_time(
     case$fit,
     newdata = attr(point, "newdata_pred"),
-    times = case$times
+    times = case$times,
+    ci = FALSE
   )
   expect_snapshot(inferences(supplied, method = "delta"), error = TRUE)
   expect_no_error(inferences(supplied, method = "delta", vcov = "conditional"))
-  grouped <- avg_state_time(case$fit, times = case$times, by = "tx")
+  grouped <- avg_state_time(case$fit, times = case$times, by = "tx", ci = FALSE)
   expect_snapshot(inferences(grouped, method = "delta"), error = TRUE)
 })
 
 starting_state_manual_time <- function(case, state, state_sets, target_times) {
   baseline <- attr(
-    avg_sops(case$fit, times = case$times),
+    avg_sops(case$fit, times = case$times, ci = FALSE),
     "newdata_pred"
   )
   baseline$yprev[] <- as.character(state)
   individual <- sops(
     case$fit,
     newdata = baseline,
-    times = case$times
+    times = case$times,
+    ci = FALSE
   )
   mean(mostr:::time_in_state(
     individual,
@@ -309,7 +319,7 @@ test_that("counterfactual starting states anchor the baseline at the set state",
   skip_on_cran()
   case <- delta_avg_time_case()
   levels <- levels(attr(
-    avg_sops(case$fit, times = case$times),
+    avg_sops(case$fit, times = case$times, ci = FALSE),
     "newdata_pred"
   )$yprev)
   starts <- factor(c("1", "2"), levels = levels)
@@ -319,7 +329,8 @@ test_that("counterfactual starting states anchor the baseline at the set state",
     times = case$times,
     state_sets = "1",
     time_map = case$time_map,
-    target_times = 0:14
+    target_times = 0:14,
+    ci = FALSE
   )
   manual <- vapply(
     c("1", "2"),
@@ -339,7 +350,8 @@ test_that("counterfactual starting states anchor the baseline at the set state",
     state_sets = "1",
     estimand = "time_in_state",
     time_map = case$time_map,
-    target_times = 0:14
+    target_times = 0:14,
+    ci = FALSE
   )
   expect_equal(
     comparison$estimate,
@@ -352,7 +364,7 @@ test_that("counterfactual starting states allow only conditional variance", {
   skip_on_cran()
   case <- delta_avg_time_case()
   levels <- levels(attr(
-    avg_sops(case$fit, times = case$times),
+    avg_sops(case$fit, times = case$times, ci = FALSE),
     "newdata_pred"
   )$yprev)
   variables <- list(yprev = factor(c("1", "2"), levels = levels))
@@ -363,7 +375,8 @@ test_that("counterfactual starting states allow only conditional variance", {
       times = case$times,
       state_sets = list(lower = c("1", "2")),
       time_map = case$time_map,
-      target_times = 0:14
+      target_times = 0:14,
+      ci = FALSE
     )
   }
   point <- point_fun(case$fit)
@@ -389,7 +402,8 @@ test_that("counterfactual starting states allow only conditional variance", {
   sop_average <- avg_sops(
     case$fit,
     variables = variables,
-    times = case$times
+    times = case$times,
+    ci = FALSE
   )
   expect_no_error(
     inferences(sop_average, method = "delta", vcov = "conditional")
@@ -401,7 +415,8 @@ test_that("counterfactual starting states allow only conditional variance", {
     state_sets = "1",
     estimand = "time_in_state",
     time_map = case$time_map,
-    target_times = 0:14
+    target_times = 0:14,
+    ci = FALSE
   )
   expect_error(inferences(comparison, method = "delta"), unconditional)
   expect_no_error(
@@ -413,15 +428,16 @@ test_that("interpolated SOP estimates and draws start at the set starting state"
   skip_on_cran()
   case <- delta_avg_time_case()
   levels <- levels(attr(
-    avg_sops(case$fit, times = case$times),
+    avg_sops(case$fit, times = case$times, ci = FALSE),
     "newdata_pred"
   )$yprev)
   avg <- avg_sops(
     case$fit,
     variables = list(yprev = factor(c("1", "3"), levels = levels)),
-    times = case$times
+    times = case$times,
+    ci = FALSE
   ) |>
-    inferences(method = "mvn", n_draws = 4, seed = 1)
+    inferences(method = "mvn", n_draws = 4, seed = 1, return_draws = TRUE)
   interpolated <- interpolate_sops(avg, time_map = case$time_map)
   start <- interpolated[interpolated$time == 0, , drop = FALSE]
   expect_equal(
@@ -450,7 +466,8 @@ test_that("time_in_state() on delta SOPs keeps the uncertainty avg_state_time() 
     sop <- avg_sops(
       case$fit,
       variables = variables,
-      times = case$times
+      times = case$times,
+      ci = FALSE
     ) |>
       inferences(method = "delta", vcov = variance)
     total <- mostr:::time_in_state(sop, state_sets = c("1", "2"))
@@ -458,7 +475,8 @@ test_that("time_in_state() on delta SOPs keeps the uncertainty avg_state_time() 
       case$fit,
       variables = variables,
       times = case$times,
-      state_sets = list(lower = c("1", "2"))
+      state_sets = list(lower = c("1", "2")),
+      ci = FALSE
     ) |>
       inferences(method = "delta", vcov = variance)
     direct <- direct[match(total$tx, direct$tx), , drop = FALSE]
@@ -483,7 +501,8 @@ test_that("time_in_state() keeps delta uncertainty on the real-time scale", {
       sop <- avg_sops(
         case$fit,
         variables = variables,
-        times = case$times
+        times = case$times,
+        ci = FALSE
       ) |>
         inferences(method = "delta", vcov = variance)
       total <- mostr:::time_in_state(
@@ -498,7 +517,8 @@ test_that("time_in_state() keeps delta uncertainty on the real-time scale", {
         times = case$times,
         state_sets = list(lower = c("1", "2")),
         time_map = case$time_map,
-        target_times = target_times
+        target_times = target_times,
+        ci = FALSE
       ) |>
         inferences(method = "delta", vcov = variance)
       direct <- direct[match(total$tx, direct$tx), , drop = FALSE]
@@ -518,7 +538,8 @@ test_that("time_in_state() on per-profile delta SOPs matches state_time()", {
   sop <- sops(
     case$fit,
     variables = variables,
-    times = case$times
+    times = case$times,
+    ci = FALSE
   ) |>
     inferences(method = "delta")
   for (time_map in list(NULL, case$time_map)) {
@@ -532,7 +553,8 @@ test_that("time_in_state() on per-profile delta SOPs matches state_time()", {
       variables = variables,
       times = case$times,
       state_sets = list(lower = c("1", "2")),
-      time_map = time_map
+      time_map = time_map,
+      ci = FALSE
     ) |>
       inferences(method = "delta")
     expect_equal(nrow(total), nrow(direct))
@@ -573,12 +595,13 @@ test_that("time_in_state() follows the latest inferences() run, not an earlier d
   sop <- avg_sops(
     case$fit,
     variables = list(tx = c(0, 1)),
-    times = case$times
+    times = case$times,
+    ci = FALSE
   )
-  fresh <- inferences(sop, method = "mvn", n_draws = 50, seed = 2718)
+  fresh <- inferences(sop, method = "mvn", n_draws = 50, seed = 2718, return_draws = TRUE)
   rerun <- sop |>
     inferences(method = "delta") |>
-    inferences(method = "mvn", n_draws = 50, seed = 2718)
+    inferences(method = "mvn", n_draws = 50, seed = 2718, return_draws = TRUE)
   expect_equal(rerun$conf.low, fresh$conf.low)
   expect_null(attr(rerun, "analytical", exact = TRUE))
 
@@ -596,11 +619,12 @@ test_that("time_in_state() follows a delta inferences() run after an mvn one", {
   sop <- avg_sops(
     case$fit,
     variables = list(tx = c(0, 1)),
-    times = case$times
+    times = case$times,
+    ci = FALSE
   )
   fresh <- inferences(sop, method = "delta")
   rerun <- sop |>
-    inferences(method = "mvn", n_draws = 50, seed = 2718) |>
+    inferences(method = "mvn", n_draws = 50, seed = 2718, return_draws = TRUE) |>
     inferences(method = "delta")
   expect_null(attr(rerun, "draws"))
   expect_null(attr(rerun, "n_draws"))

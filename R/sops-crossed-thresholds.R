@@ -382,3 +382,34 @@ abort_if_crossed_draws <- function(accumulator, partial = NULL) {
     unit_one = accumulator$unit_one
   )
 }
+
+# Emit a classed warning when one or more MVN simulation draws produced crossed
+# thresholds (intersecting linear predictors) and were dropped before
+# summarizing the interval.
+warn_crossed_threshold_draws <- function(n_crossed, n_total) {
+  n_crossed <- as.integer(n_crossed)
+  n_total <- as.integer(n_total)
+  if (length(n_crossed) != 1L || is.na(n_crossed) || n_crossed <= 0L) {
+    return(invisible(NULL))
+  }
+  pct <- sprintf("%.1f%%", 100 * n_crossed / max(1L, n_total))
+  msg <- paste0(
+    n_crossed,
+    " of ",
+    n_total,
+    " simulation draws (",
+    pct,
+    ") had crossed thresholds (intersecting linear predictors) and were ",
+    "dropped from the interval."
+  )
+  warning(
+    warningCondition(
+      msg,
+      class = "mostr_warning_crossed_threshold_draws",
+      call = NULL,
+      n_crossed = n_crossed,
+      n_total = n_total
+    )
+  )
+  invisible(NULL)
+}

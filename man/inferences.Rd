@@ -7,7 +7,7 @@
 inferences(
   x,
   method = "mvn",
-  n_draws = 1000,
+  n_draws = NULL,
   vcov = NULL,
   cluster = NULL,
   workers = NULL,
@@ -15,7 +15,7 @@ inferences(
   conf_level = 0.95,
   conf_type = "auto",
   null = "auto",
-  return_draws = TRUE,
+  return_draws = FALSE,
   use_coefstart = FALSE
 )
 }
@@ -39,11 +39,12 @@ participant weights.
 }}
 
 \item{n_draws}{Number of simulation draws (for \code{method = "mvn"}) or
-bootstrap iterations (for \code{"bootstrap"} and \code{"fwb"}). Default is 1000.
-Must be a single whole number of at least 2; \code{method = "delta"} does not
-use it. For \code{borm} SOP objects this
-argument is ignored; rerun \code{sops()}/\code{avg_sops()} with \code{n_draws} and \code{seed}
-to change posterior draws.}
+bootstrap iterations (for \code{"bootstrap"} and \code{"fwb"}). \code{NULL} (the default)
+uses \code{4096} low-discrepancy multivariate normal draws for \code{method = "mvn"}
+and \code{1000} resamples for \code{"bootstrap"} and \code{"fwb"}. Pass a single whole
+number of at least 2 to choose another draw count; \code{method = "delta"} does
+not use it. For \code{borm} SOP objects this argument is ignored; rerun
+\code{sops()}/\code{avg_sops()} with \code{n_draws} and \code{seed} to change posterior draws.}
 
 \item{vcov}{For \code{method = "delta"}, \code{"conditional"} treats prediction or
 standardization covariates as fixed; \code{"unconditional"} includes their
@@ -138,7 +139,7 @@ gives a warning.}
 
 \item{return_draws}{Logical. If \code{TRUE}, stores individual simulation or
 bootstrap draws as an attribute. Extract with \code{\link[=get_draws]{get_draws()}}. Delta
-inference never stores draws. Default is \code{TRUE}.}
+inference never stores draws. Default is \code{FALSE}.}
 
 \item{use_coefstart}{Logical. If \code{TRUE}, each refit of
 \code{method = "bootstrap"} or \code{"fwb"} starts from the original fit's
@@ -181,6 +182,11 @@ store internal analytical metadata and never store draws. For
 per-profile results from \code{sops()}, \code{\link[=state_time]{state_time()}}, and \code{\link[=comparisons]{comparisons()}}
 evaluated on the stored prediction cohort, FWB draws include the
 draw-specific \code{fwb_weight} column.
+
+For \code{method = "mvn"}, the returned object also carries attributes
+\code{n_draws} (total simulation draws evaluated), \code{n_successful} (draws kept),
+and \code{n_crossed_draws} (draws dropped because predicted cut-points
+crossed).
 }
 \description{
 Adds confidence intervals to SOP, average-time, and comparison objects using
@@ -251,14 +257,25 @@ The simulation method works as follows:
 \enumerate{
 \item Extract the fitted coefficient vector \eqn{\hat\beta} and its estimated
 covariance matrix \eqn{V_\beta}.
-\item Generate \code{n_draws} coefficient vectors from the multivariate normal
-distribution \eqn{\mathcal{N}(\hat\beta, V_\beta)} (\code{method = "mvn"}).
-\item For each draw, replace model coefficients and compute SOPs
-\item Compute confidence intervals from the empirical distribution
+\item Generate \code{n_draws} (default \code{4096}) coefficient vectors from the
+multivariate normal distribution \eqn{\mathcal{N}(\hat\beta, V_\beta)}
+(\code{method = "mvn"}) using a single correlation-scaled PCA-ordered
+hash-scrambled Sobol' sequence, which reduces Monte Carlo variance
+relative to independent pseudo-random draws while remaining unbiased
+across independent calls (\code{seed = NULL} draws a fresh scramble key from
+R's RNG; pass \code{seed} or call \code{\link[=set.seed]{set.seed()}} for exact reproducibility).
+\item For each draw, compute the requested SOPs, time totals, or comparisons
+and summarize their empirical distribution. Any draw whose predicted
+cut-points cross (yielding negative state probabilities) is dropped with a
+warning reporting the number and percentage of dropped draws; if fewer
+than 2 valid draws remain, the call aborts with an error. For per-profile
+outputs with \code{return_draws = FALSE}, identical profiles are deduplicated
+and processed in chunks sized to \code{mostr.posterior_working_bytes} using the
+same coefficient draws across chunks.
 }
 
-This works for both individual-level (\code{sops()}) and averaged (\code{avg_sops()})
-SOPs.
+This works for individual-level (\code{\link[=sops]{sops()}}, \code{\link[=state_time]{state_time()}}, \code{\link[=comparisons]{comparisons()}})
+and averaged (\code{\link[=avg_sops]{avg_sops()}}, \code{\link[=avg_state_time]{avg_state_time()}}, \code{\link[=avg_comparisons]{avg_comparisons()}}) results.
 }
 
 \subsection{Bootstrap Method}{
@@ -424,17 +441,19 @@ fit <- mostm(
 )
 
 # Average effect of treatment on the expected days outside hospital over
-# days 1 to 14
+# days 1 to 14 (point estimates only with ci = FALSE before choosing an
+# inference method explicitly)
 days_home <- avg_comparisons(
   fit,
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
   state_sets = list(home = c("1", "2")),
-  times = 1:14
+  times = 1:14,
+  ci = FALSE
 )
 
-# 20 draws of the coefficients from their multivariate normal
-# distribution (the default method); use 1000 or more in an analysis
+# 20 draws of the coefficients from their multivariate normal distribution
+# (leave n_draws = NULL for the default 4096 draws in an analysis)
 inferences(days_home, method = "mvn", n_draws = 20, seed = 1)
 
 # Delta method with unconditional variance (the default for averages):

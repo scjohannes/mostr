@@ -128,7 +128,8 @@ test_that("joint average SOP Jacobians retain cross-arm covariance", {
   avg <- avg_sops(
     case$fit,
     variables = variables,
-    times = times
+    times = times,
+    ci = FALSE
   )
   avg <- inferences(
     avg,
@@ -142,7 +143,8 @@ test_that("joint average SOP Jacobians retain cross-arm covariance", {
     estimand = "sop",
     state_sets = state_sets,
     comparison = "difference",
-    times = times
+    times = times,
+    ci = FALSE
   )
   comparison <- inferences(
     comparison,
@@ -222,7 +224,8 @@ test_that("factor-time ORM differences match public finite differences", {
   avg <- avg_sops(
     case$fit,
     variables = list(tx = c(0, 1)),
-    times = case$visits
+    times = case$visits,
+    ci = FALSE
   )
   operator <- delta_comparison_operator(
     point,
@@ -523,7 +526,8 @@ test_that("analytical comparisons reject partial proportional odds", {
     estimand = "sop",
     state_sets = "1",
     comparison = "difference",
-    times = case$visits[1:2]
+    times = case$visits[1:2],
+    ci = FALSE
   )
   expect_snapshot(
     inferences(

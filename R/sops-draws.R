@@ -342,13 +342,15 @@ warn_undefined_draws <- function(draws_df, group_cols, keep_na_groups) {
 #'   absorb = "8"
 #' )
 #'
-#' # Average SOPs under control and under treatment, with 20 draws of the
-#' # coefficients; use 1000 or more in an analysis
-#' sops_by_arm <- inferences(
-#'   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
-#'   method = "mvn",
+#' # Average SOPs under control and under treatment, retaining 20 draws of the
+#' # coefficients (leave n_draws = NULL for the default 4096 draws in an analysis)
+#' sops_by_arm <- avg_sops(
+#'   fit,
+#'   variables = list(tx = c(0, 1)),
+#'   times = 1:14,
 #'   n_draws = 20,
-#'   seed = 1
+#'   seed = 1,
+#'   return_draws = TRUE
 #' )
 #'
 #' # One row per draw and result row; the column draw holds the draw's value
@@ -391,7 +393,15 @@ get_draws <- function(x) {
 
   if (is.null(draws)) {
     method <- attr(x, "method")
-    msg <- "No draws found. Run inferences() with return_draws = TRUE."
+    hint <- missing_draws_hint(
+      method = method,
+      prediction_fns = paste0(
+        "`sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, ",
+        "`comparisons()`, or `avg_comparisons()`"
+      ),
+      capitalize = TRUE
+    )
+    msg <- paste0("No draws found. ", hint, ".")
     if (!is.null(method)) {
       msg <- paste0(msg, " (Method used: '", method, "')")
     }

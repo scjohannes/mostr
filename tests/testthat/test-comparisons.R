@@ -5,7 +5,9 @@ test_that("comparisons() returns paired SOP differences for each profile", {
     case$model,
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
-    times = 1:4
+    times = 1:4,
+    n_draws = 32,
+    seed = 1
   )
   lo <- sops_with_value(case, "tx", 0)
   hi <- sops_with_value(case, "tx", 1)
@@ -30,7 +32,16 @@ test_that("comparisons() returns paired SOP differences for each profile", {
   expect_equal(out$tx, case$profiles$tx[out$rowid])
   expect_equal(out$id, case$profiles$id[out$rowid])
   expect_equal(out$marker, case$profiles$marker[out$rowid])
-  expect_identical(names(out)[ncol(out)], "estimate")
+  expect_contains(names(out), c("estimate", "std.error", "conf.low", "conf.high"))
+  expect_identical(names(out)[ncol(out)], "conf.high")
+  point_only <- comparisons(
+    case$model,
+    newdata = case$profiles,
+    variables = list(tx = c(0, 1)),
+    times = 1:4,
+    ci = FALSE
+  )
+  expect_identical(names(point_only)[ncol(point_only)], "estimate")
 })
 
 test_that("comparisons() lumps state sets and forms ratios for every level", {
@@ -41,7 +52,8 @@ test_that("comparisons() lumps state sets and forms ratios for every level", {
     variables = list(tx = c(0, 1, 2)),
     state_sets = list(alive = c("1", "2")),
     comparison = "ratio",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   alive <- function(x) {
     keep <- as.character(x$state) %in% c("1", "2")
@@ -73,7 +85,8 @@ test_that("comparisons() starts real-time totals from a set starting state", {
     state_sets = "1",
     times = 1:4,
     time_map = case$time_map,
-    target_times = seq(0, 7, by = 0.5)
+    target_times = seq(0, 7, by = 0.5),
+    ci = FALSE
   )
   unit <- do.call(comparisons, args)
   average <- do.call(avg_comparisons, args)
@@ -301,10 +314,11 @@ paired_sop_draws <- function(case, method, n_draws, seed, state = "1", ...) {
   hi$tx <- 1
   # User-supplied profiles get no draw weights; that warning is expected.
   inferred <- suppressWarnings(inferences(
-    sops(case$model, newdata = rbind(lo, hi), times = 1:4, ...),
+    sops(case$model, newdata = rbind(lo, hi), times = 1:4, ci = FALSE, ...),
     method = method,
     n_draws = n_draws,
-    seed = seed
+    seed = seed,
+    return_draws = TRUE
   ))
   draws <- attr(inferred, "draws")
   draws <- draws[
@@ -332,7 +346,8 @@ test_that("draw-based intervals reduce each draw to paired profile comparisons",
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
     state_sets = "1",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   for (setting in list(
     list(method = "mvn", n_draws = 8L, seed = 101),
@@ -343,7 +358,8 @@ test_that("draw-based intervals reduce each draw to paired profile comparisons",
         cmp,
         method = setting$method,
         n_draws = setting$n_draws,
-        seed = setting$seed
+        seed = setting$seed,
+        return_draws = TRUE
       )
     }
     # Supplied profiles cannot be matched to the bootstrap patients, so the
@@ -402,11 +418,12 @@ test_that("comparison intervals add null tests and replace earlier inference", {
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
     estimand = "time_in_state",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   # Percentile intervals come without a test, so the test is checked with Wald
   # intervals.
-  first <- inferences(cmp, n_draws = 5, seed = 11, conf_type = "wald")
+  first <- inferences(cmp, n_draws = 5, seed = 11, conf_type = "wald", return_draws = TRUE)
   expect_identical(attr(first, "null"), 0)
   expect_equal(first$statistic, first$estimate / first$std.error)
   expect_true(all(c("p.value", "s.value") %in% names(first)))
@@ -427,7 +444,8 @@ test_that("comparison intervals add null tests and replace earlier inference", {
     variables = list(tx = c(0, 1)),
     estimand = "time_in_state",
     comparison = "ratio",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   expect_identical(
     attr(inferences(ratio, n_draws = 5, seed = 11, conf_type = "wald"), "null"),
@@ -447,6 +465,7 @@ expect_comparisons_match_paired_sops <- function(case, ..., info = NULL) {
     variables = list(tx = c(0, 1)),
     state_sets = "1",
     times = 1:4,
+    ci = FALSE,
     ...
   )
   lo <- sops_with_value(case, "tx", 0, ...)
@@ -463,7 +482,8 @@ expect_comparisons_match_paired_sops <- function(case, ..., info = NULL) {
       cmp,
       method = setting$method,
       n_draws = setting$n_draws,
-      seed = setting$seed
+      seed = setting$seed,
+      return_draws = TRUE
     ))
     draws <- attr(inferred, "draws")
     expected <- paired_sop_draws(
@@ -493,19 +513,22 @@ expect_comparisons_match_paired_sops <- function(case, ..., info = NULL) {
     state_sets = "1",
     times = 1:4,
     time_map = case$time_map,
+    ci = FALSE,
     ...
   )
   unit <- inferences(
     do.call(comparisons, args),
     method = "mvn",
     n_draws = 4,
-    seed = 404
+    seed = 404,
+    return_draws = TRUE
   )
   average <- inferences(
     do.call(avg_comparisons, args),
     method = "mvn",
     n_draws = 4,
-    seed = 404
+    seed = 404,
+    return_draws = TRUE
   )
   expect_equal(
     mean(unit$estimate),

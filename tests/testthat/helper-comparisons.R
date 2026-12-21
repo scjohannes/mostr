@@ -44,7 +44,7 @@ build_comparisons_case <- function() {
 sops_with_value <- function(case, var, value, times = 1:4, ...) {
   profiles <- case$profiles
   profiles[[var]] <- value
-  sops(case$model, newdata = profiles, times = times, ...)
+  sops(case$model, newdata = profiles, times = times, ci = FALSE, ...)
 }
 
 # The same trajectories with visits stored as a factor, so the model has one

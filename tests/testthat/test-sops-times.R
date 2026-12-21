@@ -111,13 +111,14 @@ test_that("avg_sops() warns when `times` skips fitted visits", {
   variables <- list(tx = c(0, 1))
 
   expect_no_warning(
-    full <- avg_sops(case$model, variables = variables, times = 1:8)
+    full <- avg_sops(case$model, variables = variables, times = 1:8, ci = FALSE)
   )
   expect_warning(
     sparse <- avg_sops(
       case$model,
       variables = variables,
-      times = c(1, 4, 8)
+      times = c(1, 4, 8),
+      ci = FALSE
     ),
     class = "mostr_warning_skipped_visits"
   )
@@ -340,7 +341,7 @@ test_that("SOP functions warn when `times` skips fitted visits, and only then", 
 
   for (case in cases) {
     run <- function() {
-      do.call(case$fun, c(list(case$model), case$args))
+      do.call(case$fun, c(list(case$model), case$args, list(ci = FALSE)))
     }
     if (is.null(case$class) && length(case$phrases) == 0L) {
       expect_warning(run(), NA, info = case$label)
@@ -377,7 +378,7 @@ test_that("summaries warn about skipped visits once and not again during inferen
     list(
       label = "avg_state_time()",
       run = function() {
-        avg_state_time(model, variables = variables, times = c(1, 4, 8))
+        avg_state_time(model, variables = variables, times = c(1, 4, 8), ci = FALSE)
       },
       warnings = 1L,
       infer = delta
@@ -385,7 +386,7 @@ test_that("summaries warn about skipped visits once and not again during inferen
     list(
       label = "avg_comparisons()",
       run = function() {
-        avg_comparisons(model, variables = variables, times = c(1, 4, 8))
+        avg_comparisons(model, variables = variables, times = c(1, 4, 8), ci = FALSE)
       },
       warnings = 1L,
       infer = delta
@@ -397,7 +398,8 @@ test_that("summaries warn about skipped visits once and not again during inferen
           model,
           variables = variables,
           estimand = "time_benefit",
-          times = c(1, 4, 8)
+          times = c(1, 4, 8),
+          ci = FALSE
         )
       },
       warnings = 1L,
@@ -406,7 +408,7 @@ test_that("summaries warn about skipped visits once and not again during inferen
     list(
       label = "comparisons(), late start",
       run = function() {
-        comparisons(model, variables = "tx", times = 4:8)
+        comparisons(model, variables = "tx", times = 4:8, ci = FALSE)
       },
       warnings = 1L,
       infer = delta
@@ -414,33 +416,33 @@ test_that("summaries warn about skipped visits once and not again during inferen
     list(
       label = "comparisons(), skipped visits",
       run = function() {
-        comparisons(model, variables = "tx", times = c(1, 4, 8))
+        comparisons(model, variables = "tx", times = c(1, 4, 8), ci = FALSE)
       },
       warnings = 1L
     ),
     list(
       label = "state_time(), late start",
-      run = function() state_time(model, times = 4:8),
+      run = function() state_time(model, times = 4:8, ci = FALSE),
       warnings = 1L,
       infer = mvn
     ),
     list(
       label = "avg_state_time(), every visit",
       run = function() {
-        avg_state_time(model, variables = variables, times = 1:8)
+        avg_state_time(model, variables = variables, times = 1:8, ci = FALSE)
       },
       warnings = 0L
     ),
     list(
       label = "comparisons(), every visit",
       run = function() {
-        comparisons(model, variables = "tx", times = 1:8)
+        comparisons(model, variables = "tx", times = 1:8, ci = FALSE)
       },
       warnings = 0L
     ),
     list(
       label = "state_time(), every visit",
-      run = function() state_time(model, times = 1:8),
+      run = function() state_time(model, times = 1:8, ci = FALSE),
       warnings = 0L
     )
   )

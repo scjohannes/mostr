@@ -86,20 +86,50 @@
 #'   inside `cluster()` of the model formula, usually the participant ID, so
 #'   `newdata` must contain that column, with values that were in the fitted
 #'   data.
-#' @param n_draws Integer number of posterior draws to sample for `borm`, or
-#'   `NULL` to use all stored draws.
-#' @param seed Optional random seed for reproducible posterior draw sampling.
+#' @param ci Logical. For frequentist models (`orm`, `vglm`), compute
+#'   conditional-variance confidence intervals directly via multivariate-normal
+#'   coefficient simulation (`TRUE`, the default), or return point estimates
+#'   only (`FALSE`, faster and lower-memory for large per-profile tables).
+#'   Passing `ci = FALSE` for `borm` is an error because Bayesian point
+#'   estimates are summarized from posterior draws.
+#' @param n_draws Number of simulation or posterior draws. `NULL` (the default)
+#'   uses `4096` low-discrepancy multivariate normal draws for frequentist
+#'   models and all stored posterior draws for `borm`. Pass a single whole
+#'   number of at least 2 to choose another draw count for frequentist models,
+#'   or a positive whole number to subsample a large `borm` posterior (for
+#'   example, more than 4,000 draws).
+#' @param seed Optional random seed for reproducible draw sampling. Restores
+#'   the caller's RNG state on exit.
 #' @param posterior_summary Summary used for `borm` posterior comparison draws:
 #'   `"mean"` or `"median"`.
-#' @param conf_level Confidence level for `borm` posterior intervals.
-#' @param return_draws Logical. For `borm`, store posterior comparison draws.
-#'   Frequentist uncertainty draws are stored by [inferences()].
+#' @param conf_level Confidence level for frequentist confidence intervals or
+#'   `borm` posterior intervals (default `0.95`).
+#' @param conf_type Type of frequentist confidence interval when `ci = TRUE`:
+#'   `"auto"` (default, uses percentile intervals `"perc"`), `"perc"`, or
+#'   `"wald"`. Ignored with a warning for `borm` models.
+#' @param null Hypothesis value for Wald null tests on frequentist models,
+#'   matching `null` in [inferences()]. `"auto"` (default) tests against `0` for
+#'   `comparison = "difference"` and `1` for `comparison = "ratio"` when
+#'   `conf_type = "wald"`; with default percentile intervals (`conf_type = "auto"`
+#'   or `"perc"`), no test is added and supplying an explicit numeric `null`
+#'   warns. Pass `NULL` for no test. Bayesian `borm` results are never tested.
+#' @param return_draws Logical. If `TRUE`, store simulation or posterior
+#'   comparison draws for [get_draws()]. Defaults to `FALSE`.
 #' @param ... Additional arguments reserved for future extensions. The column
 #'   names and states recorded by [mostm()] can't be given here; see the
 #'   section "Settings taken from the fit".
 #'
 #' @return A data frame of class `markov_avg_comparisons`, or, with
-#'   `by = FALSE`, of class `markov_comparisons`.
+#'   `by = FALSE`, of class `markov_comparisons`. When `ci = TRUE` (the default
+#'   for frequentist models) or for `borm` fits, `std.error`, `conf.low`, and
+#'   `conf.high` are included (along with `statistic`, `p.value`, and `s.value`
+#'   for frequentist Wald intervals with non-`NULL` `null`). For frequentist
+#'   models, the default intervals reflect conditional variance (model
+#'   coefficient uncertainty holding the averaged profiles fixed) and the object
+#'   carries attributes `n_draws`, `n_successful`, and `n_crossed_draws`. Pass
+#'   the result to [inferences()] to replace frequentist intervals with another
+#'   method (such as unconditional variance via `method = "delta"`,
+#'   `"bootstrap"`, or `"fwb"`).
 #'
 #' @details
 #' `estimand = "sop"` and `estimand = "time_in_state"` are computed from marginal
@@ -112,14 +142,16 @@
 #' average, so the result is not the same as repeating each participant according
 #' to their weight.
 #'
-#' Frequentist uncertainty follows the existing package workflow:
-#' `avg_comparisons(...) |> inferences(...)`. For first-order full
-#' proportional-odds frequentist models, `inferences(method = "delta")` also
-#' provides analytical intervals for differences in SOPs or time in state (with
-#' `vcov = "unconditional"` by default for averages, or `vcov = "conditional"`
-#' when `newdata` is supplied or models use case weights). Bayesian `borm`
-#' models use their posterior SOP draws directly and therefore return
-#' uncertainty from `avg_comparisons()`.
+#' For frequentist models, `ci = TRUE` (the default) adds conditional-variance
+#' confidence intervals via multivariate-normal coefficient simulation
+#' (`method = "mvn"`). Set `ci = FALSE` for point estimates only, or pass the
+#' result to [inferences()] to replace them with another method. For
+#' first-order full proportional-odds frequentist models,
+#' `inferences(method = "delta")` provides analytical intervals for differences
+#' in SOPs or time in state (with `vcov = "unconditional"` by default for
+#' averages, or `vcov = "conditional"` when `newdata` is supplied or models use
+#' case weights). Bayesian `borm` models use their posterior SOP draws directly
+#' and therefore return uncertainty from `avg_comparisons()`.
 #'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
@@ -140,25 +172,28 @@
 #' )
 #'
 #' # Average effect of treatment on the expected days outside hospital and in
-#' # hospital over days 1 to 14, with intervals from 20 draws of the
-#' # coefficients; use 1000 or more in an analysis
-#' days_difference <- avg_comparisons(
+#' # hospital over days 1 to 14, with default multivariate-normal intervals
+#' # (20 draws here for speed; leave n_draws = NULL for the default 4096 draws
+#' # in an analysis)
+#' avg_comparisons(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
 #'   estimand = "time_in_state",
 #'   state_sets = list(home = c("1", "2"), hospital = as.character(3:7)),
-#'   times = 1:14
+#'   times = 1:14,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
-#' inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # Effect on the probability of death on each day
-#' death_difference <- avg_comparisons(
+#' avg_comparisons(
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
 #'   state_sets = list(dead = "8"),
-#'   times = 1:14
+#'   times = 1:14,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
-#' inferences(death_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # Time benefit: for each day, the probability that a state drawn from the
 #' # treatment distribution is better than one drawn independently from the
@@ -168,7 +203,9 @@
 #'   fit,
 #'   variables = list(tx = c(0, 1)),
 #'   estimand = "time_benefit",
-#'   times = 1:14
+#'   times = 1:14,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
 #'
 #' @export
@@ -186,10 +223,13 @@ avg_comparisons <- function(
   target_times = NULL,
   time_unit = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
+  null = "auto",
   return_draws = FALSE,
   ...
 ) {
@@ -229,14 +269,29 @@ avg_comparisons <- function(
       target_times = target_times,
       time_unit = time_unit,
       include_re = include_re,
+      ci = ci,
       n_draws = n_draws,
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
+      conf_type = conf_type,
+      null = null,
       return_draws = return_draws,
       ...
     ))
   }
+  ci_cfg <- validate_prediction_ci_args(
+    model = model,
+    ci = ci,
+    n_draws = n_draws,
+    conf_type = conf_type,
+    null = null,
+    comparison = comparison,
+    allow_null = TRUE,
+    seed = seed,
+    return_draws = return_draws
+  )
+  n_draws <- ci_cfg$n_draws
   # From here on, `by` holds the grouping columns, or `NULL` to average over
   # all profiles.
   by <- by_choice$by
@@ -464,5 +519,15 @@ avg_comparisons <- function(
     extra_args = extra_args
   )
 
-  result
+  apply_default_mvn_ci(
+    result = result,
+    model = model,
+    ci = ci_cfg$ci,
+    n_draws = ci_cfg$n_draws,
+    conf_level = conf_level,
+    conf_type = ci_cfg$conf_type,
+    null = ci_cfg$null,
+    seed = seed,
+    return_draws = return_draws
+  )
 }

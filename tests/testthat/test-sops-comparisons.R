@@ -103,7 +103,7 @@ test_that("avg_comparisons() forms differences, ratios and by strata from averag
   for (case in cases) {
     out <- with_mocked_bindings(
       avg_sops_impl = function(...) case$avg,
-      do.call(avg_comparisons, c(list(model), case$args))
+      do.call(avg_comparisons, c(list(model, ci = FALSE), case$args))
     )
     expect_true(inherits(out, "markov_avg_comparisons"), info = case$label)
     if (length(case$order) > 0L) {
@@ -139,7 +139,8 @@ test_that("avg_comparisons() uses real-time AUC for time-in-state", {
         state_sets = "1",
         times = 1:2,
         time_map = c("1" = 1, "2" = 3),
-        baseline_time = NULL
+        baseline_time = NULL,
+        ci = FALSE
       )
     }
   )
@@ -165,7 +166,8 @@ test_that("real-time comparisons use baseline support without integrating it", {
         times = 1:2,
         time_map = c("1" = 7, "2" = 14),
         baseline_time = 0,
-        target_times = 1:14
+        target_times = 1:14,
+        ci = FALSE
       )
       disabled <- avg_comparisons(
         mock_fit,
@@ -174,7 +176,8 @@ test_that("real-time comparisons use baseline support without integrating it", {
         state_sets = "1",
         times = 1:2,
         time_map = c("1" = 7, "2" = 14),
-        baseline_time = NULL
+        baseline_time = NULL,
+        ci = FALSE
       )
     }
   )
@@ -229,7 +232,8 @@ test_that("avg_comparisons() passes the fit's settings to the SOP call", {
             variables = list(tx = c(0, 1)),
             estimand = "time_in_state",
             state_sets = "1",
-            times = 1:2
+            times = 1:2,
+            ci = FALSE
           )
         )
       },
@@ -274,7 +278,8 @@ test_that("avg_comparisons() passes the fit's settings to the SOP call", {
             newdata = newdata,
             variables = list(tx = c(0, 1)),
             estimand = "time_benefit",
-            times = 1
+            times = 1,
+            ci = FALSE
           )
         )
       },
@@ -519,7 +524,7 @@ test_that("comparison inference reduces paired draw-level SOPs", {
   attr(inferred_avg, "draws") <- draws
   attr(inferred_avg, "conf_level") <- 0.95
   attr(inferred_avg, "conf_type") <- "perc"
-  attr(inferred_avg, "method") <- "mvn"
+  attr(inferred_avg, "method") <- "bootstrap"
 
   with_mocked_bindings(
     avg_sops_impl = function(...) avg,
@@ -532,7 +537,8 @@ test_that("comparison inference reduces paired draw-level SOPs", {
         variables = list(tx = c(0, 1)),
         estimand = "sop",
         times = 1:2,
-        state_sets = "1"
+        state_sets = "1",
+        ci = FALSE
       )
     }
   )
@@ -543,7 +549,7 @@ test_that("comparison inference reduces paired draw-level SOPs", {
     {
       out <- mostr:::inferences_avg_comparisons_linear(
         object = cmp,
-        method = "mvn",
+        method = "bootstrap",
         n_draws = 2,
         vcov = NULL,
         cluster = NULL,
@@ -578,7 +584,7 @@ test_that("comparison inference centers Wald intervals on point comparisons", {
   attr(inferred_avg, "draws") <- draws
   attr(inferred_avg, "conf_level") <- 0.95
   attr(inferred_avg, "conf_type") <- "wald"
-  attr(inferred_avg, "method") <- "mvn"
+  attr(inferred_avg, "method") <- "bootstrap"
 
   for (estimand in c("sop", "time_in_state")) {
     with_mocked_bindings(
@@ -592,7 +598,8 @@ test_that("comparison inference centers Wald intervals on point comparisons", {
           variables = list(tx = c(0, 1)),
           estimand = estimand,
           times = 1:2,
-          state_sets = "1"
+          state_sets = "1",
+          ci = FALSE
         )
       }
     )
@@ -603,7 +610,7 @@ test_that("comparison inference centers Wald intervals on point comparisons", {
       {
         out <- mostr:::inferences_avg_comparisons_linear(
           object = cmp,
-          method = "mvn",
+          method = "bootstrap",
           n_draws = 2,
           vcov = NULL,
           cluster = NULL,

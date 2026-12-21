@@ -32,8 +32,9 @@
 #'   the untreated and among the treated. For
 #'   `comparison = "ratio"`, that average is the ratio of the averaged
 #'   summaries, not the average of the profiles' ratios.
-#' @param return_draws Logical. For `borm`, store the posterior draws of each
-#'   comparison for extraction with [get_draws()].
+#' @param return_draws Logical. If `TRUE`, store individual simulation or
+#'   posterior draws of each comparison for extraction with [get_draws()].
+#'   Defaults to `FALSE`.
 #'
 #' @return A data frame of class `markov_comparisons` with one row per profile,
 #'   comparison level, state set, and (for `estimand = "sop"`) visit:
@@ -50,8 +51,13 @@
 #'     observed. The compared variable keeps the profile's observed value, so
 #'     results can be summarized, for example, among treated participants.}
 #'   \item{estimate}{The comparison for this profile.}
-#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
-#'     summaries of the comparison.}
+#'   \item{conf.low, conf.high, std.error}{When `ci = TRUE` (or for `borm`
+#'     fits), simulation or posterior summaries of the comparison. With
+#'     `conf_type = "wald"` and a non-`NULL` `null`, `statistic`, `p.value`, and
+#'     `s.value` are also included.}
+#'
+#'   For frequentist models with `ci = TRUE`, the returned object also carries
+#'   attributes `n_draws`, `n_successful`, and `n_crossed_draws`.
 #'
 #' @details
 #' For one profile, write \eqn{S(A, t \mid z)} for the probability that the
@@ -69,7 +75,11 @@
 #' profiles equals the [avg_comparisons()] estimate. For ratios it does not,
 #' because [avg_comparisons()] divides averaged probabilities.
 #'
-#' For frequentist models, pass the result to [inferences()]. Because each
+#' For frequentist models, `ci = TRUE` (the default) computes
+#' conditional-variance confidence intervals directly via multivariate-normal
+#' coefficient simulation (`method = "mvn"`). Set `ci = FALSE` for point
+#' estimates only, or pass the result to [inferences()] to replace them with
+#' another method. Because each
 #' profile's starting state and covariates are held as given, every method
 #' reflects uncertainty in the model coefficients only (conditional variance):
 #' `method = "mvn"` (the default) and `method = "fwb"` predict every profile
@@ -92,10 +102,14 @@
 #'
 #' The result has one row per profile, visit (for SOPs), state set, and
 #' comparison level, plus a column for each profile variable. Requesting fewer
-#' `times`, fewer state sets, or fewer profiles reduces its size. Interval
-#' calculations keep every draw of every row, so [inferences()] stops before
-#' drawing when `n_draws` times the number of rows exceeds the option
-#' `mostr.max_sops_draw_cells` (50 million by default, about 400 MB).
+#' `times`, fewer state sets, or fewer profiles reduces its size. For
+#' frequentist MVN and Bayesian `borm` intervals with `return_draws = FALSE`
+#' (the default), identical prediction profiles are deduplicated and processed
+#' in chunks sized to `mostr.posterior_working_bytes` so memory stays bounded.
+#' When `return_draws = TRUE`, or for `method = "fwb"`, every draw of every row
+#' is kept in memory, so the call stops before drawing when `n_draws` times the
+#' number of rows exceeds `mostr.max_sops_draw_cells` (50 million by default,
+#' about 400 MB).
 #'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
@@ -119,33 +133,31 @@
 #' participants <- model_data[model_data$time == 1, ][1:3, ]
 #'
 #' # For each participant, treatment minus control in the probability of being
-#' # outside hospital on each day, with intervals from 20 draws of the
-#' # coefficients; use 1000 or more in an analysis
+#' # outside hospital on each day, with default multivariate-normal intervals
+#' # (20 draws here for speed; leave n_draws = NULL for the default 4096 draws
+#' # in an analysis)
 #' home_difference <- comparisons(
 #'   fit,
 #'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   state_sets = list(home = c("1", "2")),
-#'   times = 1:14
-#' )
-#' home_difference <- inferences(
-#'   home_difference,
-#'   method = "mvn",
+#'   times = 1:14,
 #'   n_draws = 20,
 #'   seed = 1
 #' )
 #' home_difference[home_difference$time == 14, ]
 #'
 #' # The difference in expected days outside hospital over days 1 to 14
-#' days_difference <- comparisons(
+#' comparisons(
 #'   fit,
 #'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
 #'   estimand = "time_in_state",
 #'   state_sets = list(home = c("1", "2")),
-#'   times = 1:14
+#'   times = 1:14,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
-#' inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 #'
 #' # The same difference for every fitted participant, averaged within groups of
 #' # participants with the same starting state
@@ -155,7 +167,9 @@
 #'   estimand = "time_in_state",
 #'   state_sets = list(home = c("1", "2")),
 #'   by = "yprev",
-#'   times = 1:14
+#'   times = 1:14,
+#'   n_draws = 20,
+#'   seed = 1
 #' )
 #'
 #' @export
@@ -173,10 +187,13 @@ comparisons <- function(
   target_times = NULL,
   time_unit = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
+  null = "auto",
   return_draws = FALSE,
   ...
 ) {
@@ -215,14 +232,30 @@ comparisons <- function(
       target_times = target_times,
       time_unit = time_unit,
       include_re = include_re,
+      ci = ci,
       n_draws = n_draws,
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
+      conf_type = conf_type,
+      null = null,
       return_draws = return_draws,
       ...
     ))
   }
+
+  ci_cfg <- validate_prediction_ci_args(
+    model = model,
+    ci = ci,
+    n_draws = n_draws,
+    conf_type = conf_type,
+    null = null,
+    comparison = comparison,
+    allow_null = TRUE,
+    seed = seed,
+    return_draws = return_draws
+  )
+  n_draws <- ci_cfg$n_draws
 
   setup <- comparison_setup(
     model = model,
@@ -299,33 +332,27 @@ comparisons <- function(
           n_draws,
           seed
         )
-        validate_comparison_draw_cells(length(draw_indices), nrow(plan$cells))
-        draw_res <- predict_markov_sops_draws(
+        result <- borm_profile_chunked_summary(
           model = model,
-          newdata = setup$newdata_pred,
-          times = resolved_times,
-          settings = setup$settings,
+          kind = "comparison",
+          setup = setup,
+          args = list(
+            estimand = estimand,
+            state_sets = state_sets_norm,
+            comparison = comparison,
+            time_map = time_map,
+            baseline_time = baseline_time,
+            target_times = target_times,
+            time_unit = time_unit
+          ),
+          resolved_times = resolved_times,
+          plan = plan,
           draw_indices = draw_indices,
           include_re = include_re,
-          draw_chunk_size = mostr_option("borm_chunk_size"),
-          chunk_reducer = function(arr, ids, pos) {
-            reduce_profile_sops_draw_array(arr, plan)
-          }
-        )
-        draw_values <- do.call(rbind, draw_res$chunks)
-        stats <- summarize_posterior_draw_matrix(
-          draw_values,
           posterior_summary = posterior_summary,
-          conf_level = conf_level
+          conf_level = conf_level,
+          return_draws = return_draws
         )
-        result <- cbind(plan$cells, stats)
-        if (isTRUE(return_draws)) {
-          attr(result, "draws") <- posterior_draw_matrix_to_df(
-            draw_values,
-            plan$cells,
-            draw_indices
-          )
-        }
         setup$call_args <- sops_call_args(
           resolved_times,
           include_re = include_re,
@@ -408,7 +435,7 @@ comparisons <- function(
     cols = profile_cols
   )
 
-  set_avg_comparison_attrs(
+  result <- set_avg_comparison_attrs(
     result = result,
     model = model,
     setup = setup,
@@ -427,6 +454,158 @@ comparisons <- function(
     extra_args = extra_args,
     class_name = "markov_comparisons"
   )
+  apply_default_mvn_ci(
+    result = result,
+    model = model,
+    ci = ci_cfg$ci,
+    n_draws = ci_cfg$n_draws,
+    conf_level = conf_level,
+    conf_type = ci_cfg$conf_type,
+    null = ci_cfg$null,
+    seed = seed,
+    return_draws = return_draws
+  )
+}
+
+# Shared Bayesian `borm` per-profile draw runner for `state_time()` and
+# `comparisons()`. Deduplicates identical baseline profiles (preserving the
+# `cluster()` column when `include_re = TRUE`) and chunks profiles within
+# `mostr.posterior_working_bytes` for both `return_draws = FALSE` and
+# `return_draws = TRUE`. When `return_draws = TRUE`, enforces
+# `mostr.max_sops_draw_cells` up front against the full expanded output size
+# and attaches the tidy draw table.
+borm_profile_chunked_summary <- function(
+  model,
+  kind,
+  setup,
+  args,
+  resolved_times,
+  plan,
+  draw_indices,
+  include_re,
+  posterior_summary,
+  conf_level,
+  return_draws
+) {
+  n_requested <- length(draw_indices)
+  n_out <- nrow(plan$cells)
+  n_each <- as.integer(setup$n_each)
+
+  if (n_each < 1L || n_out %% n_each != 0L) {
+    mostr_abort(
+      "Stored profile rows are not aligned with the comparison profiles."
+    )
+  }
+  if (isTRUE(return_draws)) {
+    validate_comparison_draw_cells(n_requested, n_out)
+  }
+
+  n_blocks <- n_out %/% n_each
+  n_cf <- as.integer(setup$n_cf)
+  n_times <- length(resolved_times)
+  n_states <- length(setup$settings$y_levels)
+  dp <- dedup_profile_rows(
+    model = model,
+    data = setup$baseline_data,
+    settings = setup$settings,
+    exclude_cols = names(setup$variables),
+    include_re = include_re
+  )
+  profile_chunks <- build_profile_draw_chunks(
+    n_profiles = dp$n_u,
+    cells_per_profile = n_blocks,
+    n_draws = n_requested
+  )
+
+  n_u_out <- dp$n_u * n_blocks
+  est_u <- numeric(n_u_out)
+  lo_u <- numeric(n_u_out)
+  hi_u <- numeric(n_u_out)
+  se_u <- numeric(n_u_out)
+  draw_values_u <- if (isTRUE(return_draws)) {
+    matrix(NA_real_, nrow = n_requested, ncol = n_u_out)
+  } else {
+    NULL
+  }
+
+  for (u_idx in profile_chunks) {
+    n_chunk <- length(u_idx)
+    chunk_setup <- setup
+    chunk_setup$baseline_data <- dp$data_u[u_idx, , drop = FALSE]
+    chunk_setup$n_each <- n_chunk
+    pred_rows <- rep(dp$first_idx[u_idx], times = n_cf) +
+      rep((seq_len(n_cf) - 1L) * n_each, each = n_chunk)
+    chunk_pred <- setup$newdata_pred[pred_rows, , drop = FALSE]
+    chunk_pred$rowid <- seq_len(nrow(chunk_pred))
+    chunk_setup$newdata_pred <- chunk_pred
+    chunk_plan <- build_profile_matrix_plan(
+      kind = kind,
+      setup = chunk_setup,
+      args = args,
+      resolved_times = resolved_times
+    )
+    stop_absorbing_start(chunk_pred, setup$settings, source = "rows")
+    newdata_prep <- prepare_prediction_rows(model, chunk_pred, setup$settings)
+
+    draw_res <- predict_markov_sops_draws(
+      model = model,
+      newdata = newdata_prep,
+      times = resolved_times,
+      settings = setup$settings,
+      draw_indices = draw_indices,
+      include_re = include_re,
+      draw_chunk_size = mostr_option("borm_chunk_size") %||%
+        posterior_chunk_size(
+          nrow(newdata_prep) * n_times * n_states,
+          n_requested
+        ),
+      rows_prepared = TRUE,
+      chunk_reducer = function(arr, ids, pos) {
+        reduce_profile_sops_draw_array(arr, chunk_plan)
+      }
+    )
+    chunk_vals <- if (length(draw_res$chunks) == 1L) {
+      draw_res$chunks[[1L]]
+    } else {
+      do.call(rbind, draw_res$chunks)
+    }
+    rm(draw_res)
+    pos <- rep(u_idx, times = n_blocks) +
+      rep((seq_len(n_blocks) - 1L) * dp$n_u, each = n_chunk)
+    if (isTRUE(return_draws)) {
+      draw_values_u[, pos] <- chunk_vals
+    }
+    st <- summarize_posterior_draw_matrix(
+      chunk_vals,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level
+    )
+    rm(chunk_vals)
+    est_u[pos] <- st$estimate
+    lo_u[pos] <- st$conf.low
+    hi_u[pos] <- st$conf.high
+    se_u[pos] <- st$std.error
+  }
+
+  full_idx <- rep(dp$map, times = n_blocks) +
+    rep((seq_len(n_blocks) - 1L) * dp$n_u, each = n_each)
+  stats <- data.frame(
+    estimate = est_u[full_idx],
+    conf.low = lo_u[full_idx],
+    conf.high = hi_u[full_idx],
+    std.error = se_u[full_idx]
+  )
+  result <- cbind(plan$cells, stats)
+  if (isTRUE(return_draws)) {
+    draw_values <- draw_values_u[, full_idx, drop = FALSE]
+    rm(draw_values_u)
+    attr(result, "draws") <- posterior_draw_matrix_to_df(
+      draw_values,
+      plan$cells,
+      draw_indices
+    )
+  }
+  result
 }
 
 comparison_profile_columns <- function(baseline_data, time_var, estimand) {
@@ -782,10 +961,14 @@ scenario_slice <- function(x, index) {
 
 # Sum of the occupancy probabilities in one state set:
 # [scenario, profile, time, state] -> [scenario, profile, time].
+# `state_index` may contain `NA` for a baseline-only state absent from a
+# profile chunk (nobody in that chunk starts in that state, so its occupancy
+# probability in the chunk is identically 0 at every time; all state labels
+# were already validated on the full cohort by `normalize_comparison_state_sets()`).
 state_set_occupancy <- function(sops_array, state_index) {
   dims <- dim(sops_array)
   out <- array(0, dim = dims[seq_len(3L)])
-  for (state in state_index) {
+  for (state in state_index[!is.na(state_index)]) {
     out <- out +
       array(sops_array[, , , state, drop = FALSE], dim = dims[seq_len(3L)])
   }

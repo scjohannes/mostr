@@ -188,7 +188,7 @@ refusal_crossing_fit <- function() {
 # as levels of the factor previous state.
 refusal_set_start <- function(fun, cell = refusal_orm) {
   start <- factor(c("1", "2"), levels = levels(grid_data()$yprev))
-  refusal_call(fun, cell, variables = list(yprev = start))
+  refusal_call(fun, cell, variables = list(yprev = start), ci = FALSE)
 }
 
 # ---- Fitting ----
@@ -1186,14 +1186,14 @@ inference_refusals <- list(
     "No analytical inference state found."
   ),
   refusal(
-    "I21", "draws of a result without inference",
+    "I21", "draws of a result without stored draws",
     function() get_draws(refusal_average()),
-    "No draws found. Run inferences() with return_draws = TRUE."
+    "No draws found."
   ),
   refusal(
     "I22", "a seed that is not a number",
     function() inferences(refusal_average(), n_draws = 5, seed = "a"),
-    "`seed` must be a single finite number or NULL."
+    "`seed` must be a single whole number or NULL."
   ),
   refusal(
     "I23", "a cluster formula with two columns",
@@ -1269,7 +1269,12 @@ inference_refusals <- list(
     "I33", "draws above the memory limit for one row per profile",
     function() {
       withr::local_options(mostr.max_sops_draw_cells = 10)
-      inferences(refusal_call(comparisons, variables = grid_treatments), n_draws = 5, seed = 1)
+      inferences(
+        refusal_call(comparisons, variables = grid_treatments),
+        n_draws = 5,
+        seed = 1,
+        return_draws = TRUE
+      )
     },
     "Inference for one row per profile would keep"
   ),
@@ -1492,16 +1497,19 @@ inference_refusals_with_extra_fits <- list(
     "reserved for bootstrap draw weights"
   ),
   refusal(
-    "I48", "MVN draws in which partial proportional-odds cut-points cross",
+    "I48", "MVN draws when fewer than 2 non-crossed draws remain",
     function() {
-      # At score = -10 the fitted cut-points don't cross, but they do for
-      # some coefficient draws.
+      # At score = -10 the fitted cut-points don't cross, but with a large
+      # coefficient variance almost every draw crosses, leaving fewer than 2
+      # valid draws to form an interval.
       profiles <- grid_profiles(refusal_vglm)
       profiles$score <- -10
-      each <- sops(refusal_crossing_fit(), newdata = profiles, times = 1:2)
-      inferences(each, n_draws = 50, seed = 1)
+      fit <- refusal_crossing_fit()
+      each <- sops(fit, newdata = profiles, times = 1:2, ci = FALSE)
+      V <- mostr:::get_vcov_robust(fit) * 1e6
+      inferences(each, n_draws = 4, vcov = V, seed = 1)
     },
-    "simulation draws, so those simulation draws give a negative probability",
+    "at least 2 are required to form an interval",
     class = "mostr_crossed_thresholds"
   ),
   refusal(
@@ -1532,7 +1540,8 @@ test_that("the set-starting-state refusal offers only methods the model supports
   second <- refusal_call(
     avg_sops,
     grid_cell("orm", order = 2L),
-    variables = list(ypprev = start)
+    variables = list(ypprev = start),
+    ci = FALSE
   )
   second_error <- expect_error(
     inferences(second, method = "bootstrap", n_draws = 2),
@@ -1563,7 +1572,7 @@ test_that("a covariance matrix selects conditional variance rather than being re
   # The public call succeeds and equals conditional variance with the model's
   # own covariance matrix.
   fit <- grid_fit(refusal_orm)
-  average <- refusal_average()
+  average <- refusal_average(ci = FALSE)
   with_matrix <- inferences(
     average,
     method = "delta",

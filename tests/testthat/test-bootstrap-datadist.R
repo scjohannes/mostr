@@ -41,7 +41,7 @@ test_that("bootstrap refits of an orm fit ignore and keep a user's datadist", {
   fit <- grid_fit(cell)
   result <- do.call(
     avg_sops,
-    c(list(fit, newdata = inference_profiles(cell)), grid_public_args(cell))
+    c(list(fit, newdata = inference_profiles(cell), ci = FALSE), grid_public_args(cell))
   )
   run <- function(method) {
     suppressWarnings(

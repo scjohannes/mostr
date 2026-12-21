@@ -110,7 +110,8 @@ test_that("sops() agrees with the readable loop on both sides of the crossing", 
   out <- sops(
     case$model,
     newdata = case$profiles[1:2, , drop = FALSE],
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   for (i in 1:2) {
     rows <- out[out$rowid == i, , drop = FALSE]
@@ -155,19 +156,20 @@ test_that("rounding negatives are set to zero instead of stopping", {
 
 # At score = -6 the estimated cut-points don't cross, but they do for some
 # coefficient draws around the estimate and for some bootstrap refits.
-test_that("inference stops when cut-points cross in some draws or refits", {
+# MVN drops crossed draws with a classed warning (aborting only if < 2 valid
+# draws remain); bootstrap refits still stop with an error.
+test_that("MVN drops crossed draws with a warning while bootstrap stops", {
   skip_on_cran() # The pass depends on the seed.
   case <- make_crossed_threshold_case()
   profiles <- case$profiles[1:2, , drop = FALSE]
   profiles$score[2L] <- -6
-  cases <- list(
+
+  mvn_cases <- list(
     list(
       label = "sops(), simulation draws",
-      result = sops(case$model, newdata = profiles, times = 1:3),
-      method = "mvn",
-      n_draws = 20,
-      seed = 1,
-      phrase = "cross in [0-9]+ of the 20 simulation draws"
+      result = sops(case$model, newdata = profiles, times = 1:3, ci = FALSE),
+      n_draws = 32L,
+      seed = 1L
     ),
     list(
       label = "avg_comparisons(), simulation draws",
@@ -176,32 +178,43 @@ test_that("inference stops when cut-points cross in some draws or refits", {
         newdata = profiles,
         times = 1:3,
         variables = list(tx = c(0, 1)),
-        state_sets = "1"
+        state_sets = "1",
+        ci = FALSE
       ),
-      method = "mvn",
-      n_draws = 20,
-      seed = 2,
-      phrase = "simulation draws"
-    ),
-    list(
-      label = "avg_sops(), bootstrap refits",
-      result = avg_sops(case$model, newdata = profiles, times = 1:3),
-      method = "bootstrap",
-      n_draws = 10,
-      seed = 3,
-      phrase = "cross in [0-9]+ of the 10 bootstrap samples"
+      n_draws = 32L,
+      seed = 2L
     )
   )
-  for (row in cases) {
-    withr::with_seed(row$seed, {
-      expect_error(
-        inferences(row$result, method = row$method, n_draws = row$n_draws),
-        row$phrase,
-        class = "mostr_crossed_thresholds",
-        info = row$label
-      )
-    })
+  for (row in mvn_cases) {
+    res <- NULL
+    expect_warning(
+      res <- inferences(
+        row$result,
+        method = "mvn",
+        n_draws = row$n_draws,
+        seed = row$seed
+      ),
+      "of 32 simulation draws .*had crossed thresholds.*dropped from the interval",
+      class = "mostr_warning_crossed_threshold_draws",
+      info = row$label
+    )
+    expect_gt(attr(res, "n_crossed_draws"), 0L)
+    expect_identical(
+      attr(res, "n_successful") + attr(res, "n_crossed_draws"),
+      row$n_draws
+    )
+    expect_true(all(is.finite(res$conf.low) & is.finite(res$conf.high)))
   }
+
+  # Bootstrap refits still abort when cut-points cross.
+  avg_pt <- avg_sops(case$model, newdata = profiles, times = 1:3, ci = FALSE)
+  withr::with_seed(3L, {
+    expect_error(
+      inferences(avg_pt, method = "bootstrap", n_draws = 10),
+      "cross in [0-9]+ of the 10 bootstrap samples",
+      class = "mostr_crossed_thresholds"
+    )
+  })
 })
 
 # A hand-made borm fit with a Y-dependent effect of time,

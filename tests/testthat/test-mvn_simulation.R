@@ -253,7 +253,6 @@ describe("MVN Simulation-Based Inference for SOPs", {
       skip_on_cran()
       skip_if_not_installed("VGAM")
       skip_if_not_installed("rms")
-      skip_if_not_installed("mvtnorm")
 
       data <- make_test_data(n_patients = 40, seed = 999, times = 1:10)
       baseline_data <- data[data$time == 1, , drop = FALSE]
@@ -263,7 +262,8 @@ describe("MVN Simulation-Based Inference for SOPs", {
         model = m_vglm,
         newdata = baseline_data,
         variables = list(tx = c(0, 1)),
-        times = 1:10
+        times = 1:10,
+        ci = FALSE
       )
       run_mvn <- function(...) {
         inferences(result, method = "mvn", n_draws = 50, seed = 4440, ...)
@@ -287,7 +287,6 @@ test_that("seeded inference is invariant to outer worker count", {
   skip_on_cran()
   skip_if_not_installed("VGAM")
   skip_if_not_installed("rms")
-  skip_if_not_installed("mvtnorm")
   skip_if_not_installed("future.callr")
   if (
     requireNamespace("pkgload", quietly = TRUE) &&
@@ -303,7 +302,8 @@ test_that("seeded inference is invariant to outer worker count", {
     model,
     newdata = baseline,
     variables = list(tx = 0:1),
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
 
   sequential <- inferences(

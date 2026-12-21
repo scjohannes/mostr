@@ -11,7 +11,8 @@ inferences_simulation(
   conf_level,
   conf_type,
   workers,
-  return_draws
+  return_draws,
+  from_inferences = TRUE
 )
 }
 \arguments{

@@ -54,7 +54,7 @@ test_that("bootstrap draws do not depend on how patient IDs are written (N14)", 
   for (cell in cells) {
     args <- grid_public_args(cell)
     with_draws <- function(fit, method) {
-      average <- do.call(avg_sops, c(list(fit, variables = change_treatments), args))
+      average <- do.call(avg_sops, c(list(fit, variables = change_treatments, ci = FALSE), args))
       as.data.frame(inferences(average, method = method, n_draws = 3, seed = 42))
     }
     for (method in c("bootstrap", "fwb")) {

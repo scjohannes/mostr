@@ -128,10 +128,14 @@ test_that("avg_state_time() totals equal time_in_state() of the matching avg_sop
   )
 
   for (row in cases) {
-    avg <- do.call(avg_sops, row$args)
+    avg <- do.call(avg_sops, c(row$args, list(ci = FALSE)))
     result <- do.call(
       avg_state_time,
-      c(row$args, if (!is.null(row$state_sets)) list(state_sets = row$state_sets))
+      c(
+        row$args,
+        list(ci = FALSE),
+        if (!is.null(row$state_sets)) list(state_sets = row$state_sets)
+      )
     )
     expect_true(inherits(result, "markov_avg_state_time"), info = row$label)
     expect_false(inherits(result, "markov_avg_sops"), info = row$label)
@@ -172,7 +176,7 @@ test_that("avg_state_time integrates irregular factor visits with optional basel
   skip_on_cran()
   case <- make_avg_time_case(factor_time = TRUE)
   time_map <- c("1" = 2, "2" = 7, "3" = 9)
-  avg <- avg_sops(case$model, times = 1:3)
+  avg <- avg_sops(case$model, times = 1:3, ci = FALSE)
   # The omitted grid starts at `baseline_time = 0`, like `c(0, 2, 7, 9)`.
   for (target in list(NULL, c(0, 1, 2, 4, 7, 9), c(2, 7, 9))) {
     result <- avg_state_time(
@@ -181,7 +185,8 @@ test_that("avg_state_time integrates irregular factor visits with optional basel
       state_sets = list(alive = 1:2, all = 1:3),
       time_map = time_map,
       target_times = target,
-      time_unit = "days"
+      time_unit = "days",
+      ci = FALSE
     )
     expected <- mostr:::time_in_state(
       avg,
@@ -204,7 +209,8 @@ test_that("avg_state_time integrates irregular factor visits with optional basel
     times = 1:3,
     state_sets = 1:2,
     time_map = time_map,
-    baseline_time = NULL
+    baseline_time = NULL,
+    ci = FALSE
   )
   expect_equal(
     no_baseline$estimate,
@@ -219,13 +225,15 @@ test_that("avg_state_time integrates irregular factor visits with optional basel
     case$model,
     times = 1,
     time_map = c("1" = 2),
-    baseline_time = NULL
+    baseline_time = NULL,
+    ci = FALSE
   )
   expect_equal(single$estimate, rep(0, 3))
   single_anchored <- avg_state_time(
     case$model,
     times = 1,
-    time_map = c("1" = 2)
+    time_map = c("1" = 2),
+    ci = FALSE
   )
   expect_equal(sum(single_anchored$estimate), 2)
 })
@@ -285,26 +293,30 @@ test_that("all draw engines reduce matched SOP draws before calculating interval
   avg <- avg_sops(
     case$model,
     variables = list(tx = 0:1),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
   total <- avg_state_time(
     case$model,
     variables = list(tx = 0:1),
     times = 1:3,
-    state_sets = list(alive = 1:2, all = 1:3)
+    state_sets = list(alive = 1:2, all = 1:3),
+    ci = FALSE
   )
   for (method in c("mvn", "bootstrap", "fwb")) {
     inferred <- inferences(
       avg,
       method = method,
       n_draws = 6,
-      seed = 9322
+      seed = 9322,
+      return_draws = TRUE
     )
     result <- inferences(
       total,
       method = method,
       n_draws = 6,
-      seed = 9322
+      seed = 9322,
+      return_draws = TRUE
     )
     expected <- mostr:::time_in_state(inferred, state_sets = 1:2)
     joined <- merge(result[result$state_set == "alive", ], expected, by = "tx")
@@ -335,26 +347,29 @@ test_that("all draw engines reduce matched SOP draws before calculating interval
 test_that("mapped resampling uses the baseline anchor of each draw", {
   skip_on_cran()
   case <- make_avg_time_case()
-  avg <- avg_sops(case$model, times = 1:2)
+  avg <- avg_sops(case$model, times = 1:2, ci = FALSE)
   total <- avg_state_time(
     case$model,
     times = 1:2,
     state_sets = "1",
     time_map = c("1" = 4, "2" = 7),
-    target_times = c(0, 4, 7)
+    target_times = c(0, 4, 7),
+    ci = FALSE
   )
   for (method in c("bootstrap", "fwb")) {
     inferred <- inferences(
       avg,
       method = method,
       n_draws = 6,
-      seed = 9323
+      seed = 9323,
+      return_draws = TRUE
     )
     result <- inferences(
       total,
       method = method,
       n_draws = 6,
-      seed = 9323
+      seed = 9323,
+      return_draws = TRUE
     )
     anchors <- attr(inferred, "baseline_anchor_draws")
     anchors <- anchors[as.character(anchors$state) == "1", ]
@@ -379,7 +394,7 @@ test_that("mapped resampling uses the baseline anchor of each draw", {
 test_that("avg_state_time replaces inference metadata and preserves seeds and Wald centers", {
   skip_on_cran()
   case <- make_avg_time_case()
-  total <- avg_state_time(case$model, times = 1:3, state_sets = "1")
+  total <- avg_state_time(case$model, times = 1:3, state_sets = "1", ci = FALSE)
   withr::local_seed(9324)
   seed_before <- .Random.seed
   result <- inferences(
@@ -387,7 +402,8 @@ test_that("avg_state_time replaces inference metadata and preserves seeds and Wa
     n_draws = 8,
     seed = 1,
     conf_type = "wald",
-    null = 0
+    null = 0,
+    return_draws = TRUE
   )
   expect_identical(.Random.seed, seed_before)
   expect_equal(result$estimate, total$estimate)
@@ -401,7 +417,8 @@ test_that("avg_state_time replaces inference metadata and preserves seeds and Wa
     n_draws = 8,
     seed = 1,
     conf_type = "wald",
-    null = 0
+    null = 0,
+    return_draws = TRUE
   )
   expect_equal(get_draws(repeated), get_draws(result))
   dropped <- inferences(result, n_draws = 5, seed = 2, return_draws = FALSE)

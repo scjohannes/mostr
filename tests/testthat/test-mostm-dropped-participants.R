@@ -63,13 +63,13 @@ test_that("the bootstrap leaves out participants the fit left out", {
     fit_dropped_participants(data),
     classes = "mostr_warning_dropped_participants"
   )
-  point <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3)
+  point <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:3, ci = FALSE)
 
   # Before the fix every draw failed: the resampled cohort held the dropped
   # participants, whose `age` is missing, and prediction refused their rows.
   for (method in c("bootstrap", "fwb")) {
     result <- expect_no_warning(
-      inferences(point, method = method, n_draws = 6, seed = 311)
+      inferences(point, method = method, n_draws = 6, seed = 311, return_draws = TRUE)
     )
     expect_equal(result$estimate, point$estimate)
     expect_false(anyNA(result$conf.low))

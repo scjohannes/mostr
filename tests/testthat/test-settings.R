@@ -58,18 +58,18 @@ test_that("a second-order fit predicts with the second-order recursion", {
   # results that differ from holding `ypprev` fixed. The grid tests check that
   # the second-order results themselves are right.
   cases <- list(
-    list(fun = sops, args = list(newdata = profiles)),
-    list(fun = avg_sops, args = list(variables = list(tx = c(0, 1)))),
+    list(fun = sops, args = list(newdata = profiles, ci = FALSE)),
+    list(fun = avg_sops, args = list(variables = list(tx = c(0, 1)), ci = FALSE)),
     list(
       fun = comparisons,
-      args = list(newdata = profiles, variables = list(tx = c(0, 1)))
+      args = list(newdata = profiles, variables = list(tx = c(0, 1)), ci = FALSE)
     ),
     list(
       fun = avg_comparisons,
-      args = list(variables = list(tx = c(0, 1)))
+      args = list(variables = list(tx = c(0, 1)), ci = FALSE)
     ),
-    list(fun = state_time, args = list(newdata = profiles)),
-    list(fun = avg_state_time, args = list(variables = list(tx = c(0, 1)))),
+    list(fun = state_time, args = list(newdata = profiles, ci = FALSE)),
+    list(fun = avg_state_time, args = list(variables = list(tx = c(0, 1)), ci = FALSE)),
     list(fun = soprob_markov, args = list(newdata = profiles))
   )
   for (case in cases) {
@@ -93,15 +93,15 @@ test_that("predictions use the fit's time column", {
   # The two fits differ only in the name of the time column.
   expect_equal(
     suppressWarnings(
-      sops(day, newdata = day_profiles, times = 1:4)
+      sops(day, newdata = day_profiles, times = 1:4, ci = FALSE)
     )$estimate,
     suppressWarnings(
-      sops(time, newdata = profiles, times = 1:4)
+      sops(time, newdata = profiles, times = 1:4, ci = FALSE)
     )$estimate
   )
   expect_equal(
-    suppressWarnings(avg_sops(day, times = 1:4))$estimate,
-    suppressWarnings(avg_sops(time, times = 1:4))$estimate
+    suppressWarnings(avg_sops(day, times = 1:4, ci = FALSE))$estimate,
+    suppressWarnings(avg_sops(time, times = 1:4, ci = FALSE))$estimate
   )
 })
 
@@ -265,7 +265,7 @@ test_that("`mostm()` records `absorb` and `gap_var`, and the predictions use the
   gap_fit <- grid_fit(grid_cell("orm", visit = "gap"))
   expect_identical(markov_model_settings(gap_fit)$gap_var, "gap")
 
-  result <- sops(fit, newdata = grid_profiles(grid_cell("orm")), times = 1:4)
+  result <- sops(fit, newdata = grid_profiles(grid_cell("orm")), times = 1:4, ci = FALSE)
   expect_identical(markov_result_settings(result)$absorb, 4)
   # State 4 keeps its probability: a patient who reaches it stays there.
   expect_lt(grid_largest_fall(result, grid_n_states, "rowid", 1:4), 1e-12)
@@ -379,9 +379,9 @@ test_that("a numeric previous state without `absorb` warns at fit time (regressi
   skip_on_cran()
   with <- mostm(y ~ time + tx + yprev, data = data, id_var = "id", absorb = 4)
   profiles <- grid_profiles(grid_cell("orm", previous = "numeric"))
-  absorbed <- sops(with, newdata = profiles, times = 1:4)
+  absorbed <- sops(with, newdata = profiles, times = 1:4, ci = FALSE)
   expect_lt(grid_largest_fall(absorbed, grid_n_states, "rowid", 1:4), 1e-12)
-  leaking <- sops(without, newdata = profiles, times = 1:4)
+  leaking <- sops(without, newdata = profiles, times = 1:4, ci = FALSE)
   dead <- function(x) x$estimate[x$state == "4" & x$time == 4]
   expect_gt(max(abs(dead(leaking) - dead(absorbed))), 1e-3)
 })

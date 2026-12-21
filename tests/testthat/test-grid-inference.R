@@ -78,7 +78,7 @@ test_that("weighted profile draws of the fractional bootstrap reproduce the aver
     run <- function(fun, ...) {
       x <- grid_call(fun, cell, variables = grid_treatments, ...)
       as.data.frame(get_draws(
-        inferences(x, method = "fwb", n_draws = 3, seed = inference_seed)
+        inferences(x, method = "fwb", n_draws = 3, seed = inference_seed, return_draws = TRUE)
       ))
     }
     pairs <- list(
@@ -150,7 +150,8 @@ test_that("`type` and `cadjust` change conditional but not unconditional varianc
         average <- avg_sops(
           fit,
           variables = grid_treatments,
-          times = 1:3
+          times = 1:3,
+          ci = FALSE
         )
         list(
           conditional = inferences(average, method = "delta", vcov = "conditional"),

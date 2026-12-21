@@ -166,8 +166,8 @@ All options are read via `getOption("mostr.<name>", <default>)` where needed:
 | `mostr.second_order_working_bytes` | `32 * 1024^2` (32 MiB) | Per-chunk working buffer cap inside the R second-order recursion (`soprob_markov_second_order_run()` in `R/sops-engine.R`); peak memory is roughly 6x this setting (identical results). |
 | `mostr.execution_plan_max_bytes` | `256 * 1024^2` (256 MiB) | Maximum total design-matrix bytes retained in memory by compiled execution plans (`preflight_execution_plan_designs()`). Above this limit, point predictions fall back to `soprob_markov_r_engine()` and `inferences(method = "delta")` aborts with the required size. |
 | `mostr.delta_max_bytes` | `256 * 1024^2` (256 MiB) | Maximum single allocation for analytical derivatives, native delta workspaces, and `vcov()` blocks, enforced via `delta_max_bytes()`, `delta_assert_bytes()`, and `stop_sop_delta_too_large()` (`R/sops-delta-core.R`). |
-| `mostr.posterior_working_bytes` | `256 * 1024^2` (256 MiB) | Working-memory budget for grouping `blrm` posterior draws in `posterior_chunk_size()` (`R/sops-api.R`). |
-| `mostr.max_sops_draw_cells` | `5e7` (~400 MB) | Hard cell cap (`n_draws * n_profiles * n_times * n_states`) on retained posterior draw arrays, checked inline in `sops_blrm()` (`R/sops-api.R`) and in `validate_comparison_draw_cells()` (`R/sops-comparisons-individual-inference.R`). |
+| `mostr.posterior_working_bytes` | `256 * 1024^2` (256 MiB) | Working-memory budget used to batch `borm` posterior draws and to chunk deduplicated profiles in per-profile frequentist MVN and Bayesian `borm` calls (`sops()`, `state_time()`, `comparisons()` with `return_draws = FALSE`) via `build_profile_draw_chunks()` (`R/mvn_rqmc.R`). |
+| `mostr.max_sops_draw_cells` | `5e7` (~400 MB) | Hard cell cap (`n_draws * n_profiles * n_times * n_states`) on materialized draw storage (`return_draws = TRUE` in MVN and `borm`, plus unchunked `fwb`), checked via `check_mvn_draw_cells()` (`R/mvn_rqmc.R`) and `sops_borm()` (`R/sops-api.R`). Does not cap per-profile MVN or `borm` calls when `return_draws = FALSE`, which instead deduplicate and chunk profiles within `mostr.posterior_working_bytes`. |
 
 ### 6. Structured Error Handling (`mostr_abort()` in `R/mostr-abort.R`)
 
@@ -606,7 +606,7 @@ flowchart TD
 
 - **Defined in**: `R/sops-inference.R`
 - **Signature**:
-  `inferences(x, method = "mvn", n_draws = 1000, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = TRUE, use_coefstart = FALSE)`
+  `inferences(x, method = "mvn", n_draws = NULL, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = FALSE, use_coefstart = FALSE)`
 - **Return contract**: Returns the input object (`markov_sops`, `markov_avg_sops`, `markov_state_time`, `markov_avg_state_time`, `markov_comparisons`, or `markov_avg_comparisons`) augmented with `std.error`, `conf.low`, `conf.high`, optional Wald hypothesis test columns (`statistic`, `p.value`, `s.value`), and either `attr(x, "draws")` (when `return_draws = TRUE` for simulation/bootstrap methods) or `attr(x, "analytical")` (for `method = "delta"`).
 
 ```mermaid
@@ -1340,30 +1340,31 @@ flowchart TD
 flowchart TD
   Entry["inferences(..., method = 'mvn') [R/sops-inference.R]"] --> Target{"Object class & estimand?"}
   Target -- "markov_sops / markov_avg_sops" --> SimSOP["inferences_simulation() [R/sops-inference.R]"]
-  Target -- "markov_avg_state_time" --> ReplayT["inferences_avg_time() -> replay + inferences_internal(..., method='mvn') + avg_time_from_sops() [R/sops-avg-time.R]"]
-  Target -- "markov_avg_comparisons (sop / time_in_state)" --> ReplayC["inferences_avg_comparisons_linear() -> replay + inferences_internal() + avg_comparison_from_avg_sops() [R/sops-comparisons-inference.R]"]
+  Target -- "markov_avg_state_time" --> ReplayT["inferences_avg_time() -> matrix fast path or fallback run_mvn_rqmc_draws() on reduced time totals [R/sops-avg-time.R]"]
+  Target -- "markov_avg_comparisons (sop / time_in_state)" --> ReplayC["inferences_avg_comparisons_linear() -> matrix fast path or fallback run_mvn_rqmc_draws() on reduced contrasts [R/sops-comparisons-inference.R]"]
   Target -- "markov_avg_comparisons (time_benefit)" --> SimTB["inferences_avg_comparisons_time_benefit_simulation() [R/sops-comparisons-inference.R]"]
   Target -- "markov_comparisons / markov_state_time" --> SimProf["inferences_profile_results() -> comparison_simulation_draws() [R/sops-comparisons-individual-inference.R]"]
-  SimSOP --> GenDraws["generate_sop_coefficient_draws() -> get_vcov_robust() + mvtnorm::rmvnorm() [R/sops-inference-draws.R / R/mvn_helpers.R]"]
+  SimSOP --> GenDraws["run_mvn_rqmc_draws() / run_mvn_chunked_profile_draws() -> prepare_mvn_pca_plan() + generate_mvn_rqmc_draws() -> cpp_sobol_owen_normal(n, dim, key) [R/mvn_rqmc.R / src/sobol_rqmc.cpp]"]
+  ReplayT --> GenDraws
+  ReplayC --> GenDraws
   SimProf --> GenDraws
   SimTB --> GenDraws
   GenDraws --> PlanCheck{"Compile reusable plan once?"}
-  PlanCheck -- "orm / vglm / robcov_vglm first or second order" --> CompPlan["compile_sop_execution_plan() [R/sops-execution-plan.R]"]
-  CompPlan --> LoopCompiled["Per draw: get_effective_coefs(beta_d) + run_sop_execution_plan() / run_second_order_execution_plan()"]
-  PlanCheck -- "Fallback or time_benefit wrapper" --> LoopSetCoef["Per draw: set_coef(model, beta_d) + predict_markov_sops() [R/mvn_helpers.R]"]
-  LoopCompiled --> ApplyDraws["apply_sop_simulation_draws() [R/sops-inference-draws.R]"]
-  LoopSetCoef --> ApplyDraws
-  ApplyDraws --> CrossCheck["run_draw_recording_crossings() + stop_crossed_threshold_draws() [R/sops-crossed-thresholds.R]"]
-  CrossCheck --> Align["pack_sop_draw_result() / summarize_sop_draw_matrix() [R/sops-inference.R]"]
+  PlanCheck -- "orm / vglm / robcov_vglm first or second order" --> CompPlan["predict_avg_sops_draws_matrix() / predict_markov_sops_draws() [R/sops-draws-engine.R]"]
+  CompPlan --> LoopCompiled["Per batch: split-design or Track 2 C++ kernels with drop_crossed = TRUE"]
+  PlanCheck -- "Fallback or pure-R oracle" --> LoopSetCoef["Per draw: set_coef(model, beta_d) + predict_markov_sops() [R/mvn_helpers.R]"]
+  LoopCompiled --> CrossCheck["Drop crossed draws (NA_real_) + warn_crossed_threshold_draws() / stop_insufficient_noncrossed_draws()"]
+  LoopSetCoef --> CrossCheck
+  CrossCheck --> Align["summarize_sop_draw_matrix() + attach_mvn_result_attrs() [R/sops-inference.R / R/mvn_rqmc.R]"]
 ```
 
 | Stage | Key helpers | Location | Responsibility & contract |
 | :--- | :--- | :--- | :--- |
-| Draw sampling | `generate_sop_coefficient_draws()`, `get_coef()`, `get_vcov_robust()`, `validate_coef_vcov()` | `R/sops-inference-draws.R`, `R/mvn_helpers.R` | Extracts raw fitted coefficients $\hat{\beta}$ via `get_coef()`, validates an explicit `vcov` or resolves the model's patient-clustered covariance via `get_vcov_robust()`, and generates `[n_draws x q]` draws with `mvtnorm::rmvnorm()`. |
+| Draw sampling & RQMC driver | `prepare_mvn_pca_plan()`, `generate_mvn_rqmc_draws()`, `validate_n_draws()`, `run_mvn_rqmc_draws()`, `build_profile_draw_chunks()`, `run_mvn_chunked_profile_draws()`, `cpp_sobol_owen_normal(n, dim, key)`, `get_coef()`, `get_vcov_robust()`, `validate_coef_vcov()` | `R/mvn_rqmc.R`, `src/sobol_rqmc.cpp`, `src/sobol_jk256.h`, `R/mvn_helpers.R` | Extracts raw fitted coefficients $\hat{\beta}$ via `get_coef()`, validates an explicit `vcov` or resolves the model's participant-clustered covariance via `get_vcov_robust()`, builds the correlation-scaled PCA factor, and generates a single hash-based nested uniform (Owen) scrambled Sobol' sequence (`n_draws = NULL` defaults to `4096L`; single 31-bit key). Per-profile calls (both `return_draws = FALSE` and `return_draws = TRUE`) route through one unified deduplicated + chunked path (`run_mvn_chunked_profile_draws(..., keep_draws)` for MVN; `sops_borm()` and `borm_profile_chunked_summary()` for `borm`, both chunking via `build_profile_draw_chunks()` within `mostr.posterior_working_bytes` and enforcing `mostr.max_sops_draw_cells` up front against the full expanded row count when `return_draws = TRUE`). |
 | Compiled-plan acceleration | `compile_sop_execution_plan()`, `run_sop_execution_plan()`, `run_second_order_execution_plan()`, `comparison_coefficient_predictor()` | `R/sops-execution-plan.R`, `R/sops-inference.R`, `R/sops-comparisons-individual-inference.R` | When `model` is frequentist `vglm`, `robcov_vglm`, or `orm`, compiles design matrices once across all draws (`compile_sop_execution_plan()`). Each draw only transforms $\beta^{(d)} \to \Gamma^{(d)}$ via `get_effective_coefs()` (`R/vgam_helpers.R`) and runs C++ propagation. Falls back to `set_coef()` + `predict_markov_sops()` if compilation exceeds `mostr.execution_plan_max_bytes` or is unsupported. |
 | Coefficient mutation (`set_coef()`) | `set_coef()`, `set_coef.orm()`, `set_coef.lrm()`, `set_coef.rms()`, `set_coef.vglm()`, `set_coef.robcov_vglm()`, `set_coef.default()` | `R/mvn_helpers.R` | Clones the fitted model object with updated coefficient slots/components (`@coefficients`, `$coefficients`, `$vglm_fit`) without altering stored design metadata. |
-| Parallel draw dispatch & crossings | `apply_sop_simulation_draws()`, `run_draw_recording_crossings()`, `stop_crossed_threshold_draws()` | `R/sops-inference-draws.R`, `R/sops-crossed-thresholds.R` | Runs sequentially with `lapply()` or in parallel via `future.callr::callr` (`furrr::future_map()` with `globals = FALSE` so each draw closure travels only its needed bindings) and restores the complete nested `future::plan()`. Records any crossed-threshold condition (`mostr_crossed_thresholds`) and aborts cleanly after collecting offending draw IDs. |
-| Memory bounds & cell alignment | `validate_comparison_draw_cells()`, `pack_sop_draw_result()`, `sop_draw_cell_key()`, `summarize_sop_draw_matrix()`, `compute_ci_from_draws()`, `draw_summary_function()` | `R/sops-comparisons-individual-inference.R`, `R/sops-inference.R`, `R/sops-draws.R` | Individual-row profile inference enforces `n_draws * n_rows <= getOption("mostr.max_sops_draw_cells", 5e7)` before execution. `pack_sop_draw_result()` aligns draw keys with `object` rows, then `summarize_sop_draw_matrix()` / `compute_ci_from_draws()` computes `"perc"`, `"wald"`, or `"logit"` intervals. |
+| Crossed-threshold handling | `warn_crossed_threshold_draws()`, `stop_insufficient_noncrossed_draws()` | `R/sops-crossed-thresholds.R`, `R/mostr-abort.R` | Frequentist MVN passes `drop_crossed = TRUE`, masking crossed draws to `NA_real_`, emitting `mostr_warning_crossed_threshold_draws` with count/percentage, and aborting with `mostr_crossed_thresholds` if fewer than 2 valid draws remain. |
+| Memory bounds & cell alignment | `check_mvn_draw_cells()`, `build_profile_draw_chunks()`, `borm_profile_chunked_summary()`, `pack_sop_draw_result()`, `sop_draw_cell_key()`, `summarize_sop_draw_matrix()`, `compute_ci_from_draws()`, `draw_summary_function()` | `R/mvn_rqmc.R`, `R/sops-comparisons-individual.R`, `R/sops-comparisons-individual-inference.R`, `R/sops-inference.R`, `R/sops-draws.R` | Per-profile MVN and `borm` calls use one unified deduplicated + chunked loop within `mostr.posterior_working_bytes` for both `return_draws = FALSE` and `TRUE` (preserving `borm` `cluster()` groups when `include_re = TRUE`); whenever `return_draws = TRUE` (or `fwb`), `n_draws * n_rows <= getOption("mostr.max_sops_draw_cells", 5e7)` is enforced up front against the full expanded row count via `check_mvn_draw_cells()` / `validate_comparison_draw_cells()`. `pack_sop_draw_result()` aligns draw keys with `object` rows, then `summarize_sop_draw_matrix()` / `compute_ci_from_draws()` computes `"perc"`, `"wald"`, or `"logit"` intervals. |
 
 ---
 
@@ -1848,7 +1849,7 @@ Model-class adapters (`vglm`, `orm`, `blrm`), posterior caching (`blrm` + `cppo`
 | `vglm_prediction_design` | `vglm_prediction_design(model, newdata, terms = stats::delete.response(stats::terms(model)))` | Internal | Builds model-matrix design frame for `vglm` prediction handling `rms` spline terms if present. |
 | `predict_vglm_response_markov` | `predict_vglm_response_markov(object, newdata)` | Internal | Evaluates predicted category probabilities per row from a `vglm` or `robcov_vglm` model. |
 | `predict_orm_response_markov` | `predict_orm_response_markov(object, newdata)` | Internal | Evaluates predicted category probabilities per row from an `rms::orm()` model. |
-| `select_posterior_draws` | `select_posterior_draws(model, n_draws = 100L, seed = NULL)` | Internal | Draws/selects `n_draws` indices from a `blrm` Stan posterior matrix under optional `seed`. |
+| `select_posterior_draws` | `select_posterior_draws(n_total, n_draws = NULL, seed = NULL)` | Internal | Selects all stored posterior draws when `n_draws = NULL`, or samples `n_draws` indices under optional `seed`. |
 | `blrm_design_matrix` | `blrm_design_matrix(model, newdata, second = FALSE)` | Internal | Constructs fixed-effect or partial-PO (`second = TRUE`) design matrix from `blrm` using `orm_model_matrix()`. |
 | `normalize_blrm_design_names` | `normalize_blrm_design_names(model, X, second = FALSE)` | Internal | Matches columns of `X` against stored parameter names of a `blrm` fit. |
 | `get_blrm_gamma_draws` | `get_blrm_gamma_draws(model, draw_indices)` | Internal | Extracts Stan posterior draw matrices (`gamma`, slopes, partial-PO tau) indexed by `draw_indices`. |
@@ -1924,7 +1925,7 @@ MVN simulation and FWB draw inference for one-row-per-profile results (`markov_c
 | `stacked_to_counterfactual_array` | `stacked_to_counterfactual_array(sops_array, n_cf, n_each)` | Internal | Reshapes `[scenario * profile, time, state]` to `[scenario, profile, time, state]`. |
 | `check_comparison_replay` | `check_comparison_replay(object, setup, reduce_draw, model)` | Internal | Verifies replayed fitted-model predictions match `object$estimate` via `estimates_differ()`. |
 | `comparison_coefficient_predictor` | `comparison_coefficient_predictor(model, setup)` | Internal | Compiles reusable `compile_sop_execution_plan()` closure for `vglm`/`orm`, or falls back to `set_coef()` + `predict_markov_sops()`. |
-| `comparison_simulation_draws` | `comparison_simulation_draws(model, setup, reduce_draw, n_draws, vcov, workers)` | Internal | Generates MVN coefficient draws and reduces simulated stacked SOP arrays via `apply_sop_simulation_draws()`. |
+| `comparison_simulation_draws` | `comparison_simulation_draws(model, setup, reduce_draw, n_draws, vcov, workers, ...)` | Internal | Generates MVN coefficient draws and reduces simulated stacked SOP arrays via `run_mvn_chunked_profile_draws(..., keep_draws = return_draws)`. |
 | `comparison_fwb_draws` | `comparison_fwb_draws(model, object, setup, reduce_draw, n_boot, workers, use_coefstart, return_draws)` | Internal | Refits weighted models with FWB and attaches baseline `fwb_weight` when predicting on the cohort. |
 
 #### `R/sops-comparisons-individual.R`
@@ -2231,24 +2232,15 @@ First-order compiled plan builder (`markov_msm_build()`), step executor (`markov
 | `lp_to_probs` | `lp_to_probs(eta, M)` | Internal | Converts `[n x M]` reverse cumulative logits via `plogis()` into `[n x (M+1)]` category probabilities. |
 | `normalize_probability_rows` | `normalize_probability_rows(probs)` | Internal | Clamps small negative rounding and renormalizes rows cleanly (outside strict crossed checks). |
 
-#### `R/sops-inference-draws.R`
-
-Shared MVN parameter-draw sampler and sequential/parallel draw runner.
-
-| Symbol | Signature / Kind | Export / S3 | Role & Key Callers |
-| :--- | :--- | :--- | :--- |
-| `generate_sop_coefficient_draws` | `generate_sop_coefficient_draws(model, n_draws, vcov)` | Internal | Samples `[n_draws x q]` MVN coefficient draws around `get_coef(model)` using `vcov` or `get_vcov_robust(model)`. |
-| `apply_sop_simulation_draws` | `apply_sop_simulation_draws(n_draws, analysis_fn, workers, packages = c("rms", "VGAM", "stats", "mostr"))` | Internal | Evaluates draw closures sequentially or via `future.callr::callr`, recording and reporting crossed thresholds. |
-
 #### `R/sops-inference.R`
 
 Exported `inferences()` dispatcher, MVN simulation loop (`inferences_simulation()`), hypothesis-test augmentation (`add_null_test()` wrapper flow), and normalization.
 
 | Symbol | Signature / Kind | Export / S3 | Role & Key Callers |
 | :--- | :--- | :--- | :--- |
-| `inferences` | `inferences(x, method = "mvn", n_draws = 1000, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = TRUE, use_coefstart = FALSE)` | Exported | Public frequentist inference entrypoint supporting `"mvn"`, `"bootstrap"`, `"fwb"`, and `"delta"` (Section 11). |
+| `inferences` | `inferences(x, method = "mvn", n_draws = NULL, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = FALSE, use_coefstart = FALSE)` | Exported | Public frequentist inference entrypoint supporting `"mvn"`, `"bootstrap"`, `"fwb"`, and `"delta"` (Section 11). |
 | `inferences_public_methods` | `inferences_public_methods()` | Internal | Returns supported method names `c("mvn", "bootstrap", "fwb", "delta")`. |
-| `inferences_internal` | `inferences_internal(x, method = "mvn", n_draws = 1000, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = TRUE, use_coefstart = FALSE)` | Internal | Internal inference entrypoint called directly or from replay inference workflows without re-resolving top-level checks prematurely. |
+| `inferences_internal` | `inferences_internal(x, method = "mvn", n_draws = NULL, vcov = NULL, cluster = NULL, workers = NULL, seed = NULL, conf_level = 0.95, conf_type = "auto", null = "auto", return_draws = FALSE, use_coefstart = FALSE)` | Internal | Internal inference entrypoint called directly or from replay inference workflows without re-resolving top-level checks prematurely. |
 | `inferences_impl` | `inferences_impl(x, method, n_draws, vcov, cluster, workers, conf_level, conf_type, null, return_draws, use_coefstart)` | Internal | Validates options, rejects `blrm`/`interpolate_sops()`/`time_in_state()` outputs, routes across delta/mvn/bootstrap/fwb, and applies `add_null_test()`. |
 | `resolve_inference_null` | `resolve_inference_null(null, x)` | Internal | Resolves default `"auto"` null value (`1` for ratios, `0` for differences, `NA` otherwise) and validates scalar numerics. |
 | `normalize_inference_result` | `normalize_inference_result(x, method, n_draws, conf_level, conf_type, return_draws)` | Internal | Standardizes final columns (`order_estimate_columns()`) and inference metadata attributes. |
@@ -2529,7 +2521,7 @@ Exported transition heatmap visualizer (`plot_transitions()`) for empirical data
 
 | Symbol | Signature / Kind | Export / S3 | Role & Key Callers |
 | :--- | :--- | :--- | :--- |
-| `plot_transitions` | `plot_transitions(x, newdata = NULL, variables = NULL, times = NULL, y_levels = NULL, comparison = c("none", "difference"), time_var = NULL, y_var = "y", p_var = NULL, p2_var = NULL, id_var = NULL, facet_var = NULL, seed = NULL, n_draws = 100L, show_values = TRUE, digits = NULL, fill_limits = NULL)` | Exported | Plots empirical or model-predicted transition probability heatmaps (`comparison = "none"` or `"difference"`) (Section 20). |
+| `plot_transitions` | `plot_transitions(x, newdata = NULL, variables = NULL, times = NULL, y_levels = NULL, comparison = c("none", "difference"), time_var = NULL, y_var = "y", p_var = NULL, p2_var = NULL, id_var = NULL, facet_var = NULL, seed = NULL, n_draws = NULL, show_values = TRUE, digits = NULL, fill_limits = NULL)` | Exported | Plots empirical or model-predicted transition probability heatmaps (`comparison = "none"` or `"difference"`) (Section 20). |
 | `plot_transitions_heatmap` | `plot_transitions_heatmap(data, comparison, show_values, digits, fill_limits)` | Internal | Renders sequential or diverging transition heatmaps across faceted panels in `ggplot2`. |
 
 ---

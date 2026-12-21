@@ -1,3 +1,95 @@
+# mostr 0.4.5
+
+## Breaking changes
+
+* `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
+  and `avg_comparisons()` now compute 95% confidence intervals by default
+  (`ci = TRUE`) for frequentist models (`orm`, `vglm`), adding `std.error`,
+  `conf.low`, and `conf.high` columns and consuming R's RNG (unless `ci = FALSE`
+  or an explicit `seed` is passed). Pass `ci = FALSE` for fast point estimates
+  only (recommended for large per-participant tables when intervals are not
+  needed, or before piping to `inferences()`).
+* Added the `ci` argument before `n_draws` in `sops()`, `avg_sops()`,
+  `state_time()`, `avg_state_time()`, `comparisons()`, and `avg_comparisons()`;
+  positional calls passing `n_draws` without naming it may be affected.
+* Changed the default of `n_draws` from `100L` (on `borm` prediction calls) and
+  `1000` (in `inferences()`) to `NULL`, which resolves by method: `4096L` for
+  frequentist MVN simulation, `1000L` for `method = "bootstrap"` / `"fwb"`, and
+  all stored posterior draws for `borm` models (previously `100L`; pass an
+  explicit integer `n_draws` to subsample very large posteriors). `n_draws`
+  accepts only `NULL` or a whole number.
+* Default intervals on averaged calls (`avg_sops()`, `avg_state_time()`,
+  `avg_comparisons()`) measure **conditional variance** (treating participants'
+  starting states and covariates as given), whereas `inferences(method = "delta")`
+  defaults to **unconditional variance** on averages (also accounting for which
+  participants were sampled and their role in estimating the coefficients).
+* Same-seed MVN simulation results differ from earlier releases because
+  independent `mvtnorm::rmvnorm()` draws were replaced by Correlation-PCA
+  hash-based Owen-scrambled Sobol' (RQMC) draws.
+* Changed the default of `return_draws` in `inferences()` from `TRUE` to
+  `FALSE`, matching all six prediction functions so large per-participant calls
+  (such as `inferences(sops(fit, ci = FALSE))`) do not materialize draw tables
+  by default. Pass `return_draws = TRUE` when you need `get_draws()`,
+  `interpolate_sops()`, or draw overlays in `plot_sops()`.
+* `conf_type = "logit"` is refused on the six prediction functions (it remains
+  available in `inferences(method = "delta")`).
+* Non-whole `seed` values and out-of-range integers are now rejected across all
+  prediction and inference functions (including when `ci = FALSE`).
+* In frequentist MVN simulation (which can encounter crossing cut-points in
+  partial proportional-odds models or extreme draws), draws with crossed
+  thresholds are now dropped with a classed warning
+  (`mostr_warning_crossed_threshold_draws`) instead of aborting on a single
+  crossing draw. Fewer than two remaining valid draws still aborts with
+  `mostr_crossed_thresholds`.
+
+## New features & improvements
+
+* **Default confidence intervals via quasi-Monte Carlo MVN simulation:**
+  `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
+  and `avg_comparisons()` now compute 95% conditional-variance confidence
+  intervals by default (`ci = TRUE`) for frequentist models (`orm`, `vglm`)
+  using multivariate-normal simulation of the model coefficients (`4,096` draws
+  by default when `n_draws = NULL`), matching the one-step workflow of Bayesian
+  `borm` models.
+  * Pass `ci = FALSE` for fast point estimates only (especially on large
+    per-participant tables), or before piping into `inferences()` to use
+    analytical intervals (`method = "delta"`, which defaults to unconditional
+    variance on averages), the participant bootstrap (`method = "bootstrap"`),
+    or the fractional weighted bootstrap (`method = "fwb"`). Calling
+    `inferences()` directly on an object that already carries default MVN
+    intervals also replaces them cleanly.
+  * `ci = FALSE` is refused on Bayesian `borm` fits, whose estimates are always
+    summarized from posterior draws.
+  * `comparisons()` and `avg_comparisons()` now accept `null = "auto"` and
+    `conf_type = "auto"`, matching `inferences()`, and all six prediction
+    functions accept `conf_type = "auto"` and `return_draws = FALSE` by default.
+* **Correlation-scaled PCA Owen-scrambled Sobol' (RQMC) MVN draws and chunked
+  per-participant execution:**
+  Frequentist MVN simulation replaces independent `mvtnorm::rmvnorm()` draws
+  with a self-contained C++ hash-based nested uniform (Owen) scrambled Sobol'
+  sampler (`src/sobol_rqmc.cpp`, Joe–Kuo direction numbers up to 256 dimensions,
+  31-bit scramble keys, dropping the `mvtnorm` dependency). Principal components
+  are ordered on the coefficient correlation matrix (with PSD projection and
+  canonicalized eigenvector signs) so leading Sobol' coordinates align with
+  dominant parameter directions regardless of predictor scale. Every MVN run
+  uses a single scrambled Sobol' sequence (`4,096` draws by default when
+  `n_draws = NULL`). For per-participant calls (`sops()`, `state_time()`,
+  `comparisons()`) with `return_draws = FALSE` (the default) on both
+  frequentist MVN and Bayesian `borm` models, identical profiles are
+  deduplicated (preserving `cluster()` random-effect groups when
+  `include_re = TRUE`) and evaluated in profile chunks bounded by
+  `mostr.posterior_working_bytes` using the same shared draws, so
+  `mostr.max_sops_draw_cells` applies only when `return_draws = TRUE` (and
+  unchunked bootstrap/FWB storage).
+* **Crossed-threshold handling in MVN simulation:**
+  In frequentist MVN simulation of partial proportional-odds models, draws
+  whose cut-points cross are dropped rather than aborting on a single crossing
+  draw, with a classed warning (`mostr_warning_crossed_threshold_draws`)
+  reporting the count and percentage dropped. Fewer than two remaining valid
+  draws still aborts with `mostr_crossed_thresholds`, and point estimates,
+  `borm` posterior draws, and bootstrap/FWB refits continue to abort on any
+  crossing.
+
 # mostr 0.4.0
 
 ## Breaking changes

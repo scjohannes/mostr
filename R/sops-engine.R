@@ -28,8 +28,9 @@
 #'   integrate over the random-effects distribution; it uses the fitted effect
 #'   of each row's value of the variable inside `cluster()`
 #'   (`borm_cluster_var()`), which must be a value that was in the fitted data.
-#' @param n_draws Integer number of posterior draws to sample for `borm`, or
-#'   `NULL` to use all stored draws. Defaults to 100.
+#' @param n_draws Number of posterior draws to sample for `borm`. `NULL` (the
+#'   default) uses all stored posterior draws; pass a positive whole number to
+#'   subsample a large posterior.
 #' @param seed Optional random seed for reproducible `borm` draw sampling.
 #' @param ... Reserved for internal use.
 #'
@@ -89,7 +90,7 @@ soprob_markov_pure_r <- function(
   times = NULL,
   settings,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   draw_indices = NULL,
   gamma_draws = NULL,

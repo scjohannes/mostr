@@ -14,11 +14,12 @@ RUN_BAYESIAN <- identical(
 
 `mostm(engine = "borm")` fits a Bayesian cumulative-logit transition model
 with `rmsb::borm()` (requiring `rmsb` 2.0-0 or newer), sampling from the
-posterior distribution of the model coefficients with Stan. The state occupancy
-probabilities (SOPs), expected times in state, and treatment comparisons
-calculated from it carry posterior uncertainty directly: mostr computes the
-quantities for each posterior draw and summarizes them across draws. No
-separate `inferences()` step is needed.
+posterior distribution of the model coefficients with Stan. The state occupancy probabilities (SOPs), expected times in state, and
+treatment comparisons calculated from it carry posterior uncertainty directly:
+mostr computes the quantities for each posterior draw and summarizes them
+across draws. No separate `inferences()` step is needed (and `ci = FALSE`
+applies only to frequentist models, because Bayesian estimates always summarize
+posterior draws).
 
 This article walks through the main Bayesian modeling options supported by
 `engine = "borm"`:
@@ -204,8 +205,10 @@ fit_ppo_all
 We can compare the posterior SOPs across the three specifications. For
 Bayesian fits, `avg_sops()` computes SOPs draw by draw and summarizes them:
 
-- `n_draws = NULL` uses all stored posterior draws (or pass an integer with
-  `seed` for a reproducible random subset);
+- `n_draws = NULL` (the default) uses all stored posterior draws; for very
+  large posteriors (for example, more than 4,000 draws), pass an explicit
+  integer `n_draws` (with `seed` for a reproducible random subset) to speed up
+  predictions;
 - `posterior_summary = "mean"` reports posterior means (unlike medians, means
   across states always sum to 1);
 - `conf_level = 0.90` requests 90% credible intervals;
@@ -213,7 +216,12 @@ Bayesian fits, `avg_sops()` computes SOPs draw by draw and summarizes them:
 
 Averaging over participants for every posterior draw can use substantial
 memory on large studies; `options(mostr.borm_avg_chunk_size = 100)` processes
-draws in groups of 100 to bound memory use without changing the results.
+draws in groups of 100 to bound memory use without changing the results. For
+per-participant calls (`sops()`, `state_time()`, `comparisons()`) with the
+default `return_draws = FALSE`, mostr similarly deduplicates identical profiles
+(keeping `cluster()` groups separate when `include_re = TRUE`) and evaluates
+them in profile chunks bounded by `mostr.posterior_working_bytes`, so
+`mostr.max_sops_draw_cells` applies only when `return_draws = TRUE`.
 
 ```{r compare-borm-specs, eval = RUN_BAYESIAN}
 old_opts <- options(mostr.borm_avg_chunk_size = 100)

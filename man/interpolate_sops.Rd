@@ -120,13 +120,16 @@ fit <- mostm(
 # The day of each visit
 day_of_visit <- c("1" = 3, "2" = 7, "3" = 14, "4" = 28)
 
-# SOPs at the four visits under control and under treatment, with
-# intervals from 50 draws of the coefficients
-visit_sops <- inferences(
-  avg_sops(fit, variables = list(tx = c(0, 1)), times = factor(1:4)),
-  method = "mvn",
+# SOPs at the four visits under control and under treatment, retaining 50
+# draws of the coefficients so interpolation propagates draw-level
+# uncertainty
+visit_sops <- avg_sops(
+  fit,
+  variables = list(tx = c(0, 1)),
+  times = factor(1:4),
   n_draws = 50,
-  seed = 1
+  seed = 1,
+  return_draws = TRUE
 )
 
 # SOPs on every day from 0 to 28, joining the visits by straight lines.

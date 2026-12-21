@@ -228,12 +228,14 @@ extra coefficients, which nearly cancels their improvement in fit.
 day, averaged over the participants' observed starting states and covariates (see
 [the proportional-odds article](full-po-sops.html)). We compare both models' estimates with the
 observed proportion of participants in each state, separately for each arm. Only
-point estimates are needed here, so we do not call `inferences()`.
+point estimates are needed here, so we pass `ci = FALSE` to skip the default
+multivariate-normal confidence intervals.
 
 ```{r sops-models}
 sop_args <- list(
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
 )
 sop_po <- do.call(avg_sops, c(list(fit_po), sop_args))
 sop_ppo <- do.call(avg_sops, c(list(fit_ppo), sop_args))
@@ -430,12 +432,13 @@ state, and the comparison reports treated minus control. A positive
 difference for state 1 means that treated participants are expected to spend more
 of the 28 days at home.
 
-Analytical confidence intervals (`method = "delta"`) are available only for
-full proportional-odds models, so for the partial proportional-odds model we
-use `method = "mvn"`. It draws coefficient vectors from a multivariate normal
-distribution centered on the estimates, with the model's covariance matrix,
-recomputes the result for each draw, and takes percentiles. We use only 100
-draws to keep this example fast; use more, such as 1,000, in a real analysis.
+By default (`ci = TRUE`), `avg_comparisons()` computes 95% confidence intervals
+using quasi-Monte Carlo multivariate-normal simulation of the model coefficients
+(`4,096` draws by default), which works for both proportional-odds and partial
+proportional-odds models. For the full proportional-odds model, we can also
+request analytical delta-method intervals by passing `ci = FALSE` and calling
+`inferences(method = "delta", vcov = "conditional")` (shown below alongside the
+default MVN intervals for the partial proportional-odds model).
 
 ```{r time-in-state}
 tis_args <- list(
@@ -444,13 +447,12 @@ tis_args <- list(
   times = seq_len(FOLLOW_UP)
 )
 
-tis_po <- do.call(avg_comparisons, c(list(fit_po), tis_args)) |>
+tis_po <- do.call(avg_comparisons, c(list(fit_po), tis_args, list(ci = FALSE))) |>
   inferences(method = "delta", vcov = "conditional")
-tis_ppo <- do.call(avg_comparisons, c(list(fit_ppo), tis_args)) |>
-  inferences(method = "mvn", n_draws = 100, seed = SEED)
+tis_ppo <- do.call(avg_comparisons, c(list(fit_ppo), tis_args, list(seed = SEED)))
 
-# The delta result also has a test of 0 (`p.value`); the percentile interval
-# from `method = "mvn"` comes without one, so keep the columns both share.
+# The delta result also has a test of 0 (`p.value`); the default percentile
+# interval from MVN simulation comes without one, so keep the columns both share.
 tis_cols <- c("state_set", "estimate", "conf.low", "conf.high")
 tis_comparison <- rbind(
   data.frame(model = "Proportional odds", as.data.frame(tis_po)[tis_cols]),

@@ -7,12 +7,16 @@
 #' `variables`, each profile is predicted once for every requested value.
 #' [avg_sops()] averages these SOPs over the profiles.
 #'
-#' For frequentist models, pass the result to [inferences()] for confidence
-#' intervals (`method = "mvn"`, `"delta"`, or `"fwb"`). Because each profile's
-#' starting state and covariates are held as given, these intervals reflect
-#' uncertainty in the estimated model coefficients (conditional variance);
-#' `sops()` does not support unconditional analytical variance. See
-#' [inferences()] for model restrictions and details.
+#' For frequentist models, `ci = TRUE` (the default) computes confidence
+#' intervals directly using multivariate-normal coefficient simulation
+#' (`method = "mvn"` in [inferences()]). Because each profile's starting state
+#' and covariates are held as given, these intervals reflect uncertainty in the
+#' estimated model coefficients (conditional variance). Set `ci = FALSE` for
+#' point estimates only, or pass the result to [inferences()] to replace the
+#' intervals with analytical (`method = "delta"`) or fractional weighted
+#' bootstrap (`method = "fwb"`) intervals; `sops()` does not support
+#' unconditional analytical variance. See [inferences()] for model restrictions
+#' and details.
 #'
 #' @param model A Markov transition model fitted with [mostm()] (using
 #'   `engine = "orm"`, `"vglm"`, or `"borm"`). Models fitted directly with
@@ -58,15 +62,33 @@
 #'   `cluster(id)` each participant gets their own, and with `cluster(site)` each
 #'   row gets that of its site. Values that were not in the fitted data have
 #'   no estimated random effect and give an error.
-#' @param n_draws Integer number of posterior draws to sample for `borm`, or
-#'   `NULL` to use all stored draws. Defaults to 100.
-#' @param seed Optional random seed for reproducible random draw sampling.
+#' @param ci Logical. For frequentist models (`orm`, `vglm`), compute
+#'   conditional-variance confidence intervals directly by multivariate-normal
+#'   coefficient simulation (`TRUE`, the default), or return point estimates
+#'   only (`FALSE`, faster and lower-memory for large per-profile tables).
+#'   Applies only to frequentist models; passing `ci = FALSE` for a `borm` fit
+#'   is an error because Bayesian point estimates are summarized from posterior
+#'   draws.
+#' @param n_draws Number of simulation or posterior draws. `NULL` (the default)
+#'   uses `4096` low-discrepancy multivariate normal draws for frequentist
+#'   models and all stored posterior draws for `borm`. Pass a single whole
+#'   number of at least 2 to choose another draw count for frequentist models,
+#'   or a positive whole number to subsample a large `borm` posterior (for
+#'   example, more than 4,000 draws).
+#' @param seed Optional random seed for reproducible draw sampling. Restores
+#'   the caller's RNG state on exit.
 #' @param posterior_summary Summary used for `borm` posterior SOP draws:
 #'   `"mean"` or `"median"`.
-#' @param conf_level Confidence level for `borm` posterior intervals.
-#' @param return_draws Logical. For `borm`, store posterior SOP draws for
-#'   extraction with `get_draws()`. Large draw objects are guarded to protect
-#'   memory.
+#' @param conf_level Confidence level for frequentist confidence intervals or
+#'   `borm` posterior intervals (default `0.95`).
+#' @param conf_type Type of frequentist confidence interval when `ci = TRUE`:
+#'   `"auto"` (default, uses percentile intervals `"perc"`), `"perc"`, or
+#'   `"wald"`. Logit-scale intervals (`"logit"`) are available only through
+#'   `inferences(..., method = "delta")`. Ignored with a warning for `borm`
+#'   models.
+#' @param return_draws Logical. If `TRUE`, store individual simulation or
+#'   posterior SOP draws for extraction with [get_draws()]. Defaults to `FALSE`.
+#'   Large per-profile draw objects are guarded by `mostr.max_sops_draw_cells`.
 #' @param ... Additional arguments (currently unused). The column names and
 #'   states recorded by [mostm()] can't be given here; see the section
 #'   "Settings taken from the fit".
@@ -80,10 +102,13 @@
 #'   \item{time}{Time point}
 #'   \item{state}{State name}
 #'   \item{estimate}{Probability that the profile is in the state.}
-#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
-#'     uncertainty summaries computed directly from SOP draws}
+#'   \item{conf.low, conf.high, std.error}{When `ci = TRUE` (or for `borm`
+#'     fits), simulation or posterior uncertainty summaries.}
 #'   Plus all profile columns, with the `variables` columns holding the value
-#'   used for the row.
+#'   used for the row. For frequentist models with `ci = TRUE`, the returned
+#'   object also carries attributes `n_draws` (total simulation draws evaluated),
+#'   `n_successful` (draws kept), and `n_crossed_draws` (draws dropped because
+#'   predicted cut-points crossed).
 #'
 #' @details
 #' This function wraps `soprob_markov()` and converts its array output to a tidy
@@ -194,22 +219,19 @@
 #' participants <- model_data[model_data$time == 1, ][1:3, ]
 #' participants[, c("id", "yprev", "tx")]
 #'
-#' # Probability of each state on days 1 to 14 for each participant
-#' participant_sops <- sops(fit, newdata = participants, times = 1:14)
+#' # Probability of each state on days 1 to 14 for each participant (point
+#' # estimates only with ci = FALSE)
+#' participant_sops <- sops(fit, newdata = participants, times = 1:14, ci = FALSE)
 #' participant_sops[participant_sops$time == 14, ]
 #'
-#' # Each participant under control and under treatment, with confidence
-#' # intervals from 20 draws of the coefficients; use 1000 or more in an
-#' # analysis
+#' # Each participant under control and under treatment, with default
+#' # multivariate-normal confidence intervals (20 draws here for speed; leave
+#' # n_draws = NULL for the default 4096 draws in an analysis)
 #' sops_by_arm <- sops(
 #'   fit,
 #'   newdata = participants,
 #'   variables = list(tx = c(0, 1)),
-#'   times = 1:14
-#' )
-#' sops_by_arm <- inferences(
-#'   sops_by_arm,
-#'   method = "mvn",
+#'   times = 1:14,
 #'   n_draws = 20,
 #'   seed = 1
 #' )
@@ -217,7 +239,7 @@
 #'
 #' # SOPs of all fitted participants, averaged within each treatment arm; the same
 #' # as avg_sops(fit, by = "tx", times = 1:14)
-#' arm_sops <- sops(fit, times = 1:14, by = "tx")
+#' arm_sops <- sops(fit, times = 1:14, by = "tx", n_draws = 20, seed = 1)
 #' arm_sops[arm_sops$time == 14, ]
 #'
 #' @importFrom stats model.frame
@@ -229,10 +251,12 @@ sops <- function(
   variables = NULL,
   by = FALSE,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
   return_draws = FALSE,
   ...
 ) {
@@ -245,10 +269,18 @@ sops <- function(
     mostr_abort("`times` must be supplied to `sops()`.")
   }
   conf_level <- validate_conf_level(conf_level)
+  ci_cfg <- validate_prediction_ci_args(
+    model = model,
+    ci = ci,
+    n_draws = n_draws,
+    conf_type = conf_type,
+    seed = seed,
+    return_draws = return_draws
+  )
   settings <- resolve_markov_settings(model)
   by_choice <- resolve_by_choice(by)
-  if (by_choice$average) {
-    return(avg_sops_impl(
+  result <- if (by_choice$average) {
+    avg_sops_impl(
       model = model,
       newdata = newdata,
       variables = variables,
@@ -256,27 +288,39 @@ sops <- function(
       times = times,
       settings = settings,
       include_re = include_re,
-      n_draws = n_draws,
+      n_draws = ci_cfg$n_draws,
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
       return_draws = return_draws,
       ...
-    ))
+    )
+  } else {
+    sops_impl(
+      model = model,
+      newdata = newdata,
+      variables = variables,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      n_draws = ci_cfg$n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = return_draws,
+      ...
+    )
   }
-  sops_impl(
+  apply_default_mvn_ci(
+    result = result,
     model = model,
-    newdata = newdata,
-    variables = variables,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
+    ci = ci_cfg$ci,
+    n_draws = ci_cfg$n_draws,
     conf_level = conf_level,
-    return_draws = return_draws,
-    ...
+    conf_type = ci_cfg$conf_type,
+    null = NULL,
+    seed = seed,
+    return_draws = return_draws
   )
 }
 
@@ -289,7 +333,7 @@ sops_impl <- function(
   times,
   settings,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
@@ -361,8 +405,8 @@ sops_impl <- function(
     stop_no_fitted_states()
   }
 
+  posterior_summary <- match.arg(posterior_summary)
   if (is_borm_model(model)) {
-    posterior_summary <- match.arg(posterior_summary)
     return(sops_borm(
       model = model,
       newdata = newdata,
@@ -433,47 +477,118 @@ sops_borm <- function(
   n_pat <- nrow(newdata)
   n_times <- length(times)
   n_states <- length(y_levels)
-  n_cells <- n_pat * n_times * n_states
+  n_tk <- n_times * n_states
+  n_cells <- n_pat * n_tk
   n_requested <- length(draw_indices)
-  # `sops()` keeps individual-level draw summaries in memory. The default
-  # guard is 50 million numeric cells, about 400 MB before data-frame overhead.
-  max_draw_cells <- mostr_option("max_sops_draw_cells")
-
-  if (n_cells * n_requested > max_draw_cells) {
-    mostr_abort(
-      "`sops()` for `borm` would require ",
-      format(n_cells * n_requested, scientific = FALSE),
-      " posterior draw cells, above the current limit of ",
-      format(max_draw_cells, scientific = FALSE),
-      ". This limit protects memory because individual-level `sops()` stores ",
-      "draw x participant x time x state values. Lower `n_draws`, use ",
-      "`avg_sops()` for marginal summaries, or increase option ",
-      "`mostr.max_sops_draw_cells` if this allocation is intentional."
-    )
+  reshape_in_place <- function(arr, chunk_ids, chunk_pos) {
+    n_d <- dim(arr)[1L]
+    dim(arr) <- c(n_d, length(arr) %/% n_d)
+    arr
   }
 
-  draw_res <- predict_markov_sops_draws(
-    model = model,
-    newdata = newdata,
-    times = times,
-    settings = settings,
-    draw_indices = draw_indices,
-    include_re = include_re,
-    draw_chunk_size = mostr_option("borm_chunk_size") %||%
-      posterior_chunk_size(n_cells, n_requested),
-    chunk_reducer = function(arr, chunk_ids, chunk_pos) {
-      matrix(as.numeric(arr), nrow = dim(arr)[1L])
+  if (isTRUE(return_draws)) {
+    # Storing all individual draws in memory is guarded up front against the
+    # full expanded draw table size (`mostr.max_sops_draw_cells`, 50 million
+    # numeric cells by default, about 400 MB before data-frame overhead) so
+    # duplicated profiles cannot slip past the cap before expansion.
+    max_draw_cells <- mostr_option("max_sops_draw_cells")
+    if (as.double(n_cells) * as.double(n_requested) > max_draw_cells) {
+      mostr_abort(
+        "`sops()` for `borm` with `return_draws = TRUE` would keep ",
+        format(as.double(n_cells) * as.double(n_requested), scientific = FALSE),
+        " posterior draw cells, above the current limit of ",
+        format(max_draw_cells, scientific = FALSE),
+        ". Set `return_draws = FALSE`, lower `n_draws`, use `avg_sops()` for ",
+        "marginal summaries, or increase option `mostr.max_sops_draw_cells` ",
+        "if this allocation is intentional."
+      )
     }
-  )
-  draw_values <- do.call(rbind, draw_res$chunks)
-  rownames(draw_values) <- draw_indices
+  }
 
-  stats <- summarize_posterior_draw_matrix(
-    draw_values,
-    posterior_summary = posterior_summary,
-    conf_level = conf_level
+  # Deduplicate identical profiles (preserving the `cluster()` column when
+  # `include_re = TRUE`) and chunk within `mostr.posterior_working_bytes` for
+  # both `return_draws = FALSE` and `return_draws = TRUE`.
+  dp <- dedup_profile_rows(
+    model = model,
+    data = newdata,
+    settings = settings,
+    include_re = include_re
   )
-  n_rep <- n_times * n_states
+  newdata_u <- dp$data_u
+  stop_absorbing_start(newdata_u, settings, source = "rows")
+  newdata_u <- prepare_prediction_rows(model, newdata_u, settings)
+
+  profile_chunks <- build_profile_draw_chunks(
+    n_profiles = dp$n_u,
+    cells_per_profile = n_tk,
+    n_draws = n_requested
+  )
+  n_u_cells <- dp$n_u * n_tk
+  est_u <- numeric(n_u_cells)
+  lo_u <- numeric(n_u_cells)
+  hi_u <- numeric(n_u_cells)
+  se_u <- numeric(n_u_cells)
+  draw_values_u <- if (isTRUE(return_draws)) {
+    matrix(NA_real_, nrow = n_requested, ncol = n_u_cells)
+  } else {
+    NULL
+  }
+
+  for (u_idx in profile_chunks) {
+    chunk_cells <- length(u_idx) * n_tk
+    draw_res <- predict_markov_sops_draws(
+      model = model,
+      newdata = newdata_u[u_idx, , drop = FALSE],
+      times = times,
+      settings = settings,
+      draw_indices = draw_indices,
+      include_re = include_re,
+      draw_chunk_size = mostr_option("borm_chunk_size") %||%
+        posterior_chunk_size(chunk_cells, n_requested),
+      rows_prepared = TRUE,
+      chunk_reducer = reshape_in_place
+    )
+    chunk_vals <- if (length(draw_res$chunks) == 1L) {
+      draw_res$chunks[[1L]]
+    } else {
+      do.call(rbind, draw_res$chunks)
+    }
+    rm(draw_res)
+    pos <- rep(u_idx, times = n_tk) +
+      rep((seq_len(n_tk) - 1L) * dp$n_u, each = length(u_idx))
+    if (isTRUE(return_draws)) {
+      draw_values_u[, pos] <- chunk_vals
+    }
+    st <- summarize_posterior_draw_matrix(
+      chunk_vals,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level
+    )
+    rm(chunk_vals)
+    est_u[pos] <- st$estimate
+    lo_u[pos] <- st$conf.low
+    hi_u[pos] <- st$conf.high
+    se_u[pos] <- st$std.error
+  }
+
+  full_idx <- rep(dp$map, times = n_tk) +
+    rep((seq_len(n_tk) - 1L) * dp$n_u, each = n_pat)
+  stats <- data.frame(
+    estimate = est_u[full_idx],
+    conf.low = lo_u[full_idx],
+    conf.high = hi_u[full_idx],
+    std.error = se_u[full_idx]
+  )
+  draw_values <- if (isTRUE(return_draws)) {
+    dv <- draw_values_u[, full_idx, drop = FALSE]
+    rownames(dv) <- draw_indices
+    rm(draw_values_u)
+    dv
+  } else {
+    NULL
+  }
+
+  n_rep <- n_tk
   idx_pat <- rep.int(seq_len(n_pat), times = n_rep)
   cols <- lapply(as.list(newdata), function(col) {
     if (!is.null(dim(col))) {
@@ -712,14 +827,23 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   `FALSE` or `NULL` does not average and returns the [sops()] result, one
 #'   row per profile, value of `variables`, time, and state.
 #' @inheritParams sops
-#' @param n_draws Integer number of posterior draws to sample for `borm`, or
-#'   `NULL` to use all stored draws. Defaults to 100.
-#' @param seed Optional random seed for reproducible random draw sampling.
+#' @param n_draws Number of simulation or posterior draws. `NULL` (the default)
+#'   uses `4096` low-discrepancy multivariate normal draws for frequentist
+#'   models and all stored posterior draws for `borm`. Pass a single whole
+#'   number of at least 2 to choose another draw count for frequentist models,
+#'   or a positive whole number to subsample a large `borm` posterior (for
+#'   example, more than 4,000 draws).
+#' @param seed Optional random seed for reproducible draw sampling. Restores
+#'   the caller's RNG state on exit.
 #' @param posterior_summary Summary used for `borm` posterior SOP draws:
 #'   `"mean"` or `"median"`.
-#' @param conf_level Confidence level for `borm` posterior intervals.
-#' @param return_draws Logical. For `borm`, store posterior SOP draws for
-#'   extraction with `get_draws()`.
+#' @param conf_level Confidence level for frequentist confidence intervals or
+#'   `borm` posterior intervals (default `0.95`).
+#' @param conf_type Type of frequentist confidence interval when `ci = TRUE`:
+#'   `"auto"` (default, uses `"perc"`), `"perc"`, or `"wald"`. Ignored with a
+#'   warning for `borm` models.
+#' @param return_draws Logical. If `TRUE`, store simulation or posterior SOP
+#'   draws for extraction with [get_draws()]. Defaults to `FALSE`.
 #' @param ... Additional arguments reserved for future extensions. The column
 #'   names and states recorded by [mostm()] can't be given here; see the
 #'   section "Settings taken from the fit".
@@ -730,8 +854,15 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #'   \item{state}{State level}
 #'   \item{(variables)}{Values requested in `variables`, when supplied}
 #'   \item{estimate}{Average probability across individuals}
-#'   \item{conf.low, conf.high, std.error}{For `borm` fits, posterior
-#'     uncertainty summaries computed directly from marginalized SOP draws}
+#'   \item{conf.low, conf.high, std.error}{When `ci = TRUE` (or for `borm`
+#'     fits), simulation or posterior uncertainty summaries. For frequentist
+#'     models, the default `ci = TRUE` intervals reflect conditional variance
+#'     (model coefficient uncertainty holding the averaged profiles fixed); use
+#'     [inferences()] with `method = "delta"`, `"bootstrap"`, or `"fwb"` for
+#'     unconditional variance.}
+#'
+#'   For frequentist models with `ci = TRUE`, the returned object also carries
+#'   attributes `n_draws`, `n_successful`, and `n_crossed_draws`.
 #'
 #' @details
 #' With `variables = NULL`, this function averages participants' SOPs using their
@@ -773,9 +904,12 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' themselves need to preserve total probability. Draw-level probabilities
 #' stored with `return_draws = TRUE` remain normalized within each draw.
 #'
-#' For frequentist models, pass the result to [inferences()] for confidence
-#' intervals (`method = "mvn"`, `"bootstrap"`, or `"fwb"`). See [inferences()]
-#' for details.
+#' For frequentist models, `ci = TRUE` (the default) adds conditional-variance
+#' confidence intervals via multivariate-normal coefficient simulation
+#' (`method = "mvn"`). Set `ci = FALSE` for point estimates only, or pass the
+#' result to [inferences()] to replace them with analytical (`method = "delta"`,
+#' including unconditional variance), `"bootstrap"`, or `"fwb"` intervals. See
+#' [inferences()] for details.
 #'
 #' @inheritSection sops Choosing visits
 #' @inheritSection sops Settings taken from the fit
@@ -797,16 +931,17 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' )
 #'
 #' # Probability of each state on day 14, averaged over the fitted participants'
-#' # own starting states and treatments
-#' observed <- avg_sops(fit, times = 1:14)
+#' # own starting states and treatments (point estimates only with ci = FALSE)
+#' observed <- avg_sops(fit, times = 1:14, ci = FALSE)
 #' observed[observed$time == 14, ]
 #'
-#' # All participants under control, then all under treatment. Intervals come
-#' # from 20 draws of the coefficients; use 1000 or more in an analysis.
-#' sops_by_arm <- avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14)
-#' sops_by_arm <- inferences(
-#'   sops_by_arm,
-#'   method = "mvn",
+#' # All participants under control, then all under treatment, with default
+#' # multivariate-normal confidence intervals (20 draws here for speed; leave
+#' # n_draws = NULL for the default 4096 draws in an analysis)
+#' sops_by_arm <- avg_sops(
+#'   fit,
+#'   variables = list(tx = c(0, 1)),
+#'   times = 1:14,
 #'   n_draws = 20,
 #'   seed = 1
 #' )
@@ -816,7 +951,7 @@ sops_draw_matrix_to_df <- function(draw_values, result, draw_indices) {
 #' # A bootstrap that resamples the participants and refits the model to each of
 #' # 10 resamples
 #' sops_boot <- inferences(
-#'   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14),
+#'   avg_sops(fit, variables = list(tx = c(0, 1)), times = 1:14, ci = FALSE),
 #'   method = "bootstrap",
 #'   n_draws = 10,
 #'   seed = 1
@@ -832,10 +967,12 @@ avg_sops <- function(
   by = TRUE,
   times,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
   return_draws = FALSE,
   ...
 ) {
@@ -848,39 +985,59 @@ avg_sops <- function(
     mostr_abort("`times` must be supplied to `avg_sops()`.")
   }
   conf_level <- validate_conf_level(conf_level)
+  ci_cfg <- validate_prediction_ci_args(
+    model = model,
+    ci = ci,
+    n_draws = n_draws,
+    conf_type = conf_type,
+    seed = seed,
+    return_draws = return_draws
+  )
   settings <- resolve_markov_settings(model)
 
   by_choice <- resolve_by_choice(by)
-  if (!by_choice$average) {
-    return(sops_impl(
+  result <- if (!by_choice$average) {
+    sops_impl(
       model = model,
       newdata = newdata,
       variables = variables,
       times = times,
       settings = settings,
       include_re = include_re,
-      n_draws = n_draws,
+      n_draws = ci_cfg$n_draws,
       seed = seed,
       posterior_summary = posterior_summary,
       conf_level = conf_level,
       return_draws = return_draws,
       ...
-    ))
+    )
+  } else {
+    avg_sops_impl(
+      model = model,
+      newdata = newdata,
+      variables = variables,
+      by = by_choice$by,
+      times = times,
+      settings = settings,
+      include_re = include_re,
+      n_draws = ci_cfg$n_draws,
+      seed = seed,
+      posterior_summary = posterior_summary,
+      conf_level = conf_level,
+      return_draws = return_draws,
+      ...
+    )
   }
-  avg_sops_impl(
+  apply_default_mvn_ci(
+    result = result,
     model = model,
-    newdata = newdata,
-    variables = variables,
-    by = by_choice$by,
-    times = times,
-    settings = settings,
-    include_re = include_re,
-    n_draws = n_draws,
-    seed = seed,
-    posterior_summary = posterior_summary,
+    ci = ci_cfg$ci,
+    n_draws = ci_cfg$n_draws,
     conf_level = conf_level,
-    return_draws = return_draws,
-    ...
+    conf_type = ci_cfg$conf_type,
+    null = NULL,
+    seed = seed,
+    return_draws = return_draws
   )
 }
 
@@ -922,7 +1079,7 @@ avg_sops_impl <- function(
   times,
   settings,
   include_re = FALSE,
-  n_draws = 100L,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
@@ -1005,8 +1162,8 @@ avg_sops_impl <- function(
     stop_no_fitted_states()
   }
 
+  posterior_summary <- match.arg(posterior_summary)
   if (is_borm_model(model)) {
-    posterior_summary <- match.arg(posterior_summary)
     result <- avg_sops_borm(
       model = model,
       newdata_expanded = newdata_expanded,
@@ -1225,4 +1382,118 @@ posterior_chunk_size <- function(cells_per_draw, n_draws) {
   budget <- mostr_option("posterior_working_bytes")
   bytes_per_draw <- max(1, cells_per_draw * 8 * 3)
   max(1L, min(as.integer(n_draws), floor(budget / bytes_per_draw)))
+}
+
+# --- Shared validation & dispatch for default MVN CIs on prediction APIs ---
+
+validate_prediction_ci_args <- function(
+  model,
+  ci,
+  n_draws,
+  conf_type,
+  null = "auto",
+  comparison = NULL,
+  allow_null = FALSE,
+  seed = NULL,
+  return_draws = FALSE
+) {
+  if (!is.logical(ci) || length(ci) != 1L || is.na(ci)) {
+    mostr_abort("`ci` must be `TRUE` or `FALSE`.")
+  }
+  validate_local_seed(seed)
+
+  is_borm <- is_borm_model(model)
+  if (is_borm && isFALSE(ci)) {
+    mostr_abort(
+      "`ci = FALSE` applies only to frequentist models; `borm` estimates are ",
+      "summarized from posterior draws."
+    )
+  }
+
+  conf_type <- match.arg(
+    conf_type,
+    choices = c("auto", "perc", "wald", "logit")
+  )
+  if (identical(conf_type, "logit")) {
+    mostr_abort(
+      "`conf_type = \"logit\"` is only available with ",
+      "`inferences(..., method = \"delta\")`."
+    )
+  }
+  if (is_borm && !identical(conf_type, "auto")) {
+    warning(
+      "Bayesian `borm` models report posterior credible intervals; ",
+      "`conf_type` is ignored.",
+      call. = FALSE
+    )
+  }
+
+  if (is_borm) {
+    resolved_n_draws <- validate_n_draws(n_draws, min = 1L, default = NULL)
+  } else if (isFALSE(ci)) {
+    # Allow unused `n_draws = NULL` when `ci = FALSE`, while still rejecting
+    # malformed non-NULL values (e.g. character strings or values < 2).
+    resolved_n_draws <- validate_n_draws(n_draws, min = 2L, default = NULL)
+    if (isTRUE(return_draws)) {
+      warning(
+        "`return_draws = TRUE` is ignored when `ci = FALSE` (no simulation ",
+        "draws are computed).",
+        call. = FALSE
+      )
+    }
+  } else {
+    resolved_n_draws <- validate_n_draws(
+      n_draws,
+      min = 2L,
+      default = mostr_const("mvn_default_n_draws")
+    )
+  }
+
+  if (isTRUE(allow_null)) {
+    validate_inference_null_value(null, comparison = comparison)
+    if (is_borm && !is.null(null) && !identical(null, "auto")) {
+      warning(
+        "Wald null tests are not computed for Bayesian posterior outputs.",
+        call. = FALSE
+      )
+    }
+  }
+
+  list(
+    ci = ci,
+    n_draws = resolved_n_draws,
+    conf_type = conf_type,
+    null = null
+  )
+}
+
+apply_default_mvn_ci <- function(
+  result,
+  model,
+  ci,
+  n_draws,
+  conf_level,
+  conf_type,
+  null = NULL,
+  seed = NULL,
+  return_draws = FALSE
+) {
+  if (is_borm_model(model) || !isTRUE(ci)) {
+    return(result)
+  }
+  inferences_internal(
+    x = result,
+    method = "mvn",
+    n_draws = n_draws,
+    vcov = NULL,
+    cluster = NULL,
+    workers = NULL,
+    seed = seed,
+    conf_level = conf_level,
+    conf_type = conf_type,
+    null = null,
+    return_draws = return_draws,
+    use_coefstart = FALSE,
+    skip_replay_check = TRUE
+  )
 }

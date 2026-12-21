@@ -192,7 +192,7 @@ test_that("designs built one previous state at a time match sops() on every mode
   expect_equal(dimnames(direct)[[2]], as.character(1:4))
   individual <- do.call(
     sops,
-    c(list(factor_fit, newdata = factor_baseline), factor_args)
+    c(list(factor_fit, newdata = factor_baseline, ci = FALSE), factor_args)
   )
   expect_equal(sort(unique(as.character(individual$time))), as.character(1:4))
   averaged <- do.call(
@@ -201,7 +201,8 @@ test_that("designs built one previous state at a time match sops() on every mode
       list(
         factor_fit,
         newdata = factor_baseline,
-        variables = list(tx = c(0, 1))
+        variables = list(tx = c(0, 1)),
+        ci = FALSE
       ),
       factor_args
     )
@@ -341,7 +342,6 @@ test_that("orm fast path agrees with predict.orm for numeric previous state", {
 test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
   skip_on_cran()
   skip_if_not_installed("rms")
-  skip_if_not_installed("mvtnorm")
 
   data <- make_test_data(n_patients = 45, times = 1:6, seed = 6105)
   data <- add_test_age(data)
@@ -375,12 +375,14 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
   sops_default <- mostr::sops(
     fit_default,
     baseline,
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   sops_scaled <- mostr::sops(
     fit_scaled,
     baseline,
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   expect_equal(sops_scaled$estimate, sops_default$estimate, tolerance = 1e-10)
 
@@ -389,12 +391,14 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
   avg_default <- mostr::avg_sops(
     robust_default,
     variables = "tx",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   avg_scaled <- mostr::avg_sops(
     robust_scaled,
     variables = "tx",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   expect_equal(avg_scaled$estimate, avg_default$estimate, tolerance = 1e-10)
 
@@ -420,7 +424,8 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
       fit,
       newdata = data,
       variables = "tx",
-      times = 1:4
+      times = 1:4,
+      ci = FALSE
     )
     withr::with_seed(61053, mostr::inferences(
       full,
@@ -440,7 +445,6 @@ test_that("orm scale=TRUE agrees with default scale in SOP workflows", {
 
 test_that("orm checks the size of an MVN covariance matrix", {
   skip_if_not_installed("rms")
-  skip_if_not_installed("mvtnorm")
 
   data <- make_test_data(n_patients = 55, times = 1:6, seed = 6103)
   data <- add_test_age(data)
@@ -457,7 +461,8 @@ test_that("orm checks the size of an MVN covariance matrix", {
   avg <- mostr::avg_sops(
     robust_fit,
     variables = "tx",
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
 
   expect_error(

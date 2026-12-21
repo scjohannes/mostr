@@ -278,7 +278,8 @@ test_that("weighted orm scores equal numerical weighted row likelihood derivativ
   average <- avg_sops(
     wrapped,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
   inferred <- inferences(average, method = "delta", vcov = "conditional")
   expect_true(all(is.finite(inferred$std.error)))

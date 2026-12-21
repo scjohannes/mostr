@@ -11,27 +11,36 @@ are not available for every model or summary. Two general alternatives work
 with frequentist models fitted by `mostm()` with the `"orm"` or `"vglm"`
 engine:
 
-1. **Multivariate-normal (MVN) simulation**, `method = "mvn"` (the default), draws many
-   coefficient vectors from a multivariate normal distribution centered on
+1. **Multivariate-normal (MVN) simulation**, computed automatically by default
+   (`ci = TRUE`) in `sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`,
+   `comparisons()`, and `avg_comparisons()` (and via `inferences(method = "mvn")`),
+   draws coefficient vectors from a multivariate normal distribution centered on
    the estimates, with the model's covariance matrix. For each draw it
    recomputes the state occupancy probabilities (SOPs) over the same
    participants. The spread of the results reflects uncertainty in the
    coefficients only, with the participants' starting states and covariates
    treated as given, like the conditional variance of the analytical method.
-2. **Participant bootstrap**, `method = "bootstrap"`, resamples participants with
-   replacement, refits the model to each resample, and recomputes the
-   averaged SOPs over the resampled participants. Its spread reflects both
-   uncertainty in the coefficients and which participants happened to be sampled,
-   like the unconditional variance of the analytical method.
+2. **Participant bootstrap**, `inferences(method = "bootstrap")`, resamples
+   participants with replacement, refits the model to each resample, and
+   recomputes the averaged SOPs over the resampled participants. Its spread
+   reflects both uncertainty in the coefficients and which participants happened
+   to be sampled, like the unconditional variance of the analytical method.
 
-MVN simulation is much faster, because it never refits the model. The
-bootstrap relies less on the normal approximation to the coefficients and
-also reflects variation in the participants averaged over, but refitting can take
-a long time for large models.
+MVN simulation is much faster, because it never refits the model, and uses
+4,096 quasi-Monte Carlo draws by default (`n_draws = NULL`) to stabilize the
+intervals with much less Monte Carlo noise than independent random draws. The bootstrap relies less on the normal approximation
+to the coefficients and also reflects variation in the participants averaged
+over, but refitting can take a long time for large models. If you want
+bootstrap intervals (or analytical intervals with `method = "delta"`, which
+defaults to unconditional variance on averages), set `ci = FALSE` on the
+prediction call to skip the default MVN draws and pass the result to
+`inferences()` (also recommended for fast point estimates on large
+per-participant tables).
 
-This article applies both methods to the same fitted model and compares the
-results. It uses only 50 draws so that it runs quickly; a real analysis needs
-many more, typically 1,000 or more, for stable interval limits.
+This article applies both methods to the same fitted model, compares the
+results, and explains how mostr samples draws for the MVN method. The bootstrap
+uses only 50 draws so that the article builds quickly; a real bootstrap
+analysis needs many more, typically 1,000 or more, for stable interval limits.
 
 ## Simulate data and fit the model
 
@@ -46,7 +55,7 @@ library(rms)
 
 N_PARTICIPANTS <- 200
 FOLLOW_UP <- 10
-N_DRAWS <- 50
+N_BOOT <- 50
 SEED <- 20260602
 STATE_LEVELS <- as.character(1:8)
 ABSORB <- "8"
@@ -74,46 +83,46 @@ fit_orm <- mostm(
 
 Both methods rely on what `mostm()` stores with the fit. Using the participant
 column named by `id_var = "id"`, it computes a covariance matrix that allows
-for correlation between each participant's transitions, which MVN simulation draws from. It also
-keeps the full longitudinal data, which the bootstrap resamples and refits,
-and each participant's starting row, over which `avg_sops()` averages.
+for correlation between each participant's transitions, which MVN simulation
+draws from. It also keeps the full longitudinal data, which the bootstrap
+resamples and refits, and each participant's starting row, over which
+`avg_sops()` averages.
 
-## Estimate SOPs
+## Estimate SOPs with default MVN intervals and with the bootstrap
 
-The point estimates are computed once, and both methods start from the same
-object.
+Calling `avg_sops()` directly returns point estimates together with 95% MVN
+confidence intervals. Passing `seed` makes the scrambled Sobol' draws
+reproducible, and `return_draws = TRUE` keeps the individual draws so
+`get_draws()` can extract them later (by default `return_draws = FALSE` across
+prediction functions and `inferences()` to save memory).
 
-```{r avg-sops}
-avg <- avg_sops(
-  fit_orm,
-  variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-)
-```
-
-## Run both methods
-
-`workers` sets the number of parallel processes; more than one speeds up the
-bootstrap considerably. `return_draws = TRUE` keeps the individual draws,
-which `get_draws()` extracts for further analysis. Setting the seed makes the
-draws reproducible.
+To compute bootstrap intervals instead, set `ci = FALSE` on `avg_sops()` to
+skip the default MVN simulation and pass the point estimates to
+`inferences(method = "bootstrap")`. `workers` sets the number of parallel
+processes; more than one speeds up the bootstrap considerably.
 
 ```{r run-inference}
-set.seed(SEED)
-sop_mvn <- inferences(
-  avg,
-  method = "mvn",
-  n_draws = N_DRAWS,
-  workers = 1,
+sop_mvn <- avg_sops(
+  fit_orm,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP),
+  seed = SEED,
   return_draws = TRUE
 )
 
-set.seed(SEED)
+avg_point <- avg_sops(
+  fit_orm,
+  variables = list(tx = c(0, 1)),
+  times = seq_len(FOLLOW_UP),
+  ci = FALSE
+)
+
 sop_boot <- inferences(
-  avg,
+  avg_point,
   method = "bootstrap",
-  n_draws = N_DRAWS,
+  n_draws = N_BOOT,
   workers = 1,
+  seed = SEED,
   return_draws = TRUE
 )
 ```
@@ -148,9 +157,133 @@ when the SOPs depend most strongly on where participants started. Magirr et al.
 (2025) discuss this distinction for covariate-adjusted treatment effects in
 randomized trials.
 
+## How we sample the draws for the multivariate normal method
+
+This section explains how mostr draws coefficient vectors for MVN simulation
+and why it uses 4,096 scrambled Sobol' draws by default. You can skip it on a
+first reading.
+
+### Why not plain independent draws?
+
+Given the fitted coefficients $\hat\beta \in \mathbb{R}^p$ and their
+participant-clustered covariance matrix $V_\beta$, a standard simulation draws
+independent normal vectors $\beta^{(d)} \sim \mathcal{N}(\hat\beta, V_\beta)$
+and recomputes the SOPs for each draw $d = 1, \ldots, D$. Because independent
+draws clump randomly, the Monte Carlo error in the reported standard errors and
+confidence limits shrinks only at the $O(D^{-1/2})$ rate. Stabilizing 95%
+percentile limits to the third decimal place often requires several thousand
+draws.
+
+Because state occupancy probabilities and expected times in state are smooth
+functions of $\beta$, mostr replaces independent draws with **correlation-scaled
+principal-component, Owen-scrambled Sobol' sampling** (a randomized quasi-Monte
+Carlo, or RQMC, method).
+
+### Correlation-scaled PCA factorization
+
+Write $D_\sigma = \operatorname{diag}(\sigma_1, \ldots, \sigma_p)$ for the
+diagonal matrix of coefficient standard errors $\sigma_j = \sqrt{(V_\beta)_{jj}}$,
+and let $R = D_\sigma^{-1} V_\beta D_\sigma^{-1}$ be the coefficient
+correlation matrix (with any tiny negative numerical eigenvalues of $V_\beta$
+projected to zero first). Let
+
+$$
+R = U \Lambda U^\top
+$$
+
+be the eigendecomposition of $R$, with eigenvalues
+$\lambda_1 \ge \lambda_2 \ge \cdots \ge \lambda_p \ge 0$ in descending order
+and orthonormal eigenvectors as the columns of $U$ (each eigenvector's sign is
+fixed so its largest-magnitude entry is positive, keeping seeded runs
+reproducible across platforms). Define
+
+$$
+L = D_\sigma U \Lambda^{1/2}.
+$$
+
+Then $L L^\top = D_\sigma U \Lambda U^\top D_\sigma = V_\beta$. For any
+standard-normal vector $\mathbf{z} \sim \mathcal{N}(\mathbf{0}, I_p)$, the
+transformed vector
+
+$$
+\beta = \hat\beta + L \mathbf{z}
+$$
+
+has mean $\hat\beta$ and covariance $V_\beta$. Ordering the principal
+components of the *correlation* matrix rather than the raw covariance matrix
+prevents differences in predictor units (such as follow-up day vs. intercepts)
+from pushing influential slopes into lower-uniformity tail coordinates.
+
+### Owen-scrambled Sobol' draws
+
+Rather than drawing $\mathbf{z}$ from independent pseudo-random normals, mostr
+generates low-discrepancy Sobol' points in $(0, 1)^p$ using Joe–Kuo direction
+numbers (Joe and Kuo, 2008), applies hash-based nested uniform (Owen)
+scrambling (Burley, 2020; approximating Owen, 1995) with 31-bit scramble keys,
+and maps each coordinate through the standard-normal inverse cumulative
+distribution function $\Phi^{-1}$. Nested uniform scrambling preserves the
+balanced space-filling structure of Sobol' points while making each scrambled
+point set a randomized replicate. The highest-uniformity leading Sobol'
+coordinates align with the leading principal components in $L$. For models with
+more than 256 coefficients, the first 256 principal components use
+Owen-scrambled Sobol' coordinates and any remaining tiny-variance tail uses
+independent standard normals.
+
+When `seed = NULL` (the default), each call draws fresh 31-bit scramble keys
+from R's random number generator (advancing `.Random.seed`), so repeated calls
+in a simulation study remain statistically independent. Calling `set.seed()`
+beforehand reproduces the exact same draws while advancing R's global RNG state
+normally; passing `seed = <integer>` directly reproduces the exact same draws
+and restores R's global `.Random.seed` afterwards.
+
+### Default draw count (`n_draws = NULL`) and per-participant chunking
+
+When `n_draws = NULL` (the default), frequentist MVN simulation uses a single
+hash-based Owen-scrambled Sobol' sequence of $D = 4{,}096$ draws (a power of
+two, which gives the Sobol' sequence its full low-discrepancy balance). On
+typical models, 4,096 correlation-PCA Sobol' draws stabilize standard errors
+and 95% confidence limits to roughly three decimal places on probabilities in a
+fraction of a second. You can pass any explicit whole number (`n_draws >= 2`,
+ideally a power of two such as `1024`, `4096`, or `8192`) to trade speed
+against precision:
+
+```{r inspect-draws}
+attr(sop_mvn, "n_draws")
+```
+
+For per-participant calls (`sops()`, `state_time()`, `comparisons()`) with the
+default `return_draws = FALSE`, mostr deduplicates identical profiles and
+evaluates them in profile chunks sized to `mostr.posterior_working_bytes` using
+the exact same shared coefficient draws, so memory stays bounded without
+reducing `n_draws`. Only when `return_draws = TRUE` does
+`mostr.max_sops_draw_cells` guard the size of the retained draw table (see
+`?mostr_options`).
+
+### Crossed thresholds in partial proportional-odds models
+
+In partial proportional-odds models, extreme coefficient draws can occasionally
+cause adjacent cut-point linear predictors to cross, producing negative implied
+state probabilities. Point estimates, Bayesian posterior draws, and bootstrap
+refits stop with an error when cut-points cross. In frequentist MVN simulation,
+mostr drops any draw with crossed thresholds, summarizes the remaining valid
+draws, and emits a warning reporting how many draws (and what percentage) were
+dropped. If fewer than two valid draws remain, it stops with an error.
+
 ## References
+
+Burley B. Practical hash-based Owen scrambling. *Journal of Computer Graphics
+Techniques*. 2020;9(4):1–20.
+
+Joe S, Kuo FY. Constructing Sobol sequences with better two-dimensional
+projections. *SIAM Journal on Scientific Computing*. 2008;30(5):2635–2654.
+[doi:10.1137/070709359](https://doi.org/10.1137/070709359)
 
 Magirr D, Wang C, Przybylski A, Baillie M. Estimating the variance of
 covariate-adjusted estimators of average treatment effects in clinical trials
 with binary endpoints. *Pharmaceutical Statistics*. 2025;24(4):e70021.
 [doi:10.1002/pst.70021](https://doi.org/10.1002/pst.70021)
+
+Owen AB. Randomly permuted $(t, m, s)$-nets and $(t, s)$-sequences. In:
+Niederreiter H, Shiue PJS, eds. *Monte Carlo and Quasi-Monte Carlo Methods in
+Scientific Computing*. Springer; 1995:299–317.
+[doi:10.1007/978-1-4612-2552-2_19](https://doi.org/10.1007/978-1-4612-2552-2_19)

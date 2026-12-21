@@ -2,15 +2,14 @@
 # validators live in `.mostr_options` (`R/mostr-constants.R`) and are read
 # through `mostr_option()`. Keep the values below in step with `.mostr_options`.
 
-#' Options that limit memory use
+#' Package options for computation and memory limits
 #'
-#' mostr splits large calculations into pieces so that memory stays bounded.
-#' These options set the size of the pieces and the limits at which mostr
-#' changes method or stops. The defaults suit most analyses; change them only
-#' when a calculation is too slow or runs out of memory. The options in the
-#' first section change only how the work is split, never the results. The
-#' others stop a calculation, or move it to a slower method, when it would need
-#' more memory than the limit.
+#' mostr provides package options that control parallel execution, engine
+#' selection, and memory bounds for large calculations. The defaults suit most
+#' analyses; change them only when a calculation is too slow or runs out of
+#' memory. The options in the first section change only how the work is split,
+#' never the results. The others stop a calculation or move it to a different
+#' engine when a limit is reached.
 #'
 #' Set an option with [options()] before the call and restore it afterwards,
 #' as in the example. Sizes in bytes are easiest to write as multiples of
@@ -68,14 +67,22 @@
 #'     `times`, or averaging with [avg_sops()] instead of keeping one row per
 #'     profile, reduces this memory.}
 #'   \item{`mostr.posterior_working_bytes`}{Default `256 * 1024^2` (256 MiB).
-#'     For `rmsb::borm()` fits, posterior draws are processed in groups whose
-#'     working memory stays below this value. Smaller values use less memory
-#'     and, in measurements, cost no time.}
+#'     Working-memory budget used to batch posterior draws for `rmsb::borm()`
+#'     fits and to chunk deduplicated profiles during per-profile frequentist
+#'     MVN and Bayesian `borm` calculations ([sops()], [state_time()], and
+#'     [comparisons()] with `return_draws = FALSE`). Smaller values use less
+#'     memory and produce identical results.}
 #'   \item{`mostr.max_sops_draw_cells`}{Default `5e7` values, about 400 MB.
-#'     With `rmsb::borm()` fits, [sops()] and [comparisons()] keep one value
-#'     per posterior draw, profile, visit and state. A call that would keep
-#'     more stops with an error. Use fewer `n_draws`, or average with
-#'     [avg_sops()] or [avg_comparisons()], before raising it.}
+#'     Caps `draws x result rows` kept in memory when materialized per-profile
+#'     draw storage is requested (`return_draws = TRUE` for frequentist MVN or
+#'     `rmsb::borm()` fits, or unchunked per-profile bootstrap/FWB inference).
+#'     When `return_draws = FALSE`, per-profile frequentist MVN and Bayesian
+#'     `borm` calls deduplicate and chunk profiles within
+#'     `mostr.posterior_working_bytes` instead of storing a full draw matrix.
+#'     A call that would exceed this limit stops with an error. Use
+#'     `return_draws = FALSE`, pass `ci = FALSE`, use fewer `n_draws`, or
+#'     average with [avg_sops()], [avg_state_time()], or [avg_comparisons()]
+#'     before raising it.}
 #'   \item{`mostr.use_r_engine`}{Default `FALSE`. By default, `orm`, `vglm`,
 #'     and `borm` models compute state occupancy probabilities with the
 #'     compiled C++ engine. Setting `options(mostr.use_r_engine = TRUE)` forces

@@ -13,7 +13,8 @@ avg_sops_reverse_case <- function(fit) {
   avg_sops(
     fit,
     variables = list(tx = c(0, 1)),
-    times = 1:2
+    times = 1:2,
+    ci = FALSE
   )
 }
 

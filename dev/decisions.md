@@ -12,6 +12,241 @@ the conclusions and the numbers they rest on belong here. Commit hashes refer
 to the branch where the work was done; issue and PR numbers refer to the
 project's GitHub repository.
 
+## 2026-12-20: Fixed 4,096-draw single-replicate RQMC default, `n_draws = NULL` contract, and single-pass per-profile chunking
+
+**Decided.** Following review and benchmarking of the 2026-12-17 RQMC and
+default-CI implementation, dropped adaptive `n_draws = "auto"` completely in
+favor of a **fixed `4096L` single-replicate Correlation-PCA hash-scrambled
+Sobol' RQMC default**, while keeping `ci = TRUE` on all six prediction
+functions, `Version: 0.4.5`, and `Copyright: file inst/COPYRIGHTS` (keeping
+`Authors@R` strictly to Johannes Schwenke and Felix Herkner):
+
+1. **Unified string-free `n_draws = NULL` contract (`4096L` MVN, `1000L`
+   bootstrap/FWB, all stored posterior draws for `borm`).** Set formal default
+   `n_draws = NULL` across all six prediction functions (`sops()`, `avg_sops()`,
+   `state_time()`, `avg_state_time()`, `comparisons()`, `avg_comparisons()`)
+   and `inferences()`, accepting only `NULL` or a whole number (`>= 2` for
+   frequentist methods, `>= 1` for `borm`; no string sentinels):
+   - Frequentist MVN (`ci = TRUE` default and `inferences(method = "mvn")`):
+     `NULL` resolves to `mostr_const("mvn_default_n_draws") = 4096L`, always
+     drawn from a single hash-based Owen-scrambled Sobol' sequence (`1L`
+     replicate).
+   - `inferences(method = "bootstrap")` and `inferences(method = "fwb")`:
+     `NULL` resolves to `mostr_const("bootstrap_default_n_draws") = 1000L`.
+   - Bayesian `borm` models: `NULL` uses all stored posterior draws
+     (`seq_len(n_total)`), and users with very large posteriors (e.g., > 4,000
+     draws) can pass an explicit integer `n_draws` to subsample.
+   Removed all adaptive stopping code, options (`mostr.mvn_mcse_tol`,
+   `mostr.mvn_mcse_rel_tol`, `mostr.mvn_max_draws`), constants (`mvn_n_reps`,
+   `mvn_init_per_rep`, `mvn_min_draws_per_rep`), warnings
+   (`mostr_warning_mvn_not_converged`, `mostr_warning_mvn_cell_cap`), and
+   attributes (`mcse`, `converged`), replacing `run_mvn_adaptive_draws()` with
+   single-pass `run_mvn_rqmc_draws()`.
+2. **Keep `ci = TRUE` across all six prediction functions, with unified
+   per-profile deduplication + single-pass chunking across both MVN and `borm`
+   when `return_draws = FALSE`.** Kept `ci = TRUE` as the default on all six
+   prediction functions, documenting `ci = FALSE` for fast point estimates and
+   before piping to `inferences()`. For per-profile calls (`sops()`,
+   `state_time()`, `comparisons()`) with `return_draws = FALSE` (the default) on
+   both frequentist MVN and Bayesian `borm` models, deduplicated identical
+   profiles (`deduplicate_sop_profiles()` / `dedup_profile_rows(..., include_re
+   = include_re)`, preserving `borm` `cluster()` groups when `include_re =
+   TRUE`) and evaluated unique profiles in single-pass chunks via the shared
+   `build_profile_draw_chunks()` (`mostr.posterior_working_bytes / 4` budget) —
+   using `run_mvn_chunked_profile_draws()` (generating the shared `[n_draws x
+   p]` coefficient matrix once, only re-summarizing earlier chunks if a later
+   chunk crosses/fails a draw) for MVN and chunked `sops_borm()` /
+   `borm_profile_chunked_summary()` (selecting `draw_idx` once) for `borm`.
+   `mostr.max_sops_draw_cells` applies only when `return_draws = TRUE` (and
+   unchunked `fwb` storage). Unused comparison variables short-circuit before
+   running MVN draws.
+3. **Keep default intervals on `avg_*()` as conditional variance, contrasting
+   explicitly with `inferences(method = "delta")`.** Default MVN intervals on
+   `avg_sops()`, `avg_state_time()`, and `avg_comparisons()` continue to
+   measure conditional variance (uncertainty in the estimated coefficients while
+   treating baseline profiles as given), whereas `inferences(method = "delta")`
+   defaults to unconditional variance on averages (also accounting for which
+   participants were sampled and their role in estimating the coefficients).
+   Documented this distinction prominently in `NEWS.md`, `README.Rmd`,
+   `vignettes/mostr.Rmd`, website articles, and help pages.
+4. **Default `return_draws = FALSE` on `inferences()` and code-surface
+   simplification.** Aligned `inferences()` formal default from `return_draws =
+   TRUE` to `return_draws = FALSE` (matching all six prediction functions so
+   calls like `inferences(sops(fit, ci = FALSE))` on 200 profiles chunk cleanly
+   instead of aborting on `mostr.max_sops_draw_cells`; callers needing
+   `get_draws()` or `interpolate_sops()` pass `return_draws = TRUE`).
+   Simplified `cpp_sobol_owen_normal(n, dim, key)` to a single-key,
+   single-replicate kernel (`generate_mvn_rqmc_draws()`), unified `n_draws`
+   validation into `validate_n_draws(n_draws, min, default)`, routed both
+   `return_draws = FALSE` and `TRUE` per-profile MVN through
+   `run_mvn_chunked_profile_draws(..., keep_draws)`, moved
+   `validate_prediction_ci_args()`/`apply_default_mvn_ci()` to `R/sops-api.R`,
+   and removed the dead `R/sops-inference-draws.R` file.
+5. **Scale-invariant PSD check and copyright attribution.** Scaled the
+   negative-eigenvalue refusal threshold in `prepare_mvn_pca_plan()` by
+   `max_ev * p` (`mvn_psd_neg_rel_tol = 1e-10`) rather than `max(1, max_ev)`,
+   and retained `Copyright: file inst/COPYRIGHTS` in `DESCRIPTION` for the
+   bundled BSD-3-Clause Joe-Kuo direction numbers in `src/sobol_jk256.h`.
+
+**Measurements.** On an isolated `-O2` tarball install (R 4.6.2, ACTT-2
+`n = 200`, `times = 1:14`, `orm` fit `ordered(y) ~ yprev + rms::rcs(time, 3) +
+tx`, 20 seeds, fixed `4096L` single-replicate Correlation-PCA hash-scrambled
+Sobol' RQMC):
+
+- `avg_sops(fit, times = 1:14)` (112 active cells):
+  - **`med_sec = 0.175 s`** (`max 0.49 s`), `max_sd_se = 3.51e-5` (`med
+    1.30e-5`, max `0.24%` of SE), `max_sd_lim = 9.40e-4` (`med 3.73e-4`,
+    `p95` `2.33%` / max `2.88%` of `z * SE`).
+- `avg_comparisons(fit, variables = list(tx = c(0, 1)), times = 1:14)` (112
+  cells):
+  - **`med_sec = 0.320 s`** (`max 0.50 s`), `max_sd_se = 2.23e-5` (`med
+    6.88e-6`, max `0.98%` of SE), `max_sd_lim = 1.01e-3` (`med 1.65e-4`,
+    `p95` `3.01%` / max `3.84%` of `z * SE`).
+- `avg_state_time(fit, variables = list(tx = c(0, 1)), times = 1:14)` (16
+  cells):
+  - **`med_sec = 0.170 s`** (`max 0.44 s`), `max_sd_se = 3.06e-4` (`med
+    1.76e-4`, max `0.25%` of SE), `max_sd_lim = 9.62e-3` (`med 4.85e-3`,
+    `p95` `2.05%` / max `2.25%` of `z * SE`).
+- Single-replicate precision vs multi-replicate split: switching from `4L`
+  replicates to `1L` replicate improved SE empirical SD by **2.4x** at fixed
+  draw budgets because a single scrambled Sobol' sequence gets full point
+  density without splitting into smaller replicates.
+- Unified per-profile deduplication & chunked parity (`sops()`, `state_time()`,
+  `comparisons()`, `return_draws = FALSE`): exact `0.00e+00` max diff between
+  chunked (`mostr.posterior_working_bytes = 2e4`, `mostr.max_sops_draw_cells =
+  100`) and unchunked execution across both frequentist MVN (`sop`,
+  `time_in_state`, `time_benefit`) and Bayesian `borm` (with and without
+  `include_re = TRUE` and `time_map`), and `<= 1.21e-14` compiled-vs-pure-R
+  parity across `avg_state_time`, `avg_comparisons`, and `borm`.
+
+**Why.** A single 4,096-point Correlation-PCA Owen-scrambled Sobol' sequence
+stabilizes standard errors to `< 1%` of SE (`~3.5e-5` on SOPs) and 95%
+percentile limits to `~1e-3` on SOPs (`2–3%` of `z * SE`) in `0.17–0.32 s`,
+with predictable runtime, zero convergence warnings, zero tuning options,
+higher per-draw accuracy than splitting across 8 replicates, and dramatically
+simpler single-pass chunking. Keeping `ci = TRUE` uniformly across all six
+prediction functions preserves one consistent API while profile deduplication +
+`mostr.posterior_working_bytes` chunking keeps large per-participant calls fast
+and memory-bounded.
+
+**Rejected:**
+- Adaptive 8-replicate MCSE doubling (`n_draws = "auto"`, `mostr.mvn_mcse_tol`,
+  `mostr.mvn_mcse_rel_tol`, `mostr.mvn_max_draws`, `converged`,
+  `mostr_warning_mvn_not_converged`): split the draw budget across 8 smaller
+  replicates (degrading precision per draw relative to 1 full sequence),
+  required extra tuning options, non-convergence warnings, and 2-pass chunk
+  re-sync, and ran 2–4x slower (`0.35–0.68 s` even after `z`-scaling percentile
+  limits to `16384L`) for minimal accuracy benefit over fixed `4096L`
+  single-replicate RQMC.
+- Subsampling `borm` posteriors to `100L` by default or introducing string
+  sentinels (`n_draws = "all"` / `"auto"`): rejected in favor of a string-free
+  `n_draws` contract (`NULL` or whole number) where `borm` uses all stored
+  posterior draws by default and users pass an explicit integer when subsampling
+  very large posteriors.
+- Defaulting per-profile `sops()`, `state_time()`, `comparisons()` to
+  `ci = FALSE`: rejected by maintainer in favor of uniform `ci = TRUE` across
+  all six prediction functions, paired with per-profile deduplication +
+  single-pass `mostr.posterior_working_bytes` chunking when
+  `return_draws = FALSE`.
+- Letting `mostr.max_sops_draw_cells` cap `return_draws = FALSE` per-profile
+  MVN confidence intervals: rejected because draw matrices are not retained
+  when `return_draws = FALSE` and profile chunking keeps working memory bounded
+  without reducing `n_draws`.
+- `fixed_reps = 4L` for fixed integer `n_draws`: degraded SE precision by 2.4x.
+- Adding Kuo & Joe to `DESCRIPTION` `Authors@R`: rejected by maintainer;
+  `Copyright: file inst/COPYRIGHTS` is the proper attribution for bundled
+  BSD-3-Clause direction numbers.
+
+## 2026-12-17: Correlation-PCA Owen-scrambled Sobol' MVN draws, adaptive draw counts, default frequentist CIs, and crossed-draw dropping
+
+**Decided.** Replaced i.i.d. `mvtnorm::rmvnorm()` draws in frequentist MVN
+simulation with a self-contained C++ Correlation-PCA Owen-scrambled Sobol'
+(RQMC) sampler, added adaptive MCSE draw-count selection (`n_draws = "auto"`),
+enabled default conditional-variance MVN CIs (`ci = TRUE`) across all six
+prediction functions for frequentist models, and switched frequentist MVN
+crossed-threshold handling from aborting on any crossed draw to dropping
+crossed draws with a summary warning:
+
+1. **Self-contained C++ Owen-scrambled Sobol' kernel (`src/sobol_rqmc.cpp`,
+   `src/sobol_jk256.h`).** Implemented `cpp_sobol_owen_normal()` using Joe-Kuo
+   (2008) BSD-3-Clause direction numbers (`new-joe-kuo-6.21201`, dimensions
+   2..256), Burley (2020) / Laine-Karras (2011) 32-bit hash-based Owen
+   scrambling on both index and coordinate, and R's `Rf_qnorm5()`, supporting
+   bit-exact incremental power-of-2 batching (`batch(0, 32) + batch(32, 32) ==
+   batch(0, 64)`) and removing the `mvtnorm` import from `DESCRIPTION`. Models
+   with `p > 256` use Sobol' for the top 256 principal components and
+   `stats::rnorm()` for the tail.
+2. **Correlation-scaled PCA factor (`R/mvn_rqmc.R`, `prepare_mvn_pca_plan()`).**
+   Constructed `L = diag(sd) %*% U_cor %*% diag(sqrt(lambda_cor))` with
+   canonicalized eigenvector signs (largest-magnitude entry made positive) so
+   seeded runs are portable across BLAS/LAPACK implementations. In a 40-repeat
+   ablation on ACTT-2 `orm` PO (`p = 17`, `D = 1024`, vs 65,536-draw ground
+   truth), Correlation-PCA with scrambled replicates delivered **9.2x**
+   effective sample size gain on `std.error` (`MaxRMSE_SE = 0.000182` vs
+   `0.000553` for i.i.d.) and **1.7x-1.8x** gain on 95% percentile CIs
+   (`MaxRMSE_CI = 0.001694` vs `0.002178`; `MedRMSE_CI = 0.000363` vs
+   `0.000487`), outperforming raw Covariance-PCA (`3.9x` SE / `1.3x` CI), where
+   small raw variances on `rcs(time)` slopes pushed high-leverage parameters
+   into tail Sobol' dimensions.
+3. **Random scramble keys by default (Option B).** `seed = NULL` draws fresh
+   32-bit scramble keys from R's RNG (`sample.int()`), keeping calls unbiased
+   and independent across simulation-study replicates while remaining bit-exact
+   reproducible under `set.seed()` or explicit `seed = <int>` (which restores
+   `.Random.seed` on exit). Added `force(x)` at the entry of `inferences()` and
+   `inferences_internal()` before `with_local_seed()` so nested calls such as
+   `inferences(avg_sops(fit, ...), seed = 1)` do not evaluate `x` inside the
+   inference seed scope.
+4. **Adaptive draw-count selection (`n_draws = "auto"`).** Across 8 independent
+   scrambled replicates starting at 64 draws/replicate (512 total), draws double
+   losslessly up to `mostr.mvn_max_draws = 4096L` (and bounded by
+   `mostr.max_sops_draw_cells` for per-profile outputs) until the worst
+   replicate MCSE across `std.error`, `conf.low`, and `conf.high` satisfies
+   `mcse <= max(mostr.mvn_mcse_tol, mostr.mvn_mcse_rel_tol * std.error)`
+   (defaults `5e-4` and `0.02`, registered in `R/mostr-constants.R` and
+   documented in `R/mostr-options.R`). In `inferences()`, `n_draws = "auto"`
+   resolves to adaptive RQMC for `method = "mvn"` and `1000L` for `"bootstrap"`
+   and `"fwb"`.
+5. **Default frequentist MVN CIs across all six prediction APIs.** Added
+   `ci = TRUE`, `n_draws = "auto"`, `conf_type = "auto"`, and (on
+   `comparisons()` and `avg_comparisons()`) `null = "auto"` across `sops()`,
+   `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`, and
+   `avg_comparisons()`, keeping `return_draws = FALSE` by default. `ci = FALSE`
+   skips MVN for frequentist models and errors on `borm` (whose point estimates
+   require posterior draws). Internal `*_impl()` and replay helpers compute
+   point estimates only; `inferences()` overrides default MVN intervals via
+   `clear_inference_results()` (extended to clear `mcse` and `n_crossed_draws`).
+6. **Crossed-threshold MVN draw dropping.** Point estimates, `borm` posterior
+   draws, and bootstrap refits still abort with `mostr_crossed_thresholds`. In
+   frequentist MVN paths (`drop_crossed = TRUE`), crossed draws are masked to
+   `NA_real_` and excluded from the interval with a classed warning
+   (`mostr_warning_crossed_threshold_draws`) reporting exact count and
+   percentage; if fewer than 2 valid draws remain, the call aborts with
+   `mostr_crossed_thresholds`.
+
+**Why.** Default MVN intervals make frequentist prediction calls immediately
+informative (matching `borm`'s ergonomics while leaving `inferences()` to
+override with analytical unconditional variance or refit bootstraps), RQMC +
+adaptive MCSE stabilizes reported probabilities to the third decimal place
+without over-drawing on larger-scale time/ratio estimands, and dropping crossed
+MVN draws avoids fatal failures when a tiny fraction of draws cross in
+partial proportional-odds or small-sample fits.
+
+**Rejected:**
+- Unscaled Covariance-PCA (`eigen(Sigma)`): delivered only `3.9x` SE / `1.3x`
+  CI gain vs `9.2x` / `1.7x-1.8x` for Correlation-PCA because predictor scaling
+  dominated eigenvalue ordering.
+- Antithetic pairing `(Z, -Z)` on Owen-Sobol': degraded SE gain from `9.2x` to
+  `1.3x` in the ablation because squared deviations are even functions.
+- Fixed deterministic scramble keys when `seed = NULL` (Option A): rejected
+  because fixed finite-`D` tail quantile offsets correlate across simulation
+  study replicates (~0.1%-0.2% systematic coverage bias).
+- Extra warning caution when >5% of MVN draws cross: explicitly declined by
+  maintainer; the single count/percentage warning plus the `< 2` valid draws
+  abort is sufficient and cleaner.
+- External CRAN QMC dependency (`qrng` / `randtoolbox` / `mvtnorm`): rejected
+  to keep zero new dependencies and enable exact incremental doubling inside
+  the package's C++ layer.
+
 ## 2026-12-17: In-place v1.0 SOP, post-processing, `robcov`, and FWB performance upgrades
 
 **Decided.** Upgraded the existing v1.0 SOP recursion, draw post-processing,

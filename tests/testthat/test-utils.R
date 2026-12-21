@@ -243,6 +243,20 @@ test_that("mostr_const() returns registered package constants", {
   expect_identical(mostr:::mostr_const("sim_prob_rounding_tol"), 1e-12)
   expect_identical(mostr:::mostr_const("borm_chunk_size_fallback"), 10L)
   expect_identical(mostr:::mostr_const("borm_avg_chunk_size_fallback"), 50L)
+  expect_identical(mostr:::mostr_const("sobol_max_dim"), 256L)
+  expect_identical(mostr:::mostr_const("mvn_default_n_draws"), 4096L)
+  expect_identical(mostr:::mostr_const("mvn_psd_neg_rel_tol"), 1e-10)
+  expect_identical(mostr:::mostr_const("bootstrap_default_n_draws"), 1000L)
+
+  # `sobol_max_dim` must stay synchronized with `kSobolMaxDim` in C++.
+  max_dim <- mostr:::mostr_const("sobol_max_dim")
+  z_at_limit <- mostr:::cpp_sobol_owen_normal(2L, max_dim, 1L)
+  expect_identical(dim(z_at_limit), c(2L, max_dim))
+  expect_error(
+    mostr:::cpp_sobol_owen_normal(2L, max_dim + 1L, 1L),
+    as.character(max_dim),
+    fixed = TRUE
+  )
 })
 
 test_that("mostr_option() returns defaults and validates overrides", {

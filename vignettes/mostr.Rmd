@@ -120,18 +120,21 @@ to treatment alone.
 probabilities <- avg_sops(
   fit,
   variables = list(tx = c(0, 1)),
-  times = 1:28
+  times = 1:28,
+  seed = 2026
 )
 probabilities[probabilities$time == 28, ]
 ```
 
 The result has one row per day, state, and treatment value; `estimate` is the
-probability. On day 28, `r day28 <- probabilities[probabilities$time == 28 & probabilities$state == "1", ]; round(100 * day28$estimate[day28$tx == 0])`% of
+probability, and `std.error`, `conf.low`, and `conf.high` give its standard
+error and 95% confidence interval. On day 28, `r day28 <- probabilities[probabilities$time == 28 & probabilities$state == "1", ]; round(100 * day28$estimate[day28$tx == 0])`% of
 participants would be outside hospital with no limitation of activities (state 1)
 under control, and `r round(100 * day28$estimate[day28$tx == 1])`% under
 treatment. The probabilities of the eight states add up to 1 on each day and
 in each arm. `sops()` takes the same arguments and gives the probabilities of
-each participant instead of their average.
+each participant instead of their average (pass `ci = FALSE` if you only need
+point estimates on a large participant table).
 
 ## Compare treatments
 
@@ -146,85 +149,108 @@ days_outside <- avg_comparisons(
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
   state_sets = list(outside_hospital = c("1", "2")),
-  times = 1:28
+  times = 1:28,
+  seed = 2026
 )
 days_outside
 ```
 
 `estimate` is the expected number of days outside hospital during the 28
-days under treatment minus the number under control. With
-`estimand = "sop"`, the default, `avg_comparisons()` compares the
-probabilities on each day instead, and `comparison = "ratio"` gives ratios
-instead of differences.
+days under treatment minus the number under control, together with its 95%
+confidence interval. With `estimand = "sop"`, the default, `avg_comparisons()`
+compares the probabilities on each day instead, and `comparison = "ratio"`
+gives ratios instead of differences.
+
+`plot_sops()` draws the estimated probabilities and their confidence bands.
+Each panel is one state; the line type shows the treatment.
+
+```{r plot-sops, fig.height = 5.5, fig.alt = "Eight panels, one per state, each showing the probability of that state on days 1 to 28 with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1 rises over follow-up and is higher under treatment, while the probabilities of the hospital states fall faster under treatment."}
+plot_sops(probabilities, facet_var = "state", linetype_var = "tx") +
+  ggplot2::labs(x = "Day", y = "State occupancy probability")
+```
 
 ## Confidence intervals
 
-`inferences()` adds standard errors and confidence intervals to any of these
-results. By default it uses multivariate-normal coefficient simulation
-(`method = "mvn"`), which works for every frequentist model. For first-order,
-proportional-odds models fitted with `engine = "orm"` or `"vglm"`,
-`method = "delta"` calculates them from formulas (the delta method), without
-random draws, so it is fast and gives the same answer every time.
+By default (`ci = TRUE`), all six prediction and comparison functions
+(`sops()`, `avg_sops()`, `state_time()`, `avg_state_time()`, `comparisons()`,
+and `avg_comparisons()`) compute standard errors and 95% confidence intervals by
+simulating model coefficients from their multivariate normal distribution
+(`method = "mvn"`). They use 4,096 quasi-Monte Carlo draws by default
+(`n_draws = NULL`), which stabilizes standard errors and confidence limits with
+far less simulation noise than independent random draws. This works for every
+frequentist model,
+including partial proportional-odds and second-order models. For
+per-participant calls (`sops()`, `state_time()`, and `comparisons()`), the
+default `return_draws = FALSE` deduplicates identical profiles and processes
+them in memory-bounded chunks (`mostr.posterior_working_bytes`) so large
+participant tables stay fast and lean; pass `ci = FALSE` whenever you only need
+point estimates or plan to pipe into `inferences()`.
+
+On averaged summaries (`avg_sops()`, `avg_state_time()`, and
+`avg_comparisons()`), these default MVN simulation intervals measure
+**conditional variance**: they account for uncertainty in the estimated model
+coefficients while treating the participants' starting states and covariates as
+given. By contrast, `inferences(method = "delta")` defaults to **unconditional
+variance** on averages, and `method = "bootstrap"` and `"fwb"` likewise capture
+participant-sampling uncertainty.
+
+By default, the simulation interval runs from the 2.5% to the 97.5% quantile of
+the draws (a percentile interval), and no p-value is reported, as in the
+marginaleffects package. A p-value from a test cannot always be made to agree
+with a percentile interval: the test could reject the null while the interval
+contains it. If you need a p-value, pass `conf_type = "wald"`: the interval is
+then the estimate plus or minus 1.96 standard errors, and the test of the null
+(`null = "auto"` tests 0 for differences and 1 for ratios) uses the same
+standard error, so p < 0.05 exactly when the 95% interval excludes the null.
+With `return_draws = TRUE`, `get_draws()` returns the individual draws so you
+can compute any other summary yourself.
+
+If you want a different inference method — analytical intervals
+(`method = "delta"`), the participant bootstrap (`method = "bootstrap"`), or
+the fractional weighted bootstrap (`method = "fwb"`) — set `ci = FALSE` on the
+prediction call to compute point estimates only, and pass the result to
+`inferences()`. For first-order, full proportional-odds models fitted with
+`engine = "orm"` or `"vglm"`, `method = "delta"` calculates intervals from
+formulas, without random draws, so it is fast and gives the same answer every
+time:
 
 ```{r intervals}
-days_outside_ci <- inferences(days_outside, method = "delta")
-days_outside_ci[, c("estimate", "std.error", "conf.low", "conf.high", "p.value")]
+days_outside_pt <- avg_comparisons(
+  fit,
+  variables = list(tx = c(0, 1)),
+  estimand = "time_in_state",
+  state_sets = list(outside_hospital = c("1", "2")),
+  times = 1:28,
+  ci = FALSE
+)
+days_outside_delta <- inferences(days_outside_pt, method = "delta")
+days_outside_delta[, c("estimate", "std.error", "conf.low", "conf.high", "p.value")]
 ```
-
-`conf.low` and `conf.high` are the limits of the 95% confidence interval. For
-comparisons, `inferences()` also tests whether the difference is 0 and
-reports the p-value.
 
 The `vcov` argument of `inferences(method = "delta")` chooses which uncertainty
 the interval describes:
 
-- **Unconditional variance**, `vcov = "unconditional"`, is the default for
-  averages. It accounts for the uncertainty in the estimated model
-  coefficients and also for which participants happened to be sampled, and for
-  their role in estimating the coefficients. The interval describes the
-  average in the population that the participants come from.
+- **Unconditional variance**, `vcov = "unconditional"`, is the default in
+  `inferences(method = "delta")` for averages. It accounts for the uncertainty
+  in the estimated model coefficients and also for which participants happened
+  to be sampled, and for their role in estimating the coefficients. The
+  interval describes the average in the population that the participants come
+  from.
 - **Conditional variance**, `vcov = "conditional"`, accounts for the
   uncertainty in the coefficients but treats the participants' starting states
-  and covariates as given. The interval describes the average for these
-  particular participants.
+  and covariates as given — the same target as the default MVN simulation
+  intervals on `avg_sops()`, `avg_state_time()`, and `avg_comparisons()`. The
+  interval describes the average for these particular participants.
 
 The point estimate is the same either way. Here the two intervals are almost
 identical; they differ more for SOPs early in follow-up, which depend
 strongly on the participants' starting states.
 
 ```{r conditional}
-inferences(days_outside, method = "delta", vcov = "conditional")[
+inferences(days_outside_pt, method = "delta", vcov = "conditional")[
   , c("estimate", "std.error", "conf.low", "conf.high")
 ]
 ```
-
-The same call adds intervals to the probabilities, and `plot_sops()` draws
-them. Each panel is one state; the line type shows the treatment.
-
-```{r plot-sops, fig.height = 5.5, fig.alt = "Eight panels, one per state, each showing the probability of that state on days 1 to 28 with a solid line for control, a dotted line for treatment and shaded 95% confidence bands. The probability of state 1 rises over follow-up and is higher under treatment, while the probabilities of the hospital states fall faster under treatment."}
-probabilities_ci <- inferences(probabilities, method = "delta")
-
-plot_sops(probabilities_ci, facet_var = "state", linetype_var = "tx") +
-  ggplot2::labs(x = "Day", y = "State occupancy probability")
-```
-
-The delta method is available for first-order, proportional-odds models
-fitted with `engine = "orm"` or `"vglm"`. For any frequentist model,
-including partial proportional-odds and second-order models, `inferences()`
-provides simulation (`method = "mvn"`, the default) and two kinds of bootstrap
-(`method = "bootstrap"` and `method = "fwb"`).
-
-These methods recompute the result many times, once per draw. By default,
-the interval runs from the 2.5% to the 97.5% quantile of those values (a
-percentile interval), and no p-value is reported, as in the marginaleffects
-package. A p-value from a test cannot always be made to agree with a
-percentile interval: the test could reject the null while the interval
-contains it. If you need a p-value, use `conf_type = "wald"`. The interval is
-then the estimate plus or minus 1.96 standard errors, where the standard
-error is the standard deviation of the draws, and the test of the null uses
-the same standard error, so p < 0.05 exactly when the 95% interval excludes
-the null. With `return_draws = TRUE`, `get_draws()` returns the draws, so you
-can also compute the percentile interval or any other summary yourself.
 
 ## Where to go next
 
@@ -263,8 +289,8 @@ unconditional variance and compares treatments for each participant with
 bootstrap, including comparisons within subgroups.
 
 **How do I fit a Bayesian model?**
-[The Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html) uses `engine = "borm"`, whose results carry
-posterior intervals without an `inferences()` step.
+[The Bayesian article](https://scjohannes.github.io/mostr/articles/bayesian-rmsb-sops.html) uses `engine = "borm"`, whose results summarize posterior
+draws directly instead of simulating coefficients from a normal approximation.
 
 The package website answers
 [frequently asked questions](https://scjohannes.github.io/mostr/articles/faq.html),

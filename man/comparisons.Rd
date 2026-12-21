@@ -18,10 +18,13 @@ comparisons(
   target_times = NULL,
   time_unit = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
+  null = "auto",
   return_draws = FALSE,
   ...
 )
@@ -101,18 +104,43 @@ inside \code{cluster()} of the model formula, usually the participant ID, so
 \code{newdata} must contain that column, with values that were in the fitted
 data.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
-\code{NULL} to use all stored draws.}
+\item{ci}{Logical. For frequentist models (\code{orm}, \code{vglm}), compute
+conditional-variance confidence intervals directly via multivariate-normal
+coefficient simulation (\code{TRUE}, the default), or return point estimates
+only (\code{FALSE}, faster and lower-memory for large per-profile tables).
+Passing \code{ci = FALSE} for \code{borm} is an error because Bayesian point
+estimates are summarized from posterior draws.}
 
-\item{seed}{Optional random seed for reproducible posterior draw sampling.}
+\item{n_draws}{Number of simulation or posterior draws. \code{NULL} (the default)
+uses \code{4096} low-discrepancy multivariate normal draws for frequentist
+models and all stored posterior draws for \code{borm}. Pass a single whole
+number of at least 2 to choose another draw count for frequentist models,
+or a positive whole number to subsample a large \code{borm} posterior (for
+example, more than 4,000 draws).}
+
+\item{seed}{Optional random seed for reproducible draw sampling. Restores
+the caller's RNG state on exit.}
 
 \item{posterior_summary}{Summary used for \code{borm} posterior comparison draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
+\item{conf_level}{Confidence level for frequentist confidence intervals or
+\code{borm} posterior intervals (default \code{0.95}).}
 
-\item{return_draws}{Logical. For \code{borm}, store the posterior draws of each
-comparison for extraction with \code{\link[=get_draws]{get_draws()}}.}
+\item{conf_type}{Type of frequentist confidence interval when \code{ci = TRUE}:
+\code{"auto"} (default, uses percentile intervals \code{"perc"}), \code{"perc"}, or
+\code{"wald"}. Ignored with a warning for \code{borm} models.}
+
+\item{null}{Hypothesis value for Wald null tests on frequentist models,
+matching \code{null} in \code{\link[=inferences]{inferences()}}. \code{"auto"} (default) tests against \code{0} for
+\code{comparison = "difference"} and \code{1} for \code{comparison = "ratio"} when
+\code{conf_type = "wald"}; with default percentile intervals (\code{conf_type = "auto"}
+or \code{"perc"}), no test is added and supplying an explicit numeric \code{null}
+warns. Pass \code{NULL} for no test. Bayesian \code{borm} results are never tested.}
+
+\item{return_draws}{Logical. If \code{TRUE}, store individual simulation or
+posterior draws of each comparison for extraction with \code{\link[=get_draws]{get_draws()}}.
+Defaults to \code{FALSE}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
 names and states recorded by \code{\link[=mostm]{mostm()}} can't be given here; see the
@@ -134,8 +162,13 @@ contrast is a \code{"difference"} or a \code{"ratio"}.}
 observed. The compared variable keeps the profile's observed value, so
 results can be summarized, for example, among treated participants.}
 \item{estimate}{The comparison for this profile.}
-\item{conf.low, conf.high, std.error}{For \code{borm} fits, posterior
-summaries of the comparison.}
+\item{conf.low, conf.high, std.error}{When \code{ci = TRUE} (or for \code{borm}
+fits), simulation or posterior summaries of the comparison. With
+\code{conf_type = "wald"} and a non-\code{NULL} \code{null}, \code{statistic}, \code{p.value}, and
+\code{s.value} are also included.}
+
+For frequentist models with \code{ci = TRUE}, the returned object also carries
+attributes \code{n_draws}, \code{n_successful}, and \code{n_crossed_draws}.
 }
 \description{
 Computes a separate contrast for every prediction profile. Each profile, by
@@ -160,7 +193,11 @@ For differences and time benefit, the mean of these comparisons over the
 profiles equals the \code{\link[=avg_comparisons]{avg_comparisons()}} estimate. For ratios it does not,
 because \code{\link[=avg_comparisons]{avg_comparisons()}} divides averaged probabilities.
 
-For frequentist models, pass the result to \code{\link[=inferences]{inferences()}}. Because each
+For frequentist models, \code{ci = TRUE} (the default) computes
+conditional-variance confidence intervals directly via multivariate-normal
+coefficient simulation (\code{method = "mvn"}). Set \code{ci = FALSE} for point
+estimates only, or pass the result to \code{\link[=inferences]{inferences()}} to replace them with
+another method. Because each
 profile's starting state and covariates are held as given, every method
 reflects uncertainty in the model coefficients only (conditional variance):
 \code{method = "mvn"} (the default) and \code{method = "fwb"} predict every profile
@@ -183,10 +220,14 @@ with \code{posterior_summary = "median"}.
 
 The result has one row per profile, visit (for SOPs), state set, and
 comparison level, plus a column for each profile variable. Requesting fewer
-\code{times}, fewer state sets, or fewer profiles reduces its size. Interval
-calculations keep every draw of every row, so \code{\link[=inferences]{inferences()}} stops before
-drawing when \code{n_draws} times the number of rows exceeds the option
-\code{mostr.max_sops_draw_cells} (50 million by default, about 400 MB).
+\code{times}, fewer state sets, or fewer profiles reduces its size. For
+frequentist MVN and Bayesian \code{borm} intervals with \code{return_draws = FALSE}
+(the default), identical prediction profiles are deduplicated and processed
+in chunks sized to \code{mostr.posterior_working_bytes} so memory stays bounded.
+When \code{return_draws = TRUE}, or for \code{method = "fwb"}, every draw of every row
+is kept in memory, so the call stops before drawing when \code{n_draws} times the
+number of rows exceeds \code{mostr.max_sops_draw_cells} (50 million by default,
+about 400 MB).
 }
 \section{Choosing visits}{
 
@@ -258,33 +299,31 @@ fit <- mostm(
 participants <- model_data[model_data$time == 1, ][1:3, ]
 
 # For each participant, treatment minus control in the probability of being
-# outside hospital on each day, with intervals from 20 draws of the
-# coefficients; use 1000 or more in an analysis
+# outside hospital on each day, with default multivariate-normal intervals
+# (20 draws here for speed; leave n_draws = NULL for the default 4096 draws
+# in an analysis)
 home_difference <- comparisons(
   fit,
   newdata = participants,
   variables = list(tx = c(0, 1)),
   state_sets = list(home = c("1", "2")),
-  times = 1:14
-)
-home_difference <- inferences(
-  home_difference,
-  method = "mvn",
+  times = 1:14,
   n_draws = 20,
   seed = 1
 )
 home_difference[home_difference$time == 14, ]
 
 # The difference in expected days outside hospital over days 1 to 14
-days_difference <- comparisons(
+comparisons(
   fit,
   newdata = participants,
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
   state_sets = list(home = c("1", "2")),
-  times = 1:14
+  times = 1:14,
+  n_draws = 20,
+  seed = 1
 )
-inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 
 # The same difference for every fitted participant, averaged within groups of
 # participants with the same starting state
@@ -294,7 +333,9 @@ comparisons(
   estimand = "time_in_state",
   state_sets = list(home = c("1", "2")),
   by = "yprev",
-  times = 1:14
+  times = 1:14,
+  n_draws = 20,
+  seed = 1
 )
 
 }

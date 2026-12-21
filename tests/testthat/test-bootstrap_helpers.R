@@ -328,14 +328,6 @@ test_that("parallel helpers restore every level of a nested future plan after an
         workers = 2,
         packages = character(0)
       )
-    },
-    simulation = function() {
-      mostr:::apply_sop_simulation_draws(
-        n_draws = 1,
-        analysis_fn = function(i) stop("boom"),
-        workers = 2,
-        packages = character(0)
-      )
     }
   )
 

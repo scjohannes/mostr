@@ -46,7 +46,7 @@ test_that("delta inference refuses a cluster that does not group rows by patient
   for (engine in c("orm", "vglm")) {
     fit <- cluster_alignment_fits(engine)
     fitted <- markov_model_data(fit)
-    base <- avg_sops(fit, times = 1:4)
+    base <- avg_sops(fit, times = 1:4, ci = FALSE)
 
     # The data reordered after the fit: the IDs no longer line up with the
     # fitting rows, so the scores of different patients would be summed.
@@ -146,7 +146,7 @@ test_that("a pre-NA cluster vector aligns with orm fits that used na.delete", {
     mostr:::get_vcov_robust(fit, cluster = data$id),
     mostr:::get_vcov_robust(fit, cluster = ~id)
   )
-  base <- avg_sops(fit, times = 1:4)
+  base <- avg_sops(fit, times = 1:4, ci = FALSE)
   expect_equal(
     inferences(base, method = "delta", cluster = data$id)$std.error,
     inferences(base, method = "delta")$std.error
@@ -169,7 +169,7 @@ test_that("a pre-NA cluster vector aligns with vglm fits that used na.delete", {
   expect_lt(stats::nobs(raw, type = "lm"), nrow(data))
 
   expect_equal(mostr:::robcov_vglm(raw, cluster = data$id)$var, stats::vcov(fit))
-  base <- avg_sops(fit, times = 1:4)
+  base <- avg_sops(fit, times = 1:4, ci = FALSE)
   expect_equal(
     inferences(base, method = "delta", cluster = data$id)$std.error,
     inferences(base, method = "delta")$std.error

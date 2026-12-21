@@ -253,10 +253,21 @@ check_inference_setting <- function(setting) {
   random_state <- function() get(".Random.seed", envir = globalenv())
   set.seed(99)
   before <- random_state()
-  a <- inference_run(point, setting, null = percentile_null)
+  a <- inference_run(
+    point,
+    setting,
+    null = percentile_null,
+    return_draws = draw_method
+  )
   expect_identical(random_state(), before, label = paste(label, "N4 random state"))
 
-  b <- inference_run(point, setting, conf_level = 0.8, null = percentile_null)
+  b <- inference_run(
+    point,
+    setting,
+    conf_level = 0.8,
+    null = percentile_null,
+    return_draws = draw_method
+  )
   c <- inference_run(
     point,
     setting,

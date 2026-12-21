@@ -40,7 +40,7 @@ same_rows_tolerance <- 1e-10
 change_results <- function(cell, fit, id_back = identity) {
   args <- grid_public_args(cell)
   time_map <- grid_time_map(cell)
-  call <- function(fun, ...) do.call(fun, c(list(fit, ...), args))
+  call <- function(fun, ...) do.call(fun, c(list(fit, ci = FALSE, ...), args))
   each <- as.data.frame(call(sops))
   each$id <- id_back(each$id)
   average <- call(avg_sops, variables = change_treatments)
@@ -187,12 +187,12 @@ check_treatment_coding <- function(cell) {
   args <- grid_public_args(cell)
   keys <- c("tx", "time", "state")
   summaries <- function(fit, variables, back) {
-    average <- do.call(avg_sops, c(list(fit, variables = variables), args))
+    average <- do.call(avg_sops, c(list(fit, variables = variables, ci = FALSE), args))
     with_se <- as.data.frame(inferences(average, method = "delta", vcov = "conditional"))
     with_se$tx <- back(with_se$tx)
     benefit <- do.call(
       avg_comparisons,
-      c(list(fit, variables = variables, estimand = "time_benefit"), args)
+      c(list(fit, variables = variables, estimand = "time_benefit", ci = FALSE), args)
     )
     list(average = with_se, benefit = benefit$estimate)
   }
@@ -233,7 +233,7 @@ check_unused_column <- function(cell) {
   time_map <- grid_time_map(cell)
   each <- as.data.frame(do.call(
     state_time,
-    c(list(fit, variables = change_treatments, time_map = time_map), args)
+    c(list(fit, variables = change_treatments, time_map = time_map, ci = FALSE), args)
   ))
   expect_false(anyNA(each$estimate), label = label)
   means <- stats::aggregate(each["estimate"], each[c("tx", "state_set")], mean)
@@ -243,7 +243,7 @@ check_unused_column <- function(cell) {
     label = paste(label, "mean of state_time()")
   )
   totals <- mostr:::time_in_state(
-    do.call(sops, c(list(fit), args)),
+    do.call(sops, c(list(fit, ci = FALSE), args)),
     state_sets = "1",
     time_map = time_map
   )
@@ -256,7 +256,7 @@ check_unused_column <- function(cell) {
   average <- function(newdata) {
     do.call(
       avg_sops,
-      c(list(grid_fit(cell), newdata = newdata, variables = change_treatments), args)
+      c(list(grid_fit(cell), newdata = newdata, variables = change_treatments, ci = FALSE), args)
     )
   }
   expect_lt(
@@ -284,8 +284,8 @@ check_weights_against_duplicates <- function(cell) {
   profiles <- grid_profiles(cell)
   expect_lt(
     grid_gap(
-      do.call(sops, c(list(weighted_fit, newdata = profiles), args)),
-      do.call(sops, c(list(duplicated_fit, newdata = profiles), args)),
+      do.call(sops, c(list(weighted_fit, newdata = profiles, ci = FALSE), args)),
+      do.call(sops, c(list(duplicated_fit, newdata = profiles, ci = FALSE), args)),
       c("rowid", "time", "state")
     ),
     refit_tolerance,
@@ -294,7 +294,7 @@ check_weights_against_duplicates <- function(cell) {
 
   each <- as.data.frame(do.call(
     sops,
-    c(list(weighted_fit, variables = change_treatments), args)
+    c(list(weighted_fit, variables = change_treatments, ci = FALSE), args)
   ))
   data <- grid_cell_data(cell)
   weight <- data$w[match(each$id, data$id)]
@@ -307,7 +307,7 @@ check_weights_against_duplicates <- function(cell) {
   expect_lt(
     grid_gap(
       weighted_mean,
-      do.call(avg_sops, c(list(duplicated_fit, variables = change_treatments), args)),
+      do.call(avg_sops, c(list(duplicated_fit, variables = change_treatments, ci = FALSE), args)),
       c("tx", "time", "state")
     ),
     refit_tolerance,

@@ -41,7 +41,8 @@ replay_spline_avg_sops <- function(object, model) {
     variables = avg_args$variables,
     # Stored averages use `by = NULL` for the overall average.
     by = avg_args$by %||% TRUE,
-    times = avg_args$times
+    times = avg_args$times,
+    ci = FALSE
   )
 }
 
@@ -148,7 +149,8 @@ test_that("penalized orm previous-state splines support delta inference", {
   avg <- avg_sops(
     fit,
     variables = list(tx = c(0, 1)),
-    times = 1:3
+    times = 1:3,
+    ci = FALSE
   )
 
   plan <- delta_compile_plan(

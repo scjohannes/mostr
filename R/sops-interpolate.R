@@ -713,21 +713,21 @@ warn_missing_interpolation_draws <- function(x) {
     return(invisible(NULL))
   }
 
-  if (identical(attr(x, "method"), "posterior")) {
-    warning(
-      "`interpolate_sops()` found uncertainty columns but no stored posterior ",
-      "draws. It will interpolate interval endpoints. For draw-level ",
-      "interpolation, rerun `sops()` or `avg_sops()` with `return_draws = TRUE`.",
-      call. = FALSE
-    )
-  } else {
-    warning(
-      "`interpolate_sops()` found uncertainty columns but no stored draws. ",
-      "It will interpolate interval endpoints. For draw-level interpolation, ",
-      "rerun `inferences(..., return_draws = TRUE)`.",
-      call. = FALSE
-    )
-  }
+  method <- attr(x, "method")
+  hint <- missing_draws_hint(
+    method = method,
+    prediction_fns = "`sops()` or `avg_sops()`",
+    capitalize = FALSE
+  )
+  warning(
+    "`interpolate_sops()` found uncertainty columns but no stored ",
+    if (identical(method, "posterior")) "posterior " else "",
+    "draws. It will interpolate interval endpoints. For draw-level ",
+    "interpolation, ",
+    hint,
+    ".",
+    call. = FALSE
+  )
 
   invisible(NULL)
 }
@@ -821,6 +821,78 @@ combine_baseline_anchor_draws <- function(anchors, draw_ids) {
     anchor$draw_id <- draw_ids[i]
     anchor
   }))
+}
+
+# Precompute baseline anchor, extra starting states, and target grid once so
+# draw-batch interpolation in MVN fallbacks can call
+# `interpolate_sop_draws()` directly without re-interpolating point estimates.
+prepare_sop_draw_interpolation <- function(
+  x,
+  time_map,
+  target_times = NULL,
+  baseline_time = 0
+) {
+  tm <- standardize_time_map(time_map)
+  real_time <- map_sop_time_values(x$time, tm)
+  mapped_range <- range(real_time)
+
+  use_baseline <- !is.null(baseline_time)
+  if (use_baseline) {
+    if (
+      !is.numeric(baseline_time) ||
+        length(baseline_time) != 1L ||
+        is.na(baseline_time) ||
+        !is.finite(baseline_time)
+    ) {
+      mostr_abort(
+        "`baseline_time` must be a single finite numeric value or `NULL`."
+      )
+    }
+    if (baseline_time >= mapped_range[1L]) {
+      mostr_abort(
+        "`baseline_time` must be earlier than the earliest mapped SOP time."
+      )
+    }
+  }
+
+  lower <- if (use_baseline) baseline_time else mapped_range[1L]
+  upper <- mapped_range[2L]
+  if (is.null(target_times)) {
+    target_times <- sort(unique(c(
+      if (use_baseline) baseline_time else NULL,
+      real_time
+    )))
+  }
+  target_times <- validate_sop_xout(target_times, lower, upper)
+
+  anchor <- NULL
+  anchor_states <- NULL
+  extra_states <- character()
+  if (use_baseline) {
+    work <- x
+    work$.sop_real_time <- real_time
+    for (column in sop_test_cols(x)) {
+      work[[column]] <- NULL
+    }
+    anchor_states <- real_time_anchor_states(work)
+    extra_states <- setdiff(anchor_states, fitted_state_labels(work))
+    work <- add_zero_state_rows(
+      work,
+      extra_states,
+      anchor_states,
+      sop_measure_cols(work)
+    )
+    anchor <- empirical_baseline_anchor(work, baseline_time, anchor_states)
+  }
+
+  list(
+    time_map = tm,
+    target_times = target_times,
+    anchor = anchor,
+    extra_states = extra_states,
+    anchor_states = anchor_states,
+    follow_up = max(target_times) - min(target_times)
+  )
 }
 
 interpolate_sop_draws <- function(
@@ -1085,13 +1157,16 @@ interpolated_ci_from_draws <- function(
 #' # The day of each visit
 #' day_of_visit <- c("1" = 3, "2" = 7, "3" = 14, "4" = 28)
 #'
-#' # SOPs at the four visits under control and under treatment, with
-#' # intervals from 50 draws of the coefficients
-#' visit_sops <- inferences(
-#'   avg_sops(fit, variables = list(tx = c(0, 1)), times = factor(1:4)),
-#'   method = "mvn",
+#' # SOPs at the four visits under control and under treatment, retaining 50
+#' # draws of the coefficients so interpolation propagates draw-level
+#' # uncertainty
+#' visit_sops <- avg_sops(
+#'   fit,
+#'   variables = list(tx = c(0, 1)),
+#'   times = factor(1:4),
 #'   n_draws = 50,
-#'   seed = 1
+#'   seed = 1,
+#'   return_draws = TRUE
 #' )
 #'
 #' # SOPs on every day from 0 to 28, joining the visits by straight lines.

@@ -18,10 +18,13 @@ avg_comparisons(
   target_times = NULL,
   time_unit = NULL,
   include_re = FALSE,
-  n_draws = 100L,
+  ci = TRUE,
+  n_draws = NULL,
   seed = NULL,
   posterior_summary = c("mean", "median"),
   conf_level = 0.95,
+  conf_type = "auto",
+  null = "auto",
   return_draws = FALSE,
   ...
 )
@@ -120,18 +123,42 @@ inside \code{cluster()} of the model formula, usually the participant ID, so
 \code{newdata} must contain that column, with values that were in the fitted
 data.}
 
-\item{n_draws}{Integer number of posterior draws to sample for \code{borm}, or
-\code{NULL} to use all stored draws.}
+\item{ci}{Logical. For frequentist models (\code{orm}, \code{vglm}), compute
+conditional-variance confidence intervals directly via multivariate-normal
+coefficient simulation (\code{TRUE}, the default), or return point estimates
+only (\code{FALSE}, faster and lower-memory for large per-profile tables).
+Passing \code{ci = FALSE} for \code{borm} is an error because Bayesian point
+estimates are summarized from posterior draws.}
 
-\item{seed}{Optional random seed for reproducible posterior draw sampling.}
+\item{n_draws}{Number of simulation or posterior draws. \code{NULL} (the default)
+uses \code{4096} low-discrepancy multivariate normal draws for frequentist
+models and all stored posterior draws for \code{borm}. Pass a single whole
+number of at least 2 to choose another draw count for frequentist models,
+or a positive whole number to subsample a large \code{borm} posterior (for
+example, more than 4,000 draws).}
+
+\item{seed}{Optional random seed for reproducible draw sampling. Restores
+the caller's RNG state on exit.}
 
 \item{posterior_summary}{Summary used for \code{borm} posterior comparison draws:
 \code{"mean"} or \code{"median"}.}
 
-\item{conf_level}{Confidence level for \code{borm} posterior intervals.}
+\item{conf_level}{Confidence level for frequentist confidence intervals or
+\code{borm} posterior intervals (default \code{0.95}).}
 
-\item{return_draws}{Logical. For \code{borm}, store posterior comparison draws.
-Frequentist uncertainty draws are stored by \code{\link[=inferences]{inferences()}}.}
+\item{conf_type}{Type of frequentist confidence interval when \code{ci = TRUE}:
+\code{"auto"} (default, uses percentile intervals \code{"perc"}), \code{"perc"}, or
+\code{"wald"}. Ignored with a warning for \code{borm} models.}
+
+\item{null}{Hypothesis value for Wald null tests on frequentist models,
+matching \code{null} in \code{\link[=inferences]{inferences()}}. \code{"auto"} (default) tests against \code{0} for
+\code{comparison = "difference"} and \code{1} for \code{comparison = "ratio"} when
+\code{conf_type = "wald"}; with default percentile intervals (\code{conf_type = "auto"}
+or \code{"perc"}), no test is added and supplying an explicit numeric \code{null}
+warns. Pass \code{NULL} for no test. Bayesian \code{borm} results are never tested.}
+
+\item{return_draws}{Logical. If \code{TRUE}, store simulation or posterior
+comparison draws for \code{\link[=get_draws]{get_draws()}}. Defaults to \code{FALSE}.}
 
 \item{...}{Additional arguments reserved for future extensions. The column
 names and states recorded by \code{\link[=mostm]{mostm()}} can't be given here; see the
@@ -139,7 +166,16 @@ section "Settings taken from the fit".}
 }
 \value{
 A data frame of class \code{markov_avg_comparisons}, or, with
-\code{by = FALSE}, of class \code{markov_comparisons}.
+\code{by = FALSE}, of class \code{markov_comparisons}. When \code{ci = TRUE} (the default
+for frequentist models) or for \code{borm} fits, \code{std.error}, \code{conf.low}, and
+\code{conf.high} are included (along with \code{statistic}, \code{p.value}, and \code{s.value}
+for frequentist Wald intervals with non-\code{NULL} \code{null}). For frequentist
+models, the default intervals reflect conditional variance (model
+coefficient uncertainty holding the averaged profiles fixed) and the object
+carries attributes \code{n_draws}, \code{n_successful}, and \code{n_crossed_draws}. Pass
+the result to \code{\link[=inferences]{inferences()}} to replace frequentist intervals with another
+method (such as unconditional variance via \code{method = "delta"},
+\code{"bootstrap"}, or \code{"fwb"}).
 }
 \description{
 Computes average contrasts between counterfactual state occupancy summaries.
@@ -157,14 +193,16 @@ The average gives every profile the same weight. Case weights given to
 average, so the result is not the same as repeating each participant according
 to their weight.
 
-Frequentist uncertainty follows the existing package workflow:
-\code{avg_comparisons(...) |> inferences(...)}. For first-order full
-proportional-odds frequentist models, \code{inferences(method = "delta")} also
-provides analytical intervals for differences in SOPs or time in state (with
-\code{vcov = "unconditional"} by default for averages, or \code{vcov = "conditional"}
-when \code{newdata} is supplied or models use case weights). Bayesian \code{borm}
-models use their posterior SOP draws directly and therefore return
-uncertainty from \code{avg_comparisons()}.
+For frequentist models, \code{ci = TRUE} (the default) adds conditional-variance
+confidence intervals via multivariate-normal coefficient simulation
+(\code{method = "mvn"}). Set \code{ci = FALSE} for point estimates only, or pass the
+result to \code{\link[=inferences]{inferences()}} to replace them with another method. For
+first-order full proportional-odds frequentist models,
+\code{inferences(method = "delta")} provides analytical intervals for differences
+in SOPs or time in state (with \code{vcov = "unconditional"} by default for
+averages, or \code{vcov = "conditional"} when \code{newdata} is supplied or models use
+case weights). Bayesian \code{borm} models use their posterior SOP draws directly
+and therefore return uncertainty from \code{avg_comparisons()}.
 }
 \section{Choosing visits}{
 
@@ -233,25 +271,28 @@ fit <- mostm(
 )
 
 # Average effect of treatment on the expected days outside hospital and in
-# hospital over days 1 to 14, with intervals from 20 draws of the
-# coefficients; use 1000 or more in an analysis
-days_difference <- avg_comparisons(
+# hospital over days 1 to 14, with default multivariate-normal intervals
+# (20 draws here for speed; leave n_draws = NULL for the default 4096 draws
+# in an analysis)
+avg_comparisons(
   fit,
   variables = list(tx = c(0, 1)),
   estimand = "time_in_state",
   state_sets = list(home = c("1", "2"), hospital = as.character(3:7)),
-  times = 1:14
+  times = 1:14,
+  n_draws = 20,
+  seed = 1
 )
-inferences(days_difference, method = "mvn", n_draws = 20, seed = 1)
 
 # Effect on the probability of death on each day
-death_difference <- avg_comparisons(
+avg_comparisons(
   fit,
   variables = list(tx = c(0, 1)),
   state_sets = list(dead = "8"),
-  times = 1:14
+  times = 1:14,
+  n_draws = 20,
+  seed = 1
 )
-inferences(death_difference, method = "mvn", n_draws = 20, seed = 1)
 
 # Time benefit: for each day, the probability that a state drawn from the
 # treatment distribution is better than one drawn independently from the
@@ -261,7 +302,9 @@ avg_comparisons(
   fit,
   variables = list(tx = c(0, 1)),
   estimand = "time_benefit",
-  times = 1:14
+  times = 1:14,
+  n_draws = 20,
+  seed = 1
 )
 
 }

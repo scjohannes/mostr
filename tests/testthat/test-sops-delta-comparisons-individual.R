@@ -28,7 +28,8 @@ test_that("delta intervals difference each profile's SOP derivatives", {
       newdata = case$profiles,
       variables = list(tx = levels),
       state_sets = setting$state_sets,
-      times = 1:4
+      times = 1:4,
+      ci = FALSE
     )
     inferred <- inferences(cmp, method = "delta")
     expect_s3_class(inferred, "markov_comparisons")
@@ -46,7 +47,7 @@ test_that("delta intervals difference each profile's SOP derivatives", {
       profiles
     }))
     ind <- inferences(
-      sops(case$model, newdata = stacked, times = 1:4),
+      sops(case$model, newdata = stacked, times = 1:4, ci = FALSE),
       method = "delta"
     )
     ind_jacobian <- get_jacobian(ind)
@@ -203,9 +204,12 @@ test_that("averaged delta derivatives of each profile match the averages", {
   )
   for (setting in cases) {
     label <- setting$label
-    unit <- inferences(do.call(setting$unit, setting$args), method = "delta")
+    unit <- inferences(
+      do.call(setting$unit, c(setting$args, list(ci = FALSE))),
+      method = "delta"
+    )
     average <- inferences(
-      do.call(setting$average, setting$args),
+      do.call(setting$average, c(setting$args, list(ci = FALSE))),
       method = "delta",
       vcov = "conditional"
     )
@@ -249,7 +253,7 @@ test_that("averaged delta derivatives of each profile match the averages", {
 
   expect_error(
     inferences(
-      state_time(case$model, times = 1:4),
+      state_time(case$model, times = 1:4, ci = FALSE),
       method = "delta",
       vcov = "unconditional"
     ),
@@ -264,7 +268,8 @@ test_that("delta comparison inference keeps its restrictions", {
     case$model,
     newdata = case$profiles,
     variables = list(tx = c(0, 1)),
-    times = 1:4
+    times = 1:4,
+    ci = FALSE
   )
   cmp <- do.call(comparisons, args)
   expect_error(

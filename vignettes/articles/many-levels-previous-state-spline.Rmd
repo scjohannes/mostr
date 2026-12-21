@@ -152,26 +152,39 @@ plot_variogram(
 
 The previous-state column is `yprev`, the default `p_var` of `mostm()`, which
 the fit records. When chaining predictions, mostr substitutes each possible
-previous state into this numeric column, and hence into the spline.
+previous state into this numeric column, and hence into the spline. By default (`ci = TRUE`), `avg_sops()`, `avg_state_time()`, and
+`avg_comparisons()` (as well as their per-participant counterparts) compute 95%
+confidence intervals via quasi-Monte Carlo multivariate-normal simulation
+(`4,096` draws by default). On averaged summaries, these default MVN intervals
+measure **conditional variance** — uncertainty in the estimated model
+coefficients while treating the participants' starting states and covariates as
+given. (Pass `ci = FALSE` for fast point estimates only, especially on large
+per-participant tables.) If you want **unconditional variance** — which also
+accounts for which participants were sampled and their role in estimating the
+coefficients — pass `ci = FALSE` and pipe the result to
+`inferences(method = "delta")` (which defaults to unconditional variance on
+averages) or to `inferences(method = "bootstrap")` or `inferences(method = "fwb")`.
 
 ```{r avg-sops}
 sop_many <- avg_sops(
   fit_many,
   variables = list(tx = c(0, 1)),
-  times = seq_len(FOLLOW_UP)
-) |>
-  inferences(method = "delta", vcov = "unconditional")
+  times = seq_len(FOLLOW_UP),
+  seed = SEED
+)
 ```
 
 With 30 states, two views help. Stacked bars show the whole distribution on
-each day, one panel per arm. Line plots, one panel per state, show how each
+each day, one panel per arm (`show_uncertainty = FALSE` omits draw overlays
+when `return_draws = FALSE`). Line plots, one panel per state, show how each
 state's probability changes over time in each arm.
 
 ```{r plot-sops, fig.height = 8}
 plot_sops(
   sop_many,
   geom = "bar",
-  facet_var = "tx"
+  facet_var = "tx",
+  show_uncertainty = FALSE
 ) +
   scale_x_continuous(breaks = c(1, 7, 14)) +
   labs(
@@ -204,12 +217,9 @@ sop_diff <- avg_comparisons(
   fit_many,
   times = seq_len(FOLLOW_UP),
   variables = list(tx = c(0, 1)),
-  estimand = "sop"
-) |>
-  inferences(
-    method = "delta",
-    vcov = "unconditional"
-  )
+  estimand = "sop",
+  seed = SEED
+)
 
 plot_comparisons(sop_diff, facet_var = "state_set")
 ```
@@ -227,12 +237,9 @@ tis_many <- avg_comparisons(
   fit_many,
   times = seq_len(FOLLOW_UP),
   variables = list(tx = c(0, 1)),
-  estimand = "time_in_state"
-) |>
-  inferences(
-    method = "delta",
-    vcov = "unconditional"
-  )
+  estimand = "time_in_state",
+  seed = SEED
+)
 
 plot_comparisons(tis_many)
 ```
@@ -246,23 +253,21 @@ participant. The daily benefit is the probability that the treated state is bett
 expected number of days benefit: the net number of days on which treatment
 leaves the participant better off. Results are averaged over participants.
 
-Analytical intervals are not yet available for time benefit, so we use
-simulation from the coefficients' multivariate normal distribution
-(`method = "mvn"`, the default). Only 50
-draws are used here to keep the example fast; use more, such as 1,000, in a
-real analysis.
+Because `avg_comparisons()` uses quasi-Monte Carlo multivariate-normal
+simulation by default (`4,096` draws), time benefit gets 95%
+conditional-variance
+confidence intervals directly without a separate `inferences()` call (use
+`ci = FALSE` followed by `inferences(method = "bootstrap")` or `"fwb"` for
+unconditional resampling intervals).
 
 ```{r compare-time-benefit}
 tb_many <- avg_comparisons(
   fit_many,
   times = seq_len(FOLLOW_UP),
   variables = list(tx = c(0, 1)),
-  estimand = "time_benefit"
-) |>
-  inferences(
-    method = "mvn",
-    n_draws = 50
-  )
+  estimand = "time_benefit",
+  seed = SEED
+)
 
 plot_comparisons(tb_many)
 ```

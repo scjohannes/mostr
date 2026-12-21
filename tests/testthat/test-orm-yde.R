@@ -493,9 +493,9 @@ test_that("Track 1 compiled, streamed, pure-R, and slow-loop agree for orm yde (
   }
 
   # Public sops() and avg_sops() work cleanly
-  s1 <- sops(m1, newdata = nd, times = times)
+  s1 <- sops(m1, newdata = nd, times = times, ci = FALSE)
   expect_true(all(is.finite(s1$estimate)))
-  a1 <- avg_sops(m1, newdata = nd, times = times)
+  a1 <- avg_sops(m1, newdata = nd, times = times, ci = FALSE)
   expect_true(all(is.finite(a1$estimate)))
 
   # --- Second-order model with yde and absorbing state 4 ---
@@ -626,7 +626,7 @@ test_that("get_effective_coef_map() is exact for orm yde and delta refuses orm y
     mostr:::delta_validate_full_po_model(m_yde),
     regexp = "yde.*mvn.*bootstrap|proportional-odds"
   )
-  s <- sops(m_yde, newdata = d[d$time == 1L, ][1:3, ], times = 1:3)
+  s <- sops(m_yde, newdata = d[d$time == 1L, ][1:3, ], times = 1:3, ci = FALSE)
   expect_error(
     inferences(s, method = "delta"),
     regexp = "yde|proportional-odds"
@@ -695,7 +695,6 @@ test_that("markov_rms_model_frame() and markov_prepare_stored_data() respect sec
 
 test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public workflows", {
   skip_on_cran() # The pass depends on the seed.
-  skip_if_not_installed("mvtnorm")
   d <- make_orm_yde_panel(n_id = 80L, n_times = 6L)
   nd <- d[d$time == 1L, , drop = FALSE][1:6, , drop = FALSE]
   times <- 1:4
@@ -713,15 +712,15 @@ test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public 
   )
 
   # Point estimation across all public SOP, time-in-state, and comparison APIs
-  s_ind <- sops(m, newdata = nd, times = times)
+  s_ind <- sops(m, newdata = nd, times = times, ci = FALSE)
   expect_s3_class(s_ind, "markov_sops")
   expect_true(all(is.finite(s_ind$estimate)))
 
-  s_avg <- avg_sops(m, newdata = nd, variables = list(tx = c(0, 1)), times = times)
+  s_avg <- avg_sops(m, newdata = nd, variables = list(tx = c(0, 1)), times = times, ci = FALSE)
   expect_s3_class(s_avg, "markov_avg_sops")
   expect_true(all(is.finite(s_avg$estimate)))
 
-  st_ind <- state_time(m, newdata = nd, times = times, state_sets = list(good = 1:2, dead = 4))
+  st_ind <- state_time(m, newdata = nd, times = times, state_sets = list(good = 1:2, dead = 4), ci = FALSE)
   expect_s3_class(st_ind, "markov_state_time")
   expect_true(all(is.finite(st_ind$estimate)))
 
@@ -730,7 +729,8 @@ test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public 
     newdata = nd,
     variables = list(tx = c(0, 1)),
     times = times,
-    state_sets = list(good = 1:2, dead = 4)
+    state_sets = list(good = 1:2, dead = 4),
+    ci = FALSE
   )
   expect_s3_class(st_avg, "markov_avg_state_time")
   expect_true(all(is.finite(st_avg$estimate)))
@@ -740,7 +740,8 @@ test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public 
     newdata = nd,
     variables = list(tx = c(0, 1)),
     times = times,
-    state_sets = list(good = 1:2)
+    state_sets = list(good = 1:2),
+    ci = FALSE
   )
   expect_s3_class(cmp_ind, "markov_comparisons")
   expect_true(all(is.finite(cmp_ind$estimate)))
@@ -751,7 +752,8 @@ test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public 
     variables = list(tx = c(0, 1)),
     estimand = "time_in_state",
     times = times,
-    state_sets = list(good = 1:2)
+    state_sets = list(good = 1:2),
+    ci = FALSE
   )
   expect_s3_class(cmp_avg, "markov_avg_comparisons")
   expect_true(all(is.finite(cmp_avg$estimate)))
@@ -761,7 +763,8 @@ test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public 
     newdata = nd,
     variables = list(tx = c(0, 1)),
     estimand = "time_benefit",
-    times = times
+    times = times,
+    ci = FALSE
   )
   expect_s3_class(cmp_tb, "markov_avg_comparisons")
   expect_true(all(is.finite(cmp_tb$estimate)))
@@ -812,7 +815,7 @@ test_that("mostm(engine = 'orm') with yde/ytrans works end-to-end across public 
     yde = ~tx,
     ytrans = function(y) as.numeric(y)
   )
-  avg_simple <- avg_sops(m_simple, variables = list(tx = c(0, 1)), times = 1:3)
+  avg_simple <- avg_sops(m_simple, variables = list(tx = c(0, 1)), times = 1:3, ci = FALSE)
   boot_res <- inferences(avg_simple, method = "bootstrap", n_draws = 4, seed = 99)
   expect_identical(attr(boot_res, "method"), "bootstrap")
   expect_equal(attr(boot_res, "n_successful"), 4L)

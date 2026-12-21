@@ -109,7 +109,7 @@ jobs:
           grep -E -- "g\\+\\+.*-fsanitize=${SANITIZER}.* -shared .*mostr\\.so" "$log"
       - name: Run native and recursion tests
         run: |
-          Rscript -e 'testthat::test_local(".", filter = "sops-native|sops-delta|sops-hmisc-equivalence|orm-fast-path|sops-rmsb-second-order|sops-perf-parity", load_package = "installed", stop_on_failure = TRUE)'
+          Rscript -e 'testthat::test_local(".", filter = "sops-native|sops-delta|sops-hmisc-equivalence|orm-fast-path|sops-rmsb-second-order|sops-perf-parity|mvn-rqmc-default-ci", load_package = "installed", stop_on_failure = TRUE)'
 
   valgrind:
     runs-on: ubuntu-latest
@@ -144,4 +144,4 @@ jobs:
         run: R CMD INSTALL --preclean .
       - name: Run native smoke tests under Valgrind
         run: |
-          R -d "valgrind --tool=memcheck --leak-check=full --errors-for-leak-kinds=definite --suppressions=.github/valgrind.supp --error-exitcode=1" --vanilla -e 'testthat::test_local(".", filter = "sops-native|sops-delta|sops-perf-parity", load_package = "installed", stop_on_failure = TRUE)'
+          R -d "valgrind --tool=memcheck --leak-check=full --errors-for-leak-kinds=definite --suppressions=.github/valgrind.supp --error-exitcode=1" --vanilla -e 'testthat::test_local(".", filter = "sops-native|sops-delta|sops-perf-parity|mvn-rqmc-default-ci", load_package = "installed", stop_on_failure = TRUE)'

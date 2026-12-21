@@ -73,7 +73,8 @@ test_that("sops() validates inputs and supports stratified aggregation", {
         model,
         newdata = newdata,
         times = 1:2,
-        by = "tx"
+        by = "tx",
+        ci = FALSE
       )
     }
   )
@@ -129,9 +130,9 @@ test_that("sops() infers y_levels from supported model containers", {
       robust_model <- with_fit_settings(robust_model, id_var = "id", y_levels = c("1", "2"))
       orm_model <- with_fit_settings(orm_model, id_var = "id", y_levels = c("1", "2"))
 
-      expect_equal(nrow(sops(vglm_model, newdata = newdata, times = 1)), 2)
-      expect_equal(nrow(sops(robust_model, newdata = newdata, times = 1)), 2)
-      expect_equal(nrow(sops(orm_model, newdata = newdata, times = 1)), 2)
+      expect_equal(nrow(sops(vglm_model, newdata = newdata, times = 1, ci = FALSE)), 2)
+      expect_equal(nrow(sops(robust_model, newdata = newdata, times = 1, ci = FALSE)), 2)
+      expect_equal(nrow(sops(orm_model, newdata = newdata, times = 1, ci = FALSE)), 2)
 
       vglm_model$fit@extra <- list(colnames.y = NULL)
       vglm_model <- with_fit_settings(vglm_model, id_var = "id", y_levels = NULL)
@@ -198,17 +199,17 @@ test_that("avg_sops() validates inputs and preserves grouping metadata", {
       array(0.5, dim = c(nrow(newdata), length(times), 2L))
     },
     {
-      observed <- avg_sops(model, newdata = newdata, times = 1)
+      observed <- avg_sops(model, newdata = newdata, times = 1, ci = FALSE)
       expect_named(observed, c("time", "state", "estimate"))
       expect_null(attr(observed, "avg_args")$variables)
       expect_equal(attr(observed, "newdata_pred")$tx, newdata$tx)
       expect_error(
-        avg_sops(model, newdata = NULL, variables = "tx", times = 1),
+        avg_sops(model, newdata = NULL, variables = "tx", times = 1, ci = FALSE),
         "Provide newdata",
         fixed = TRUE
       )
       expect_error(
-        avg_sops(model, newdata = newdata, variables = "tx"),
+        avg_sops(model, newdata = newdata, variables = "tx", ci = FALSE),
         "`times` must be supplied to `avg_sops()`.",
         fixed = TRUE
       )
@@ -217,7 +218,8 @@ test_that("avg_sops() validates inputs and preserves grouping metadata", {
           model,
           newdata = data.frame(tx = 0),
           variables = "tx",
-          times = 1
+          times = 1,
+          ci = FALSE
         )
       )
       expect_error(
@@ -225,7 +227,8 @@ test_that("avg_sops() validates inputs and preserves grouping metadata", {
           model,
           newdata = newdata,
           variables = list(missing = 1),
-          times = 1
+          times = 1,
+          ci = FALSE
         ),
         "Variables not in data",
         fixed = TRUE
@@ -236,7 +239,8 @@ test_that("avg_sops() validates inputs and preserves grouping metadata", {
         newdata = newdata,
         variables = "tx",
         by = "subgroup",
-        times = 1:2
+        times = 1:2,
+        ci = FALSE
       )
     }
   )
@@ -316,7 +320,6 @@ test_that("get_draws() preserves covariates for individual SOP draws", {
   skip_on_cran()
   skip_if_not_installed("VGAM")
   skip_if_not_installed("rms")
-  skip_if_not_installed("mvtnorm")
   skip_if_not_installed("dplyr")
 
   withr::local_seed(123)
@@ -338,7 +341,8 @@ test_that("get_draws() preserves covariates for individual SOP draws", {
   sops_result <- sops(
     model = m_vglm_rob,
     newdata = dplyr::filter(data, time == 1),
-    times = 1:5
+    times = 1:5,
+    ci = FALSE
   )
 
   result_ci <- inferences(
