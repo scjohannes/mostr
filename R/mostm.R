@@ -861,6 +861,31 @@ validate_mostm <- function(x) {
 #' * `summary()`: an object of class `"summary.mostm"`.
 #' * `print.summary.mostm()`: `x`, invisibly.
 #'
+#' @examples
+#' # Daily states of 100 simulated participants over 10 days: 1 is the best state
+#' # and 8 is death
+#' trajectories <- sim_markov("actt2", n = 100, times = 1:10, seed = 1)
+#' model_data <- prepare_markov_data(trajectories, absorb = 8)
+#' fit <- mostm(
+#'   ordered(y) ~ yprev + rms::rcs(time, 3) + tx,
+#'   data = model_data,
+#'   id_var = "id",
+#'   absorb = "8"
+#' )
+#'
+#' # Printing shows the engine, the Markov order and the coefficients
+#' fit
+#'
+#' # Coefficients with participant-clustered robust standard errors
+#' summary(fit)
+#'
+#' coef(fit)
+#' logLik(fit)
+#'
+#' # Robust (the default) and model-based standard errors of the treatment effect
+#' sqrt(diag(vcov(fit)))["tx"]
+#' sqrt(diag(vcov(fit, type = "model")))["tx"]
+#'
 #' @name mostm-methods
 #' @rdname mostm-methods
 #' @importFrom stats coef vcov logLik formula
