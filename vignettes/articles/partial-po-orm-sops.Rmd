@@ -104,7 +104,7 @@ $K - 1$ cut-points $y \ge j$ ($j = 2, \ldots, K$). With `yde` and `ytrans`,
 
 $$
 \operatorname{logit}\Pr(Y \ge j \mid \mathbf{x}, \mathbf{z}) =
-  \alpha_j + \mathbf{x}^\top \boldsymbol{\beta} +
+  \alpha_j + \mathbf{x}^\top \pmb{\beta} +
   \mathbf{z}^\top \mathbf{T}\,\mathbf{h}(j),
 $$
 
@@ -112,17 +112,17 @@ where:
 
 - $\alpha_j$ is the intercept for cut-point $y \ge j$;
 - $\mathbf{x}$ holds the predictors in `formula`, with slopes
-  $\boldsymbol{\beta}$ shared across all cut-points;
+  $\pmb{\beta}$ shared across all cut-points;
 - $\mathbf{z}$ holds the predictors named in `yde`;
 - $\mathbf{h}(j)$ is the vector of $m$ basis values returned by `ytrans` for
   state $j$;
 - $\mathbf{T}$ is the matrix of deviation coefficients estimated alongside
-  $\boldsymbol{\beta}$, adding $m$ extra parameters for each column of
+  $\pmb{\beta}$, adding $m$ extra parameters for each column of
   $\mathbf{z}$.
 
 When a predictor appears in both `formula` and `yde`, its effective log-odds
 slope at cut-point $y \ge j$ is the sum of its main-effect slope in
-$\boldsymbol{\beta}$ and its threshold-specific shift
+$\pmb{\beta}$ and its threshold-specific shift
 $\mathbf{T}_{r\cdot}\,\mathbf{h}(j)$.
 
 ## Fit proportional-odds and partial proportional-odds models

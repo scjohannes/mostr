@@ -27,3 +27,8 @@
 ^pkgdown$
 ^dev$
 ^\.git$
+^\.claude$
+^\.posit$
+^vigtest-tmp$
+^vignettes/waning-treatment-effect-sops\.Rmd$
+^vignettes/.*_cache$

@@ -20,7 +20,8 @@
 * `src/sobol_jk256.h` contains Joe-Kuo (2008) Sobol' direction numbers
   (dimensions 2..256, derived from `new-joe-kuo-6.21201`), copyrighted by
   Frances Y. Kuo and Stephen Joe under the 3-clause BSD license (GPL-compatible).
-  The full copyright notice, conditions, and disclaimer are included in
+  Both are listed in `Authors@R` with roles `ctb` and `cph`. The full
+  copyright notice, conditions, and disclaimer are included in
   `inst/COPYRIGHTS`, referenced via `Copyright: file inst/COPYRIGHTS` in
   `DESCRIPTION`.
 

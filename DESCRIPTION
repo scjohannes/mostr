@@ -5,7 +5,11 @@ Authors@R: c(
     person("Johannes", "Schwenke", , "johannes.schwenke@gmail.com", role = c("aut", "cre", "cph"),
            comment = c(ORCID = "0009-0006-9795-6181")),
     person("Felix", "Herkner", , "felix.herkner@meduniwien.ac.at", role = c("aut", "cph"),
-           comment = c(ORCID = "0009-0008-6904-7452")))
+           comment = c(ORCID = "0009-0008-6904-7452")),
+    person("Frances Y.", "Kuo", role = c("ctb", "cph"),
+           comment = "Sobol' direction numbers in src/sobol_jk256.h"),
+    person("Stephen", "Joe", role = c("ctb", "cph"),
+           comment = "Sobol' direction numbers in src/sobol_jk256.h"))
 Description: Estimate state occupancy probabilities, expected time in
     states and treatment contrasts for longitudinal ordinal outcomes using
     discrete-time Markov transition models, following Rohde et al. (2024)

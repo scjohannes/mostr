@@ -181,4 +181,10 @@ Authors:
   \item Felix Herkner \email{felix.herkner@meduniwien.ac.at} (\href{https://orcid.org/0009-0008-6904-7452}{ORCID}) [copyright holder]
 }
 
+Other contributors:
+\itemize{
+  \item Frances Y. Kuo (Sobol' direction numbers in src/sobol_jk256.h) [contributor, copyright holder]
+  \item Stephen Joe (Sobol' direction numbers in src/sobol_jk256.h) [contributor, copyright holder]
+}
+
 }
